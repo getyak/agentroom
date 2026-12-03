@@ -226,6 +226,10 @@ export function readMatrixCommand(value: unknown): MatrixCommand {
     case "profile-name-set":
       checkKeys("name");
       return { action, name: matrixProfileName(raw.name) };
+    case "presence-share-set":
+      checkKeys("enabled");
+      if (typeof raw.enabled !== "boolean") throw new Error("无效的 Matrix 在线状态设置");
+      return { action, enabled: raw.enabled };
     case "contact-alias-set":
       checkKeys("roomId", "name");
       return { action, roomId: readRoomId(raw.roomId), name: raw.name === "" ? "" : matrixProfileName(raw.name) };

@@ -176,6 +176,65 @@ async function assertMessage(page, text) {
   await page.getByTestId('matrix-message-text').filter({ hasText: text }).waitFor({ timeout: 30_000 });
 }
 
+async function verifyFriendPresence(a, b) {
+  const login = await fetch(`${b.endpoint}/_matrix/client/v3/login`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ type: 'm.login.password', identifier: { type: 'm.id.user', user: b.mxid }, password: b.password }),
+  });
+  assert.equal(login.status, 200);
+  const fixture = await login.json();
+  assert.equal(fixture.user_id, b.mxid);
+  const headers = { Authorization: `Bearer ${fixture.access_token}`, 'Content-Type': 'application/json' };
+  const statusURL = mxid => `${b.endpoint}/_matrix/client/v3/presence/${encodeURIComponent(mxid)}/status`;
+  const setPeerState = async presence => {
+    const response = await fetch(statusURL(b.mxid), { method: 'PUT', headers, body: JSON.stringify({ presence }) });
+    assert.equal(response.status, 200);
+  };
+  try {
+    await desktop('alice', async page => {
+      const name = testFriendOnboarding ? 'Bob River' : 'bob';
+      await matrixAccount(page, a.mxid);
+      await page.getByTestId('personal-modal').getByTestId('matrix-room-row').filter({ hasText: name }).click({ timeout: 30_000 });
+      const header = page.getByTestId('matrix-chat-contact');
+      const row = page.getByTestId('im-list-scroll').getByTestId('matrix-room-row').filter({ hasText: name });
+      const dot = row.getByTestId('im-presence-dot');
+      await setPeerState('online');
+      await header.getByTestId('im-header-status').filter({ hasText: '在线' }).waitFor({ timeout: 30_000 });
+      assert.equal(await dot.getAttribute('data-state'), 'online');
+      await header.click();
+      const card = page.getByTestId('matrix-contact-card');
+      await card.getByTestId('matrix-contact-presence').filter({ hasText: '在线' }).waitFor();
+      await setPeerState('unavailable');
+      await card.getByTestId('matrix-contact-presence').filter({ hasText: '暂离' }).waitFor({ timeout: 30_000 });
+      await page.getByTestId('personal-modal-close').click();
+      await setPeerState('offline');
+      await header.getByTestId('im-header-status').filter({ hasText: '离线' }).waitFor({ timeout: 30_000 });
+      assert.equal(await dot.getAttribute('data-state'), 'offline');
+      await page.getByTestId('im-nav-contacts').click();
+      await page.getByTestId('matrix-contact-row').getByTestId('matrix-contact-presence').filter({ hasText: '离线' }).waitFor();
+
+      await page.getByTestId('im-settings').click();
+      await page.getByTestId('personal-tab-account').click();
+      const setting = page.getByTestId('matrix-share-presence');
+      assert.equal(await setting.isChecked(), false);
+      await setting.check();
+      const deadline = Date.now() + 55_000;
+      let published;
+      while (Date.now() < deadline && published !== 'online') {
+        const response = await fetch(statusURL(a.mxid), { headers });
+        assert.equal(response.status, 200);
+        published = (await response.json()).presence;
+        if (published !== 'online') await delay(500);
+      }
+      assert.equal(published, 'online');
+      await setting.uncheck();
+      console.log('Matrix friend presence verified across two homeservers in chat, avatar, contact directory, and contact card');
+    });
+  } finally {
+    await fetch(`${b.endpoint}/_matrix/client/v3/logout`, { method: 'POST', headers });
+  }
+}
+
 async function assertContactCard(page, nickname) {
   const card = page.getByTestId('matrix-contact-card').filter({ hasText: new RegExp(nickname, 'i') });
   await card.getByTestId('matrix-contact-send').waitFor();
@@ -1266,12 +1325,19 @@ if (remoteClient) {
       const a = aHome.account('alice'), b = bHome.account('bob');
       const evaluationId = randomBytes(12).toString('hex');
       assert.notEqual(a.mxid.split(':').at(-1), b.mxid.split(':').at(-1));
-      for (const stage of ['alice-register', 'bob-register', 'alice-restart', 'bob-restart', ...(testQuoteUnavailable && !remote ? ['alice-quote-redacted'] : []), ...(testReactions ? ['alice-reactions'] : [])]) {
+      const presence = process.argv.includes('--presence');
+      assert(!presence || !remote, 'The presence fixture runs both clients on one host');
+      const stages = presence ? ['alice-register', 'bob-register'] :
+        ['alice-register', 'bob-register', 'alice-restart', 'bob-restart', ...(testQuoteUnavailable && !remote ? ['alice-quote-redacted'] : []), ...(testReactions ? ['alice-reactions'] : [])];
+      for (const stage of stages) {
         if (remote && stage.startsWith('alice-')) await remoteExercise(remote, runner, stage, { a, b, evaluationId });
         else await exercise(stage, { a, b });
       }
-      if (testFriendOnboarding && !remote) await verifyAgentRequest(a, b);
-      console.log(`Cross-homeserver encrypted friend request, approval, messages and restart verified ${remote ? 'across two desktop hosts' : 'on one host'}`);
+      if (presence) await verifyFriendPresence(a, b);
+      else {
+        if (testFriendOnboarding && !remote) await verifyAgentRequest(a, b);
+        console.log(`Cross-homeserver encrypted friend request, approval, messages and restart verified ${remote ? 'across two desktop hosts' : 'on one host'}`);
+      }
     }
   } finally {
     await Promise.all(children.map(stopServer));
