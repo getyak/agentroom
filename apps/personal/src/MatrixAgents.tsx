@@ -386,6 +386,7 @@ export function MatrixAgentChat({ target, groupTitle, owner, callerAccount, call
   const [readingChecklist, setReadingChecklist] = useState(false);
   const [checklistError, setChecklistError] = useState("");
   const checklistPicker = useRef<HTMLInputElement>(null);
+  const [shareAcknowledged, setShareAcknowledged] = useState(false);
   const [profileAnchor, setProfileAnchor] = useState<HTMLButtonElement | null>(null);
   const [identityOpen, setIdentityOpen] = useState(false);
   const [copyError, setCopyError] = useState("");
@@ -407,7 +408,12 @@ export function MatrixAgentChat({ target, groupTitle, owner, callerAccount, call
   const canPickChecklist = Boolean(bridge && callerAccount && callerDeviceId && !groupRoomId);
   const requestText = matrixAgentRequestText(purpose, canPickChecklist ? checklist : undefined);
   const requestTooLong = requestText.length > matrixAgentRequestLimit;
-  const canSend = card?.availability === "ready" && !waiting && !pending && !readingChecklist && !requestTooLong && Boolean(requestText);
+  const sharedDirect = !groupRoomId && card?.ownerReadable === true;
+  const hasSharedCalls = calls.some(call => call.ownerReadable);
+  const needsShareAcknowledgement = sharedDirect && !hasSharedCalls;
+  const canShareOwnerActivity = !sharedDirect || !needsShareAcknowledgement || shareAcknowledged;
+  const canSend = card?.availability === "ready" && canShareOwnerActivity && !waiting && !pending &&
+    !readingChecklist && !requestTooLong && Boolean(requestText);
   useEffect(() => {
     if (timeline.current && nearBottom.current) timeline.current.scrollTop = timeline.current.scrollHeight;
   }, [last?.id, last?.state, last?.result]);
@@ -425,8 +431,9 @@ export function MatrixAgentChat({ target, groupTitle, owner, callerAccount, call
   async function send() {
     if (!canSend) return;
     const prior = attempt.current;
-    const command: Draft = prior?.purpose === requestText ? prior : {
-      action: "agent-call", roomId, groupRoomId, publicationId, targetKey, requestId: crypto.randomUUID(), purpose: requestText,
+    const ownerReadable = sharedDirect ? true : undefined;
+    const command: Draft = prior?.purpose === requestText && prior.ownerReadable === ownerReadable ? prior : {
+      action: "agent-call", roomId, groupRoomId, publicationId, targetKey, requestId: crypto.randomUUID(), purpose: requestText, ownerReadable,
     };
     attempt.current = command;
     nearBottom.current = true;
@@ -503,12 +510,23 @@ export function MatrixAgentChat({ target, groupTitle, owner, callerAccount, call
         {view?.ready && call.canRetry !== false && (!call.state || retryableCallStates.includes(call.state)) && Date.now() - call.createdAt <= 86_400_000 &&
           (!call.sentAt || Date.now() - call.sentAt >= 30_000) &&
           <button type="button" className="im-text-button matrix-agent-retry" data-testid="matrix-agent-retry" disabled={pending}
-            onClick={() => void perform({ action: "agent-call", roomId, groupRoomId, requestId: call.id, publicationId, targetKey, purpose: call.purpose, ...binding })}>{call.state ? "重新获取状态" : "重试发送"}</button>}
+            onClick={() => void perform({ action: "agent-call", roomId, groupRoomId, requestId: call.id, publicationId, targetKey, purpose: call.purpose, ownerReadable: call.ownerReadable, ...binding })}>{call.state ? "重新获取状态" : "重试发送"}</button>}
       </div>)}
     </div>
     <div className="im-composer-area">
       {(error || copyError || checklistError || requestTooLong) && <p className="im-error" role="alert">
         {error || copyError || checklistError || "清单正文和消息合计最多 2000 字符"}
+      </p>}
+      {!groupRoomId && (sharedDirect || hasSharedCalls) && <div className="im-composer-hint" data-testid="matrix-agent-owner-disclosure">
+        {owner?.name ?? "这位好友"}可以查看你在本次确认后发送的消息和 Agent 的回复。
+        {needsShareAcknowledgement && <label className="matrix-agent-consent">
+          <input type="checkbox" data-testid="matrix-agent-owner-consent" checked={shareAcknowledged}
+            onChange={event => setShareAcknowledged(event.target.checked)} />
+          我同意向 Agent 的主人共享接下来的对话
+        </label>}
+      </div>}
+      {!groupRoomId && card?.availability === "ready" && !sharedDirect && <p className="im-composer-hint">
+        这台设备暂不支持共享 Agent 活动。需要授权时，好友可以在审批中查看发出的请求。
       </p>}
       {card?.availability === "ready" ? <>
         {canPickChecklist && checklist && <section className="matrix-agent-checklist" data-testid="matrix-agent-checklist-preview">

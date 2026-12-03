@@ -353,3 +353,24 @@ test("a caller project save accepts opaque conversation and result identifiers o
     assert.throws(() => readMatrixCommand({ ...command, ...field }));
   }
 });
+
+test("shared call is a separate direct frame and the activity bridge accepts only scoped identifiers", () => {
+  const now = 1_800_000_200_000;
+  const scope = { version: 1, transactionId: "transaction-ID-012345", addressedTo: bob, createdAt: now,
+    roomId, channelGeneration: "$accepted", membershipGeneration: "a".repeat(64) };
+  const call = { ...scope, kind: "shared-call", requestId: "request-ID-0123456789", publicationId: "published-agent", purpose: "Shared text" };
+  assert.deepEqual(readAgentDeviceEnvelope(call, now), call);
+  assert.equal(readAgentDeviceEnvelope({ ...call, group: {} }, now), undefined);
+  assert.equal(readAgentDeviceEnvelope({ ...scope, kind: "directory", directory: { version: 1, revision: 1, cards: [] }, ownerReadable: true }, now)?.kind, "directory");
+  const input = { action: "agent-call", roomId, requestId: call.requestId, publicationId: call.publicationId,
+    purpose: call.purpose, targetKey: "b".repeat(64), ownerReadable: true };
+  assert.deepEqual(readMatrixCommand(input), input);
+  assert.throws(() => readMatrixCommand({ ...input, groupRoomId: "!group:example.test" }));
+  assert.throws(() => readMatrixCommand({ ...input, ownerReadable: false }));
+  const cursor = { action: "owner-agent-activity", conversationId: "c".repeat(64), beforeId: "d".repeat(64) };
+  assert.deepEqual(readMatrixCommand(cursor), cursor);
+  assert.throws(() => readMatrixCommand({ action: cursor.action, beforeId: cursor.beforeId }));
+  const share = { action: "agent-share-one", roomId, agentId: "agent_codex", expectedVersion: 12, enabled: true };
+  assert.deepEqual(readMatrixCommand(share), share);
+  assert.throws(() => readMatrixCommand({ ...share, peerMxid: bob }));
+});

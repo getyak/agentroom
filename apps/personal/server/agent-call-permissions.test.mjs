@@ -294,3 +294,21 @@ test('a claimed one-use request cannot dispatch after its approval deadline', as
   f.advance(day);
   assert.throws(() => f.ledger.assertRunAccess(allowed.id), { code: 'agent_call_expired' });
 });
+
+test('owner history consent is immutable and limited to a direct friend channel', async t => {
+  const f = await fixture(t);
+  const direct = { roomId: request.channelRoomId, inputRefs: [], ownerReadable: true };
+  const shared = f.receive('shared-request', direct);
+  assert.equal(shared.request.ownerReadable, true);
+  assert.throws(() => f.receive('shared-request', { ...direct, ownerReadable: undefined }), { code: 'idempotency_conflict' });
+  const granted = f.allow(shared, 'week', { maxUses: 3, maxConcurrent: 1, maxCostUnits: 6 });
+  const followUp = f.receive('shared-followup', direct);
+  assert.equal(followUp.grantId, granted.grantId);
+  const legacy = f.receive('legacy-request', { roomId: request.channelRoomId, inputRefs: [] });
+  assert.equal(legacy.request.ownerReadable, undefined);
+  assert.equal(legacy.state, 'pending');
+  assert.equal(legacy.grantId, null);
+  assert.throws(() => f.receive('legacy-request', direct), { code: 'idempotency_conflict' });
+  assert.throws(() => f.receive('foreign-room', { ownerReadable: true }), { code: 'invalid_agent_call' });
+  assert.throws(() => f.receive('bad-consent', { ...direct, ownerReadable: false }), { code: 'invalid_agent_call' });
+});

@@ -87,6 +87,18 @@ test('verified source admission and restart redelivery queue and execute once', 
   assert.equal(f.store.list('thread')[0].runs.length, 1);
 });
 
+test('a reply that filters to empty publishes a body-free failure', async t => {
+  const f = await fixture(t, { execute: async () => ({ markdown: '\u0001' }) });
+  f.allow(f.receive('empty-result'));
+  await f.settle();
+  await f.host.flush();
+
+  assert.equal(f.receipts.some(({ event }) => event.state === 'succeeded'), false);
+  const failure = f.receipts.find(({ event }) => event.state === 'failed');
+  assert.ok(failure);
+  assert.equal(failure.event.result, undefined);
+});
+
 test('a denied request produces a minimal status without an accepted run', async t => {
   const f = await fixture(t);
   const pending = f.receive('denied-1');
