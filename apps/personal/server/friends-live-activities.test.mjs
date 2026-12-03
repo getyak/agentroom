@@ -261,6 +261,56 @@ test('Live Activity delivery admits at most three independent in-flight registra
   assert.deepEqual(f.deliveries.map(({ token }) => token), deliveryTokens);
 });
 
+test('new phases preserve waiting order without reusing an in-flight Live Activity slot', async t => {
+  const deliveryTokens = [...tokens, 'd4'.repeat(32), 'e5'.repeat(32)];
+  const held = tokens.map(() => Promise.withResolvers());
+  t.after(() => held.forEach(item => item.resolve(200)));
+  const f = await fixture(t, { push: (_payload, index) => held[index - 1]?.promise ?? 200 });
+  const mac = await f.login('first-owner'), otherMac = await f.login('second-owner');
+  const phones = [];
+  for (const [index, token] of deliveryTokens.entries()) {
+    const first = index < tokens.length;
+    phones.push({ phone: await f.login(first ? 'first-owner' : 'second-owner'), source: first ? mac : otherMac, token });
+  }
+  await registerSource(mac);
+  await registerSource(otherMac);
+  const registrations = [];
+  for (const { phone, source, token } of phones) {
+    const id = await bind(phone, source);
+    await ok(phone.live('token', tokenRequest(id, token)));
+    registrations.push({ id, token, source });
+  }
+  const sample = ({ source, id }, version, phase) => ok(source.live('sample', sampleRequest(id, version, phase)));
+  for (const registration of registrations.slice(0, 3)) await sample(registration, 1, 'running');
+  await f.pushed(3);
+  const [earlier, later] = registrations.slice(3);
+  f.advance(1000);
+  await sample(earlier, 1, 'running');
+  const firstDue = f.now();
+  f.advance(1000);
+  await sample(later, 1, 'running');
+  f.advance(1000);
+  await sample(earlier, 2, 'waiting_for_input');
+  const earlierStaleDate = f.now() / 1000 + 75;
+  assert.equal(f.row(earlier.id).due_at, firstDue);
+  const renewed = registrations[0];
+  f.advance(1000);
+  await sample(renewed, 2, 'verifying');
+  const renewedDue = f.now();
+  f.advance(1000);
+  await sample(renewed, 3, 'stopping');
+  const coalescedDue = f.row(renewed.id).due_at;
+  assert.equal(f.deliveries.length, 3);
+
+  held[0].resolve(200);
+  assert.deepEqual(await f.pushed(4), { token: earlier.token, phase: 'waiting_for_input', event: 'update',
+    timestamp: f.now() / 1000, staleDate: earlierStaleDate });
+  assert.equal((await f.pushed(5)).token, later.token);
+  assert.deepEqual(await f.pushed(6), { token: renewed.token, phase: 'stopping', event: 'update',
+    timestamp: f.now() / 1000, staleDate: f.now() / 1000 + 75 });
+  assert.equal(coalescedDue, renewedDue);
+});
+
 test('failed delivery resumes after SQLite restart and withdrawal wins over pending running updates', async t => {
   const f = await fixture(t, { push: (_payload, count) => count === 1 ? 429 : 200 });
   const mac = await f.login(), phone = await f.login();
@@ -281,6 +331,28 @@ test('failed delivery resumes after SQLite restart and withdrawal wins over pend
   assert.deepEqual(await f.pushed(3), { token: tokens[2], phase: 'unknown', event: 'end', timestamp: f.now() / 1000 });
   assert.equal((await mac.live('sample', sampleRequest(id, 2, 'running'))).status, 409);
   assert.equal(f.row(id).token, null);
+});
+
+test('a changed Live Activity phase can replace a scheduled future retry', async t => {
+  const f = await fixture(t, { push: (_payload, count) => count < 3 ? 429 : 200 });
+  const mac = await f.login(), phone = await f.login();
+  await registerSource(mac);
+  const id = await bind(phone, mac);
+  await ok(phone.live('token', tokenRequest(id)));
+  const running = sampleRequest(id, 1, 'running');
+  await ok(mac.live('sample', running));
+  await f.pushed(1);
+  f.advance(1000);
+  await ok(mac.live('sample', running));
+  await f.pushed(2);
+  const retryAt = f.now() + 5000;
+  assert.equal(f.row(id).due_at, retryAt);
+
+  f.advance(1000);
+  await ok(mac.live('sample', sampleRequest(id, 2, 'verifying')));
+  assert.deepEqual(await f.pushed(3), { token: tokens[0], phase: 'verifying', event: 'update',
+    timestamp: f.now() / 1000, staleDate: f.now() / 1000 + 75 });
+  assert.equal(f.row(id).attempt, 0);
 });
 
 test('a response from a closed registry cannot change the registration recovered on restart', async t => {
