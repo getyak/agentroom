@@ -6,6 +6,10 @@ Open `AgentRoom.xcodeproj` and choose the AgentRoom scheme. After adding or remo
 
 GitHub Actions compiles the unsigned Simulator target when a pull request changes the native project. The signed Simulator UI tests and a configured iPhone verify system notification delivery separately.
 
+## Release versioning
+
+For each iPhone update published to testers or the App Store, increment the third component of `MARKETING_VERSION` (for example, `0.1.0` becomes `0.1.1`). Increase `CURRENT_PROJECT_VERSION` for each new upload independently. Keep `project.yml` and the checked-in Xcode project in sync. The app and Live Activity share both version values.
+
 ## Connect it
 
 1. Deploy the repository's Friends service with at least one sign-in method enabled. Enter its HTTPS origin in the app or set the Xcode build setting `AGENTROOM_FRIENDS_URL` for your distribution.
