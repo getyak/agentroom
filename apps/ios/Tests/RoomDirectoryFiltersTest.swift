@@ -24,6 +24,9 @@ struct RoomDirectoryFiltersTest {
         let shared = RoomAgent(id: "shared/agent", name: "Research", summary: "Shared assistant",
                                source: "Another person", status: "pending", isShared: true)
         let availableWithoutStatus = RoomAgent(id: "older", name: "Older Agent", summary: "", source: "", status: "")
+        precondition(owned.directoryDetail(matching: "plans") == "Writes travel plans · Studio Mac")
+        precondition(owned.directoryDetail(matching: "studio") == "Studio Mac · Writes travel plans")
+        precondition(availableWithoutStatus.directoryDetail(matching: "") == "")
         var agents = RoomAgentDirectoryFilter()
         precondition(agents.includes(owned, matching: "  cafe ") && agents.includes(owned, matching: "Studio"))
         precondition(agents.includes(owned, matching: "plans") && agents.includes(availableWithoutStatus, matching: " "))

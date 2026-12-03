@@ -52,6 +52,15 @@ struct RoomAgent: Identifiable, Hashable, Sendable {
     var canShareToGroup = false
     var workspaceToPair: URL? = nil
     var discoveredWithoutConnection = false
+
+    func directoryDetail(matching query: String) -> String {
+        if summary.isEmpty || summary == source { return source }
+        if source.isEmpty { return summary }
+        if !query.isEmpty && source.localizedStandardContains(query) && !summary.localizedStandardContains(query) {
+            return [source, summary].joined(separator: " · ")
+        }
+        return [summary, source].joined(separator: " · ")
+    }
 }
 
 struct RoomFriend: Identifiable, Hashable, Sendable {

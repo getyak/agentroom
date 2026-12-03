@@ -664,8 +664,8 @@ private struct RoomAgentList: View {
                     .listRowSeparator(.hidden)
                 }
             } else {
-                if !mine.isEmpty { Section("My agents") { agentRows(mine) } }
-                if !shared.isEmpty { Section("Shared with me") { agentRows(shared) } }
+                if !mine.isEmpty { Section("My agents") { agentRows(mine, matching: query) } }
+                if !shared.isEmpty { Section("Shared with me") { agentRows(shared, matching: query) } }
             }
         }
         .roomList()
@@ -738,12 +738,12 @@ private struct RoomAgentList: View {
         }
     }
 
-    private func agentRows(_ agents: [RoomAgent]) -> some View {
+    private func agentRows(_ agents: [RoomAgent], matching query: String) -> some View {
         ForEach(agents) { agent in
             NavigationLink {
                 RoomAgentDetailView(store: store, agent: agent, openChat: openChat)
             } label: {
-                RoomDirectoryRow(name: agent.name, detail: agent.source.isEmpty ? agent.summary : agent.source,
+                RoomDirectoryRow(name: agent.name, detail: agent.directoryDetail(matching: query),
                                  kind: .agent, status: statusTitle(agent.status))
             }
             .roomDirectoryListRow()
