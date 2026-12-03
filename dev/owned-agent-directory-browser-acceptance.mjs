@@ -56,6 +56,8 @@ try {
   const pairingCode = token();
   const rejectedPublications = new Set();
   let heldThreadIndex;
+  let heldWebFinish;
+  let localInvocations = 0;
   const workspaceOptions = {
     dataDir: join(directory, 'desktop'), port: 0, friendsOrigin: friends.origin,
     friendsFetch: async (url, init) => {
@@ -63,6 +65,11 @@ try {
       if (heldThreadIndex && input?.action === 'mobile-source-thread-index') {
         heldThreadIndex.started = true;
         await heldThreadIndex.resume.promise;
+      }
+      if (heldWebFinish && !heldWebFinish.started && input?.action === 'owned-workspace-finish' &&
+          input.result?.thread?.messages.some(message => message.text === question(webMarker))) {
+        heldWebFinish.started = true;
+        await heldWebFinish.resume.promise;
       }
       const response = await fetch(url, init);
       if (response.status === 403) {
@@ -76,7 +83,10 @@ try {
       discoverLocalAgents: async () => ({ agents: [{
         id: engine, name: 'Pi', installed: true, auth: { status: 'configured' }, execution: { supported: true },
       }] }),
-      executeLocalAgent: async () => ({ markdown: 'Isolated Agent reply' }),
+      executeLocalAgent: async () => {
+        localInvocations++;
+        return { markdown: 'Isolated Agent reply' };
+      },
     }),
     mobileCompanion: {
       port: 0, publicOrigin: sourceOrigin, ownerCode: owner.profile.code, pairingCodeHash: digest(pairingCode),
@@ -145,12 +155,66 @@ try {
   const replies = chat.getByTestId('web-owned-chat-message').and(page.locator('[data-author="assistant"]'));
   if (model) await expect(replies.first()).toContainText(macMarker, { timeout: 120_000 });
   await expect(chat.getByTestId('web-owned-chat-message').filter({ hasText: question(macMarker) })).toHaveCount(1);
-  await chat.getByTestId('web-owned-chat-input').fill(question(webMarker));
-  await chat.getByTestId('web-owned-chat-send').click();
+  const webSends = [];
+  const compactLookups = [];
+  const observeReceipt = request => {
+    if (request.url() !== endpoint || request.method() !== 'POST') return;
+    const input = request.postDataJSON();
+    if (input.action === 'owned-workspace-result' && input.clientId) compactLookups.push(input);
+  };
+  let submitStatus;
+  const interceptSend = async route => {
+    const input = route.request().method() === 'POST' ? route.request().postDataJSON() : null;
+    if (input?.action !== 'owned-workspace-submit' || input.operation !== 'send') return route.fallback();
+    webSends.push(input.clientId);
+    if (webSends.length !== 1) return route.fallback();
+    const response = await route.fetch({ timeout: 10_000 });
+    const status = response.status();
+    await route.abort('failed');
+    submitStatus = status;
+  };
+  page.on('request', observeReceipt);
+  await page.route(endpoint, interceptSend);
+  const finish = { started: false, resume: Promise.withResolvers() };
+  heldWebFinish = finish;
+  try {
+    await page.evaluate(() => history.replaceState({ ...history.state, fixtureNeighbor: 'preserved' }, ''));
+    const recordedAt = Date.now();
+    await chat.getByTestId('web-owned-chat-input').fill(question(webMarker));
+    await chat.getByTestId('web-owned-chat-send').click();
+    await expect.poll(() => submitStatus, { message: 'The relay accepted the send before the browser lost its response', timeout: 12_000 }).toBe(200);
+    const [clientId] = webSends;
+    const scope = { actorCode: owner.profile.code, sourceId: source.id, agentId, threadId: original.id, clientId };
+    const saved = await page.evaluate(() => history.state);
+    assert.equal(saved.fixtureNeighbor, 'preserved');
+    const { recordedAt: savedAt, ...savedScope } = saved.agentroomOwnedSendReceipt;
+    assert.ok(savedAt >= recordedAt && savedAt <= Date.now());
+    assert.deepEqual(savedScope, scope, 'history keeps only opaque send identifiers and a timestamp');
+    assert.equal(JSON.stringify(saved).includes(question(webMarker)), false);
+    // The browser must make its own first recovery request after the reload.
+    compactLookups.length = 0;
+    await page.reload();
+    await expect(chat.getByTestId('web-owned-chat-send-recovery')).toContainText('正在核对');
+    await expect(chat.getByTestId('web-owned-chat-input')).toHaveValue('');
+    await expect(chat.getByTestId('web-owned-chat-send')).toBeDisabled();
+    await expect.poll(() => compactLookups.at(-1)).toEqual({ action: 'owned-workspace-result', ...scope });
+    await expect.poll(() => finish.started, { timeout: 20_000 }).toBe(true);
+  } finally {
+    heldWebFinish = undefined;
+    finish.resume.resolve();
+  }
+  await expect(chat).toHaveAttribute('data-thread-id', original.id, { timeout: 25_000 });
   await expect(replies).toHaveCount(2, { timeout: 120_000 });
   if (model) await expect(replies.last()).toContainText(webMarker);
+  await expect(chat.getByTestId('web-owned-chat-send-recovery')).toHaveCount(0);
+  assert.deepEqual(await page.evaluate(() => history.state), { fixtureNeighbor: 'preserved' });
   const snapshot = await (await fetch(desktopUrl('/threads/' + original.id))).json();
   assert.equal(snapshot.messages.filter(item => item.role === 'user' && item.text === question(webMarker)).length, 1);
+  assert.equal(webSends.length, 1, 'reload must not submit a second send');
+  if (!model) assert.equal(localInvocations, 2, 'one Agent invocation each for the original Mac send and the Web send');
+  await page.unroute(endpoint, interceptSend);
+  page.off('request', observeReceipt);
+  console.log('PASS lost successful relay response, opaque browser history, same-thread recovery, and one Web send');
   await page.reload();
   await expect(chat).toHaveAttribute('data-thread-id', original.id, { timeout: 25_000 });
   await expect(replies).toHaveCount(2);
