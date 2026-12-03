@@ -13,9 +13,23 @@ final class RoomStore {
     private(set) var busy = false
     var errorMessage: String?
     private(set) var serviceAddress: String
-    private(set) var signInMethods: FriendState.Auth?
+    private(set) var signInMethods: SignInMethods = .loading
 
+    enum SignInMethods {
+        case loading
+        case loaded(FriendState.Auth?)
+        case failed
+
+        var allowsEmail: Bool {
+            guard case .loaded(let auth) = self else { return false }
+            return auth?.available == true
+        }
+    }
     enum ProviderSignInResult: Equatable { case finished, needsEmail, cancelled }
+
+    var isRestoringAccount: Bool {
+        session == nil && (account != nil || waitingForProtectedActivityData)
+    }
 
     static let signInCallbackScheme = "agentstudio"
     private static let signInToken = /^[A-Za-z0-9_-]{43}$/
@@ -229,10 +243,10 @@ final class RoomStore {
 
     private let http = RoomHTTP()
     private let agentRunActivities = RoomAgentRunActivities()
-    @ObservationIgnored private var waitingForProtectedActivityData = !UIApplication.shared.isProtectedDataAvailable
+    private var waitingForProtectedActivityData = !UIApplication.shared.isProtectedDataAvailable
     @ObservationIgnored private var agentRunPushUploads: Set<UUID> = []
     @ObservationIgnored private var agentRunPushStopTasks: [String: (id: UUID, task: Task<Bool, Never>)] = [:]
-    @ObservationIgnored private var account: AccountCredentials? {
+    private var account: AccountCredentials? {
         didSet { accountSessionID = UUID() }
     }
     @ObservationIgnored private var didRestoreAccountCaches = false
@@ -308,9 +322,9 @@ final class RoomStore {
 
     func restoreAgentRunActivityContext() {
         if waitingForProtectedActivityData && UIApplication.shared.isProtectedDataAvailable {
-            waitingForProtectedActivityData = false
             if account == nil { restoreSavedAccount() }
             agentRunActivities.restore()
+            waitingForProtectedActivityData = false
         }
         if let account { scheduleAgentRunPushStops(account) }
     }
@@ -321,20 +335,26 @@ final class RoomStore {
             errorMessage = account == nil ? "Enter a valid HTTPS service address." : "Sign out before switching services."
             return false
         }
+        guard RoomHTTP.origin(serviceAddress) != origin else { return true }
         serviceAddress = origin.absoluteString
         UserDefaults.standard.set(serviceAddress, forKey: "friends-origin")
         challenge = nil
         providerLink = nil
-        signInMethods = nil
+        signInMethods = .loading
         return true
     }
 
     func loadSignInMethods() async {
         guard account == nil, let origin = RoomHTTP.origin(serviceAddress) else { return }
+        if case .failed = signInMethods { signInMethods = .loading }
         let service = FriendsTransport(http: http, origin: origin)
-        guard let state = try? await service.state(), !Task.isCancelled,
-              account == nil, RoomHTTP.origin(serviceAddress) == origin else { return }
-        signInMethods = state.auth
+        let state = try? await service.state()
+        guard !Task.isCancelled, account == nil, RoomHTTP.origin(serviceAddress) == origin else { return }
+        if let state {
+            signInMethods = .loaded(state.auth)
+        } else if case .loading = signInMethods {
+            signInMethods = .failed
+        }
     }
 
     func useEmailWithoutLinking() {
@@ -3019,6 +3039,7 @@ final class RoomStore {
         account = nil
         didRestoreAccountCaches = false
         session = nil
+        signInMethods = .loading
         errorMessage = nil
         challenge = nil
         providerLink = nil

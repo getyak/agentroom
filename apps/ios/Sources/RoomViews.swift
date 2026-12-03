@@ -17,8 +17,13 @@ struct RoomRootView: View {
 
     var body: some View {
         Group {
-            if store.session == nil {
+            if store.isRestoringAccount {
+                ProgressView("Restoring your session…")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(RoomTheme.page.ignoresSafeArea())
+            } else if store.session == nil {
                 RoomLoginView(store: store)
+                    .id(store.serviceAddress)
             } else {
                 TimelineView(.explicit(inboxRefreshDates)) { context in
                     workspace(at: context.date)

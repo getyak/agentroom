@@ -19,6 +19,13 @@ struct RoomLoginView: View {
     @State private var providerNeedsEmail = false
     @State private var submitting = false
     @State private var showServiceSettings = false
+    @State private var signInRetry = 0
+
+    private struct SignInLoad: Equatable {
+        let phase: ScenePhase
+        let address: String
+        let retry: Int
+    }
 
     var body: some View {
         NavigationStack {
@@ -34,51 +41,18 @@ struct RoomLoginView: View {
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
                     }
-                    VStack(alignment: .leading, spacing: 15) {
-                        if !codeRequested && !providers.isEmpty {
-                            ForEach(providers, id: \.rawValue) { provider in
-                                providerButton(provider)
-                            }
-                            Text("Use the same email on your iPhone and Mac to find your friends.")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-
-                        if codeRequested || showEmail || providers.isEmpty {
-                            emailFields
-                        } else if store.signInMethods?.available == true {
-                            Button {
-                                showEmail = true
-                            } label: {
-                                Label("Use an email code", systemImage: "envelope")
-                                    .frame(maxWidth: .infinity, minHeight: 44)
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(submitting)
-                            .accessibilityIdentifier("room-login-email-option")
-                        }
-
-                        if providerNeedsEmail {
-                            Text("Confirm the email used with your provider.")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                            Button("Continue with email only") {
-                                store.useEmailWithoutLinking()
-                                providerNeedsEmail = false
-                            }
-                            .frame(minHeight: 44)
-                            .disabled(submitting)
-                        }
-                        if submitting { ProgressView().frame(maxWidth: .infinity) }
-                    }
-                    .padding(20)
-                    .frame(maxWidth: 430)
-                    .background(RoomTheme.surface, in: .rect(cornerRadius: 26))
-                    if store.serviceAddress.isEmpty {
+                    if RoomHTTP.origin(store.serviceAddress) == nil {
                         Button("Set up your AgentRoom service") { showServiceSettings = true }
                             .font(.subheadline)
                             .accessibilityIdentifier("room-login-configure-service")
+                    } else {
+                        VStack(alignment: .leading, spacing: 15) {
+                            signInOptions
+                            if submitting { ProgressView().frame(maxWidth: .infinity) }
+                        }
+                        .padding(20)
+                        .frame(maxWidth: 430)
+                        .background(RoomTheme.surface, in: .rect(cornerRadius: 26))
                     }
                 }
                 .frame(maxWidth: .infinity)
@@ -99,15 +73,70 @@ struct RoomLoginView: View {
         .sheet(isPresented: $showServiceSettings) {
             RoomServiceView(store: store)
         }
-        .task(id: store.serviceAddress) { await store.loadSignInMethods() }
-        .onChange(of: scenePhase) { if scenePhase == .active { Task { await store.loadSignInMethods() } } }
+        .task(id: SignInLoad(phase: scenePhase, address: store.serviceAddress, retry: signInRetry)) {
+            guard scenePhase == .active else { return }
+            await store.loadSignInMethods()
+        }
         .accessibilityIdentifier("room-login")
     }
 
-    private var providers: [RoomSignInProvider] {
-        let available = store.signInMethods?.providers ?? []
-        guard available.contains(RoomSignInProvider.apple.rawValue) else { return [] }
-        return RoomSignInProvider.allCases.filter { available.contains($0.rawValue) }
+    @ViewBuilder
+    private var signInOptions: some View {
+        if codeRequested {
+            emailFields
+        } else {
+            switch store.signInMethods {
+            case .loading:
+                ProgressView("Loading sign-in options…").frame(maxWidth: .infinity)
+            case .failed:
+                Text("Couldn’t load sign-in options.").foregroundStyle(.secondary)
+                Button("Try again") { signInRetry += 1 }
+                    .frame(minHeight: 44)
+            case .loaded(let auth):
+                let available = auth?.providers ?? []
+                let providers = available.contains(RoomSignInProvider.apple.rawValue)
+                    ? RoomSignInProvider.allCases.filter { available.contains($0.rawValue) } : []
+                ForEach(providers, id: \.rawValue) { provider in
+                    providerButton(provider)
+                }
+                if !providers.isEmpty {
+                    Text("Use the same email on your iPhone and Mac to find your friends.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if auth?.available == true {
+                    if showEmail || providers.isEmpty {
+                        emailFields
+                    } else {
+                        Button {
+                            showEmail = true
+                        } label: {
+                            Label("Use an email code", systemImage: "envelope")
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(submitting)
+                        .accessibilityIdentifier("room-login-email-option")
+                    }
+                    if providerNeedsEmail {
+                        Text("Confirm the email used with your provider.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                        Button("Continue with email only") {
+                            store.useEmailWithoutLinking()
+                            providerNeedsEmail = false
+                        }
+                        .frame(minHeight: 44)
+                        .disabled(submitting)
+                    }
+                } else if providers.isEmpty {
+                    Text("No sign-in methods are available.").foregroundStyle(.secondary)
+                    Button("Try again") { signInRetry += 1 }
+                        .frame(minHeight: 44)
+                }
+            }
+        }
     }
 
     @ViewBuilder
@@ -133,7 +162,7 @@ struct RoomLoginView: View {
                 .accessibilityIdentifier("room-login-email")
         }
         RoomPrimaryButton(title: codeRequested ? "Sign in" : "Send code", action: submit)
-            .disabled(submitting || (codeRequested ? code.isEmpty : email.isEmpty) || store.signInMethods?.available == false && !codeRequested)
+            .disabled(submitting || (codeRequested ? code.isEmpty : email.isEmpty))
             .accessibilityIdentifier("room-login-submit")
         if codeRequested {
             Button("Use a different email") {
@@ -184,7 +213,7 @@ struct RoomLoginView: View {
                 try await webAuthenticationSession.authenticate(using: url, callbackURLScheme: RoomStore.signInCallbackScheme)
             }
             if result == .needsEmail {
-                guard store.signInMethods?.available == true else {
+                guard store.signInMethods.allowsEmail else {
                     store.errorMessage = String(localized: "Email verification isn’t available on this service.")
                     return
                 }
@@ -198,10 +227,6 @@ struct RoomLoginView: View {
 
     private func submit() {
         guard !submitting else { return }
-        if !codeRequested && store.serviceAddress.isEmpty {
-            showServiceSettings = true
-            return
-        }
         submitting = true
         Task {
             if codeRequested {
