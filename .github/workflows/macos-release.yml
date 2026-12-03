@@ -1,0 +1,139 @@
+name: Publish macOS release
+
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths:
+      - '.github/workflows/macos-release.yml'
+      - 'dev/publish-mac*.mjs'
+      - 'dev/release-mac.mjs'
+      - 'dev/sign-mac-release.sh'
+      - 'apps/desktop/package-mac.mjs'
+      - 'apps/desktop/macos-signing.mjs'
+      - 'apps/desktop/src/main/update-release.ts'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  preview:
+    if: github.event_name == 'pull_request'
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - run: node --experimental-strip-types --test dev/publish-mac.test.mjs
+      - run: pnpm install --frozen-lockfile --filter '@agentstudio/desktop...'
+      - run: pnpm --filter @agentstudio/core build
+      - name: Verify the Apple Silicon package and archive without publishing
+        env:
+          AGENTSTUDIO_MAC_SIGN_IDENTITY: '-'
+        run: |
+          test "$(uname -m)" = arm64
+          export AGENTSTUDIO_MAC_OUTPUT="$RUNNER_TEMP/agentroom-mac"
+          pnpm package:mac
+          node dev/release-mac.mjs "$AGENTSTUDIO_MAC_OUTPUT"
+          tag="v$(node -p 'require("./apps/desktop/package.json").version')"
+          node --experimental-strip-types dev/publish-mac.mjs check-preview "$tag" "$(git rev-parse HEAD)" "$AGENTSTUDIO_MAC_OUTPUT/release"
+
+  validate-tag:
+    if: github.repository == 'getyak/agentroom' && github.event_name == 'push' && !github.event.deleted
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      revision: ${{ steps.tag.outputs.revision }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Validate the tag, desktop version and main ancestry
+        id: tag
+        run: |
+          node --experimental-strip-types dev/publish-mac.mjs check-tag "$GITHUB_REF_NAME"
+          git merge-base --is-ancestor HEAD refs/remotes/origin/main
+          echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  signed-package:
+    needs: validate-tag
+    runs-on: macos-15
+    timeout-minutes: 65
+    environment: macos-release
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      AGENTSTUDIO_MAC_OUTPUT: ${{ runner.temp }}/agentroom-mac
+      RELEASE_REVISION: ${{ needs.validate-tag.outputs.revision }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with:
+          ref: ${{ needs.validate-tag.outputs.revision }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - run: node --experimental-strip-types --test dev/publish-mac.test.mjs
+      - run: pnpm install --frozen-lockfile --filter '@agentstudio/desktop...'
+      - run: pnpm --filter @agentstudio/core build
+      - run: pnpm --filter @agentstudio/desktop build
+      - name: Sign and notarize AgentRoom
+        env:
+          AGENTSTUDIO_MAC_SIGN_IDENTITY: ${{ vars.MAC_SIGN_IDENTITY }}
+          AGENTSTUDIO_MAC_SIGN_TEAM: ${{ vars.MAC_SIGN_TEAM }}
+          MAC_CERTIFICATE_BASE64: ${{ secrets.MAC_CERTIFICATE_BASE64 }}
+          MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+          MAC_NOTARY_KEY_BASE64: ${{ secrets.MAC_NOTARY_KEY_BASE64 }}
+          MAC_NOTARY_KEY_ID: ${{ secrets.MAC_NOTARY_KEY_ID }}
+          MAC_NOTARY_ISSUER_ID: ${{ secrets.MAC_NOTARY_ISSUER_ID }}
+        run: bash dev/sign-mac-release.sh
+      - name: Verify the update archive
+        run: |
+          node dev/release-mac.mjs "$AGENTSTUDIO_MAC_OUTPUT"
+          node --experimental-strip-types dev/publish-mac.mjs check-update "$GITHUB_REF_NAME" "$RELEASE_REVISION" "$AGENTSTUDIO_MAC_OUTPUT/release"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: agentroom-macos-release
+          path: ${{ env.AGENTSTUDIO_MAC_OUTPUT }}/release/
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+
+  publish:
+    needs: [validate-tag, signed-package]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with:
+          ref: ${{ needs.validate-tag.outputs.revision }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: agentroom-macos-release
+          path: ${{ runner.temp }}/agentroom-mac-release
+      - name: Publish the verified GitHub Release and confirm client discovery
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_REVISION: ${{ needs.validate-tag.outputs.revision }}
+        run: node --experimental-strip-types dev/publish-mac.mjs publish "$GITHUB_REF_NAME" "$RELEASE_REVISION" "$RUNNER_TEMP/agentroom-mac-release"
