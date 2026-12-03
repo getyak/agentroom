@@ -30,7 +30,7 @@ concurrency:
 jobs:
   preview:
     if: github.event_name == 'pull_request'
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 30
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
@@ -95,7 +95,7 @@ jobs:
 
   signed-package:
     needs: validate-tag
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 65
     environment: macos-release
     env:
