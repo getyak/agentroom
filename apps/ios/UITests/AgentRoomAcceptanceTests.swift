@@ -275,7 +275,17 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         shareEmail.typeText("GUEST")
         XCTAssertFalse(createShare.isEnabled)
         shareEmail.typeText("@example.test")
-        tap(identified("room-agent-share-require-approval", in: app))
+        let approvalSwitch = app.switches["room-agent-share-require-approval"].firstMatch
+        reveal(approvalSwitch, in: app)
+        XCTAssertEqual(approvalSwitch.value as? String, "0")
+        // SwiftUI exposes the whole row as a switch. Its trailing control changes the value.
+        approvalSwitch.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
+        let approvalEnabled = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value == %@", "1"), object: approvalSwitch
+        )
+        let approvalResult = XCTWaiter.wait(for: [approvalEnabled], timeout: 5)
+        if approvalResult != .completed { capture("First-message approval switch did not turn on", in: app) }
+        XCTAssertEqual(approvalResult, .completed)
         tap(identified("room-agent-share-duration", in: app))
         tap(app.buttons["1 day"].firstMatch)
         tap(createShare)
