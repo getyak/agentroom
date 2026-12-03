@@ -38,13 +38,15 @@ New chat can create a Friends group and invite accepted friends. The invite appe
 
 Eligible owner messages in direct paired Agent chats expose `room-track-run-<runId>` when iOS allows Live Activities. The chat toolbar uses `room-stop-tracking-run` for the selected run. A system activity tap rechecks the exact run before opening the chat.
 
-## AgentRoom account on macOS and iOS
+## AgentRoom account on macOS, iOS, and Web
 
-The macOS personal login appears in Me, Settings → Account, and Add Friend. It uses the system browser for Apple and Google, with a separate email-code option. The native iPhone workspace also uses the system authentication session. Both clients read the same Friends account using the same verified email. The compatible Expo client has a Friends directory and a separate legacy Matrix entry.
+The macOS personal login appears in Me, Settings → Account, and Add Friend. It uses the system browser for Apple and Google, with a separate email-code option. The native iPhone workspace uses the system authentication session, and the Web workspace opens a browser sign-in window. All three read the same Friends account using the same verified email. The compatible Expo client has a Friends directory and a separate legacy Matrix entry.
 
 | Surface | `data-testid` / `testID` |
 | --- | --- |
 | Mac and Friends Web providers | `friends-account-login`, `friends-account-apple`, `friends-account-google`, `friends-account-email-option` |
+| Mac and Friends Web navigation | `friends-account-methods`, `friends-account-cancel`, `friends-account-change-email` |
+| Native iPhone account sign-in | `room-login`, `room-login-apple`, `room-login-google`, `room-login-email-option`, `room-login-methods`, `room-login-email`, `room-login-code`, `room-login-submit`, `room-login-resend`, `room-login-change-email` |
 | Expo iOS login and handoff | `friends-mobile-login`, `friends-mobile-apple`, `friends-mobile-google`, `friends-mobile-email-option`, `friends-mobile-email`, `friends-mobile-code`, `friends-mobile-send`, `friends-mobile-verify`, `friends-mobile-error`, `friends-mobile-retry` |
 | Expo iOS signed-in account and contacts | `friends-mobile-account`, `friends-mobile-contacts`, `friends-mobile-contact-<code>`, `friends-mobile-logout` |
 | Expo iOS workspace switch | `friends-mobile-matrix`, `signin-open-friends`, `settings-open-friends` |
