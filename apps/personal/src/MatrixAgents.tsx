@@ -81,22 +81,27 @@ export function MatrixAgents({ roomId, act, bridge, onOpenAgent, onImported, dir
   onOpenAgent(card: FederatedRemoteAgentCard): void; onImported(contactId: string): void;
   directoryOnly?: boolean;
 }) {
-  const [editingShare, setEditingShare] = useState<{ revision: number; selections: FederatedAgentSelection[] }>();
+  const [editingShare, setEditingShare] = useState<{ revision: number; selections: FederatedAgentSelection[]; changeCalls: boolean; showAllFriendProfiles: boolean }>();
   const [identity, setIdentity] = useState<string>();
   const { view, perform, pending, error } = useRoomAgents({ roomId, act, bridge }, true);
+  const readyView = view?.ready ? view : undefined;
 
   function edit() {
     if (!view) return;
     const shared = view.shared;
-    setEditingShare({ revision: shared?.revision ?? 0, selections: view.proposedShare ?? (shared?.revision ? view.sharedSelections ?? [] : defaultFederatedAgentSelections(view.candidates)) });
+    setEditingShare({
+      revision: shared?.revision ?? 0,
+      selections: view.proposedShare ?? (shared?.revision ? view.sharedSelections ?? [] : defaultFederatedAgentSelections(view.candidates)),
+      changeCalls: Boolean(view.proposedShare),
+      showAllFriendProfiles: view.showAllFriendProfiles ?? true,
+    });
   }
 
   return <div className="matrix-agent-panel" data-testid="matrix-agent-panel">
-    {!view?.ready ? <section className="contact-agent-directory">
-      <h3>好友的 Agent</h3><p className="contact-agent-empty" role="status" data-testid="matrix-agents-waiting">正在同步好友展示的 Agent…</p>
-    </section> : <>
-      <FederatedAgentCards cards={view.cards} names={view.profileNames} outgoing={view.outgoing}
-        onCall={onOpenAgent} onIdentity={card => setIdentity(card.targetKey)} />
+    <FederatedAgentCards cards={readyView?.cards} profiles={readyView?.friendAgentProfiles} names={readyView?.profileNames}
+      outgoing={readyView?.outgoing} waiting={readyView ? undefined : "正在同步好友的 Agent…"}
+      onCall={onOpenAgent} onIdentity={card => setIdentity(card.targetKey)} />
+    {view?.ready && <>
       {identity && <IdentityEditor key={identity} roomId={roomId} card={view.cards.find(card => card.targetKey === identity)}
         outbox={view.identityOutbox.filter(item => item.targetKey === identity)} perform={perform} pending={pending} error={error}
         templateRuntimes={view.templateRuntimes} act={act} onImported={onImported} onClose={() => setIdentity(undefined)} />}
@@ -109,11 +114,21 @@ export function MatrixAgents({ roomId, act, bridge, onOpenAgent, onImported, dir
         <summary data-testid="matrix-agent-panel-open">进阶共享与授权</summary>
       <div className="friends-actions"><button type="button" className="friends-button" data-testid="matrix-agent-share-edit" onClick={edit} disabled={pending}>{view.proposedShare ? "确认好友申请时选择的 Agent" : "为这位好友调整分享"}</button></div>
       {editingShare && <section className="friends-card">
+        <label className="contact-agent-visibility-option">
+          <input type="checkbox" checked={editingShare.showAllFriendProfiles} disabled={pending} data-testid="matrix-agent-show-all-profiles"
+            onChange={event => setEditingShare({ ...editingShare, showAllFriendProfiles: event.target.checked })} />
+          <span>向这位好友展示所有可见 Agent<small>取消勾选后，只展示下方选中的 Agent。</small></span>
+        </label>
         <FederatedAgentSelector candidates={view.candidates} selections={editingShare.selections} disabled={pending}
-          onChange={selections => setEditingShare({ ...editingShare, selections })} />
+          legend="好友可以申请对话的 Agent"
+          onChange={selections => setEditingShare({ ...editingShare, selections, changeCalls: true })} />
         <div className="friends-actions">
           <button type="button" className="friends-button primary" data-testid="matrix-agent-share-save" disabled={pending}
-            onClick={async () => { if (await perform({ action: "agent-share", roomId, expectedVersion: editingShare.revision, selections: editingShare.selections })) setEditingShare(undefined); }}>保存并分享</button>
+            onClick={async () => {
+              if (await perform({ action: "agent-share", roomId, expectedVersion: editingShare.revision,
+                ...(editingShare.changeCalls && { selections: editingShare.selections }),
+                showAllFriendProfiles: editingShare.showAllFriendProfiles })) setEditingShare(undefined);
+            }}>保存并分享</button>
           <button type="button" className="friends-text" onClick={() => setEditingShare(undefined)} disabled={pending}>取消</button>
         </div>
       </section>}
@@ -143,13 +158,14 @@ export function MatrixAgents({ roomId, act, bridge, onOpenAgent, onImported, dir
 export function MatrixFriendAgentProfile({ roomId, act, bridge }: AgentRoom) {
   const [open, setOpen] = useState(false);
   const { view } = useRoomAgents({ roomId, act, bridge }, open);
-  const names = [...new Set([...(view?.cards.map(card => card.name) ?? []), ...(view?.profileNames ?? [])])];
+  const names = [...new Set([...(view?.friendAgentProfiles?.map(profile => profile.name) ?? []),
+    ...(view?.cards.map(card => card.name) ?? []), ...(view?.profileNames ?? [])])];
   return <details className="friends-card" onToggle={event => setOpen(event.currentTarget.open)}>
     <summary data-testid="matrix-friend-profile-open">名片</summary>
-    {open && (view?.ready ? names.length ?
+    {open && (view?.ready && (names.length > 0 || view.friendAgentProfiles !== undefined) ? names.length ?
       <ul className="friends-profile-agents" data-testid="matrix-friend-profile-names">{names.map(name => <li key={name}>{name}</li>)}</ul> :
-      <p className="friends-muted">这位好友还没有展示 Agent。</p> :
-      <p className="friends-muted">正在等待好友身份和设备同步。</p>)}
+      <p className="friends-muted">这位好友暂无可见的 Agent。</p> :
+      <p className="friends-muted" role="status">暂未收到完整的 Agent 列表。</p>)}
   </details>;
 }
 

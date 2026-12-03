@@ -186,8 +186,10 @@
 .matrix-contact-pane .matrix-profile-hero .im-contact-summary > .im-avatar { width: 61px; height: 61px; flex-basis: 61px; }
 .matrix-contact-pane .matrix-profile-hero .im-contact-summary h2 { font-size: clamp(20px, 3vw, 26px); }
 
-.contact-agent-directory { display: grid; min-width: 0; }
+.matrix-contact-unverified-agents { display: grid; gap: 4px; min-width: 0; }
+.contact-agent-directory { display: grid; width: 100%; min-width: 0; }
 .contact-agent-directory > h3 { margin: 0 0 7px; color: var(--im-ink); font-size: 14px; font-weight: 650; }
+.contact-agent-list { margin: 0; padding: 0; list-style: none; }
 .contact-agent-entry {
   display: flex;
   align-items: center;
@@ -199,10 +201,21 @@
 }
 .contact-agent-entry-main { min-width: 0; }
 .contact-agent-entry .friends-directory-identity { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.friends-directory-identity > .friends-directory-portrait { display: flex; flex: none; }
+.friends-directory-identity > .im-icon { flex: none; }
 .contact-agent-entry :is(strong, small) { display: block; min-width: 0; overflow-wrap: anywhere; }
 .contact-agent-entry strong { color: var(--im-ink); font-size: 13px; }
-.contact-agent-entry small { color: var(--im-muted); font-size: 11px; }
+.contact-agent-entry small { color: var(--im-muted); font-size: 12px; opacity: 1; }
 .contact-agent-entry .friends-directory-facts { display: flex; flex-wrap: wrap; gap: 2px 9px; }
+.contact-agent-entry .friends-directory-facts > span { min-width: 0; }
+.contact-agent-entry .friends-directory-facts :is(i, svg) { flex: none; }
+.contact-agent-status { --contact-agent-status-color: var(--im-muted); }
+.contact-agent-status[data-status="available"] { --contact-agent-status-color: #3f9d80; }
+.contact-agent-status[data-status="busy"] { --contact-agent-status-color: var(--im-blue); }
+.contact-agent-status[data-status="waiting"],
+.contact-agent-status[data-status="setup"] { --contact-agent-status-color: var(--attention, #a66e2d); }
+.contact-agent-status > i { border-color: var(--contact-agent-status-color); }
+.contact-agent-status:not([data-status="unknown"]) > i { background: var(--contact-agent-status-color); }
 .contact-agent-entry .friends-directory-skills { margin: 5px 0 0; }
 .contact-agent-action {
   flex: none;
@@ -215,13 +228,16 @@
   font-weight: 650;
 }
 .contact-agent-action:hover { background: color-mix(in srgb, var(--im-blue) 14%, var(--im-paper)); }
-.contact-agent-names { margin: 0; padding: 0; list-style: none; }
-.contact-agent-names .contact-agent-entry { justify-content: flex-start; }
-.contact-agent-empty { margin: 0; padding: 7px 0 10px; color: var(--im-muted); font-size: 13px; }
+.contact-agent-directory > .contact-agent-hint,
+.contact-agent-directory > .contact-agent-empty { margin: 0; color: var(--im-muted); font-size: 12px; }
+.contact-agent-empty { padding: 7px 0 10px; }
 .contact-agent-settings { margin-top: 16px; color: var(--im-muted); }
 .contact-agent-settings > summary { padding: 7px 0; cursor: pointer; font-size: 12px; }
 .contact-agent-settings[open] > summary { margin-bottom: 6px; }
 .contact-agent-settings > .friends-card { margin-top: 8px; }
+.contact-agent-visibility-option { display: flex; align-items: flex-start; gap: 7px; color: var(--im-ink); }
+.matrix-agent-panel .contact-agent-visibility-option > input { flex: none; width: auto; margin-block-start: 3px; }
+.contact-agent-visibility-option > span { min-width: 0; }
 .contact-agent-approval { gap: 10px; padding: 14px; }
 .contact-approval-message { padding: 9px 12px; border-radius: 10px; background: var(--im-hover); min-width: 0; }
 .contact-approval-message .prose > :first-child { margin-top: 0; }
