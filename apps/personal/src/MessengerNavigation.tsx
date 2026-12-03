@@ -26,7 +26,7 @@ function UnreadBadge({ count = 0, testId }: { count?: number; testId: string }) 
 }
 
 export function NavigationRail({ page, owner, ownerContact, pending, unread = 0, friendsUnread = false, onScreen, onAgentActivity, onProfile, onSettings, onRefresh, updateControl }: {
-  page: MessengerScreen | "agent-activity"; owner: string; ownerContact?: AvatarContact; pending: number; unread?: number; friendsUnread?: boolean;
+  page: MessengerScreen | "agent-activity"; owner: string; ownerContact?: Contact; pending: number; unread?: number; friendsUnread?: boolean;
   onScreen: (screen: MessengerScreen) => void; onProfile: () => void; onSettings: () => void; onRefresh: () => void; updateControl?: ReactNode;
   onAgentActivity?: () => void;
 }) {
