@@ -169,8 +169,22 @@ export class FriendsAccounts {
     `).get(digest(identity.token), Number(identity.browser), this.directory.clock());
   }
 
-  sessions(code, identity) {
+  requireExpectedSession(code, identity, current, expected) {
+    if (expected !== undefined && (!identity.browser || expected !== this.mac('session-view', current) || this.session(identity)?.code !== code)) {
+      throw new APIError(409, 'friend_login_changed', '登录状态已改变，请刷新后重试');
+    }
+  }
+
+  sessions(code, identity, expected) {
     const current = digest(identity.token);
+    if (expected === undefined) return this.listSessions(code, current);
+    return this.directory.transaction(() => {
+      this.requireExpectedSession(code, identity, current, expected);
+      return this.listSessions(code, current);
+    }, false);
+  }
+
+  listSessions(code, current) {
     return { sessions: this.db.prepare(`SELECT token_hash,browser,created_at,expires_at
       FROM friend_login_sessions WHERE code=? AND expires_at>? ORDER BY token_hash=? DESC, expires_at DESC LIMIT 100`)
       .all(code, this.directory.clock(), current).map(row => ({
@@ -180,14 +194,17 @@ export class FriendsAccounts {
       })) };
   }
 
-  revokeSession(code, identity, id) {
-    if (typeof id !== 'string' || !/^[0-9a-f]{64}$/.test(id)) throw new APIError(400, 'invalid_input', '请检查会话标识');
+  revokeSession(code, identity, id, expected) {
     const current = digest(identity.token);
-    const row = this.db.prepare('SELECT token_hash FROM friend_login_sessions WHERE code=? AND expires_at>? AND token_hash<>?')
-      .all(code, this.directory.clock(), current).find(item => this.mac('session-view', item.token_hash) === id);
-    if (!row) throw new APIError(404, 'friend_session_unavailable', '找不到此账号的其他会话');
-    this.db.prepare('DELETE FROM friend_login_sessions WHERE code=? AND token_hash=?').run(code, row.token_hash);
-    return this.sessions(code, identity);
+    return this.directory.transaction(() => {
+      this.requireExpectedSession(code, identity, current, expected);
+      if (typeof id !== 'string' || !/^[0-9a-f]{64}$/.test(id)) throw new APIError(400, 'invalid_input', '请检查会话标识');
+      const row = this.db.prepare('SELECT token_hash FROM friend_login_sessions WHERE code=? AND expires_at>? AND token_hash<>?')
+        .all(code, this.directory.clock(), current).find(item => this.mac('session-view', item.token_hash) === id);
+      if (!row) throw new APIError(404, 'friend_session_unavailable', '找不到此账号的其他会话');
+      this.db.prepare('DELETE FROM friend_login_sessions WHERE code=? AND token_hash=?').run(code, row.token_hash);
+      return this.listSessions(code, current);
+    });
   }
 
   logout(identity) {

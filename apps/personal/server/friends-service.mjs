@@ -79,7 +79,7 @@ const actionFields = {
   'profile-agents': ['code'], 'profile-agent-visibility': ['agentId', 'name', 'visible'],
   'auth-start': ['email'], 'auth-verify': ['challengeId', 'code', 'name', 'useExisting', 'providerReceipt', 'providerVerifier'], 'auth-logout': ['actorCode'],
   'auth-provider-start': ['provider', 'client', 'verifierHash'], 'auth-provider-finish': ['receipt', 'verifier', 'name', 'useExisting'],
-  'auth-sessions': ['actorCode'], 'auth-revoke-session': ['actorCode', 'sessionId'],
+  'auth-sessions': ['actorCode', 'expectedCurrentSessionId'], 'auth-revoke-session': ['actorCode', 'sessionId', 'expectedCurrentSessionId'],
   'lookup-email': ['email', 'actorCode'], 'set-email-discovery': ['enabled', 'actorCode'],
   'contact-preferences-set': ['actorCode', 'code', 'version', 'alias', 'note', 'labels', 'labelsSet', 'favorite', 'hidden'],
   'mobile-proof': ['sourceOrigin'], 'mobile-proof-check': ['sourceOrigin', 'sourceId'],
@@ -1460,7 +1460,9 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           friendInbox: directory.friendInbox(person.code),
           conversationPreferences: directory.conversationPreferences(person.code), conversationMute: true,
           conversationPreferenceSources: directory.conversationPreferenceSources(person.code),
-          ...(accountIdentity.browser && { receivedAgentResume: true, receivedAgentExcerpt: true, ownedAgentThreads: mobileSources.readThreadIndex(person.code,
+          ...(accountIdentity.browser && {
+            boundSessionRevocation: true, receivedAgentResume: true, receivedAgentExcerpt: true,
+            ownedAgentThreads: mobileSources.readThreadIndex(person.code,
             ownedWorkspaceRelay.browserSources(person.code, mobileSources.list(person.code).sources)) }),
           receivedConversations: agentCards.received({ scope: 'conversations' }, person, origin),
           mobileInboxReadPositions: true,
@@ -1519,8 +1521,8 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       if (sessionAction) {
         checkRate(buckets, `auth-sessions:${session.code}`, 60);
         return json(response, 200, input.action === 'auth-sessions'
-          ? accounts.sessions(session.code, accountIdentity)
-          : accounts.revokeSession(session.code, accountIdentity, input.sessionId));
+          ? accounts.sessions(session.code, accountIdentity, input.expectedCurrentSessionId)
+          : accounts.revokeSession(session.code, accountIdentity, input.sessionId, input.expectedCurrentSessionId));
       }
       if (input.action === 'auth-logout') {
         accounts.logout(identity);
