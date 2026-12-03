@@ -287,7 +287,7 @@ function applePushTransport(env, { openSession = connect, clock = Date.now } = {
       request.once('error', reject);
       request.once('close', () => {
         session.close();
-        if (readActivityError) reject(new Error('APNs request closed before the response completed'));
+        if (status === undefined || readActivityError) reject(new Error('APNs request closed before the response completed'));
       });
       request.resume();
       request.end(JSON.stringify(payload));

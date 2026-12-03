@@ -158,6 +158,8 @@ Mac 和独立好友页在打开好友面板时长轮询当前账号的修订号�
 
 同一个事件发往同一设备时，首次投递和服务重启后的重试沿用同一个 `apns-collapse-id`。标识从持久投递记录与设备令牌派生，其他事件或其他设备各有自己的值。APNs 使用该头合并同一提醒的多次请求，客户端仍按服务端状态同步实际消息。 [APNs 请求头](https://developer.apple.com/documentation/usernotifications/sending-notification-requests-to-apns?changes=_3_4)
 
+若普通提醒的 HTTP/2 流在返回响应头前关闭，服务将当次投递标记为未知，按原队列和原标识安排重试，后续提醒可继续投递。 [Node.js HTTP/2 流关闭](https://nodejs.org/api/http2.html#event-close_1)
+
 已登记发布设备的审批源由该设备上报提醒。推送只带通用提示、打开所需标识、接收账号和 Friends 源站摘要。升级前已入队的提醒在重试时补全范围。点开后 iPhone 核对已提供的范围，再从权威服务读取原会话或审批。群 Agent 的执行回执仍在群聊内查看。 [跨端 Messenger 设计](cross-platform-messenger-design.md) · [iPhone 推送配置](../../apps/ios/README.md#signed-links-and-push)
 
 ### 自有 Agent 运行活动的后台注册

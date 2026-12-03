@@ -2,19 +2,25 @@ import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { connect, constants, createServer } from 'node:http2';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { setTimeout as wait } from 'node:timers/promises';
 import { liveActivityPushFromEnv, mobilePushFromEnv } from './friends-mobile-push.mjs';
 
-test('ActivityKit writes use their own APNs topic and expose only the current phase', async t => {
+async function appleEnvironment(t) {
   const directory = await mkdtemp(join(tmpdir(), 'agentroom-activity-push-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const fixtureKey = join(directory, 'test-apns-key.pem');
   const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
   await writeFile(fixtureKey, privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
-  const env = { AGENTROOM_APNS_KEY_PATH: fixtureKey, AGENTROOM_APNS_KEY_ID: 'A012345678',
+  return { AGENTROOM_APNS_KEY_PATH: fixtureKey, AGENTROOM_APNS_KEY_ID: 'A012345678',
     AGENTROOM_APNS_TEAM_ID: 'B012345678', AGENTROOM_APNS_ENV: 'sandbox', AGENTROOM_APNS_TOPIC: 'com.example.AgentRoom' };
+}
+
+test('ActivityKit writes use their own APNs topic and expose only the current phase', async t => {
+  const env = await appleEnvironment(t);
   assert.equal(liveActivityPushFromEnv(env), undefined);
   assert.throws(() => liveActivityPushFromEnv({ AGENTROOM_APNS_LIVE_ACTIVITIES: '1' }), /APNs configuration/);
 
@@ -86,4 +92,31 @@ test('ActivityKit writes use their own APNs topic and expose only the current ph
   assert.deepEqual(await relay.send(update), { status: 400 });
   assert.equal(await mobilePushFromEnv(env, options)(token, alertBody), 400);
   assert.equal(captures.at(-1).headers['apns-collapse-id'], undefined);
+});
+
+test('ordinary APNs alerts settle when an HTTP/2 stream closes without response headers', async t => {
+  const env = await appleEnvironment(t);
+  const provider = createServer();
+  const paths = [];
+  provider.on('stream', (stream, headers) => {
+    paths.push(headers[':path']);
+    stream.on('end', () => {
+      if (paths.length === 1) stream.close(constants.NGHTTP2_NO_ERROR);
+      else {
+        stream.respond({ ':status': 200 });
+        stream.end();
+      }
+    });
+    stream.resume();
+  });
+  await new Promise(resolve => provider.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => provider.close(resolve)));
+  const push = mobilePushFromEnv(env, { openSession: () => connect(`http://127.0.0.1:${provider.address().port}`) });
+  const first = 'ab'.repeat(32), second = 'cd'.repeat(32);
+  const payload = { aps: { alert: 'Synthetic notification' } };
+  const closed = push(first, payload).then(status => ({ status }), error => ({ failure: error.message }));
+  assert.deepEqual(await Promise.race([closed, wait(1000, { pending: true }, { ref: false })]),
+    { failure: 'APNs request closed before the response completed' });
+  assert.equal(await push(second, payload), 200);
+  assert.deepEqual(paths, [`/3/device/${first}`, `/3/device/${second}`]);
 });
