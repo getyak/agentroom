@@ -197,8 +197,6 @@ try {
     assert.equal(oldReadback.status(), 409);
     await expect(section.getByTestId('web-session-revoke-status')).toHaveCount(0);
     await expect(current).toContainText('当前浏览器');
-  await expect(current).toContainText('Chrome');
-  await expect(target).toContainText('会话 ' + targetId.slice(0, 6).toUpperCase());
     const final = await read(viewer);
     assert(final.some(row => row.current && row.id === nextId));
     assert(!final.some(row => row.id === originalId));

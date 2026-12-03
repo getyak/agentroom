@@ -31,7 +31,12 @@ const deviceTypes = {
   unknown: "未知的 AgentRoom 设备",
 };
 
-export function accountSessionDevice(session: AccountSession) {
+export function accountSessionDevice(session: AccountSession): {
+  kind: keyof typeof deviceTypes;
+  name: string;
+  type?: string;
+  reference: string;
+} {
   const device = session.device;
   const kind = session.platform === "browser" ? "browser" :
     device && typeof device === "object" && "kind" in device &&

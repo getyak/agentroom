@@ -3,7 +3,8 @@ export const friendsLoginDeviceHeader = 'x-agentroom-client-device';
 export function loginDeviceName(value) {
   if (typeof value !== 'string' || /[\p{Cc}\p{Bidi_Control}]/u.test(value)) return;
   const name = value.trim().normalize('NFC');
-  return name && Buffer.byteLength(name) <= 96 ? name : undefined;
+  // Keep the full 100-session response within older iPhone clients' 32 KiB limit.
+  return name && Buffer.byteLength(JSON.stringify(name)) <= 96 ? name : undefined;
 }
 
 export function readFriendsLoginDevice(headers, browser) {

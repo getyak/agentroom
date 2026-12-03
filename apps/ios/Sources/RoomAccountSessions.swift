@@ -71,7 +71,7 @@ struct RoomAccountLoginSession: Identifiable, Decodable, Sendable {
 }
 
 struct RoomAccountSessionsReply: Decodable, Sendable {
-    static let maximumResponseBytes = 64 * 1024
+    static let maximumResponseBytes = 32 * 1024
     static let maximumSessions = 100
     let sessions: [RoomAccountLoginSession]
 
