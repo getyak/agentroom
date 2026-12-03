@@ -37,6 +37,7 @@ test('iPhone and desktop share a work thread through the opt-in Mac listener wit
   let clock = Date.now();
   const sentPush = new EventEmitter(), workspaceEvents = new EventEmitter();
   const pushed = [];
+  let pairingPrompt;
   let delayedCardWrite;
   let delayedGroupReply;
   let friends, app;
@@ -95,6 +96,7 @@ test('iPhone and desktop share a work thread through the opt-in Mac listener wit
     discoverLocalAgents: async () => ({ agents: [{ id: 'pi', name: 'Pi', installed: true, auth: { status: 'configured' },
       execution: { supported: true } }] }),
     executeLocalAgent: execute, onChange: () => workspaceEvents.emit('update'),
+    onMobilePairingPrompt: prompt => { pairingPrompt = prompt; },
     agentCardBinding: async () => ({ backend: 'pi', execution: { agentId: 'pi', provider: 'fixture', model: 'fixture' }, fingerprint: 'fixture' }),
     agentCardExecutor: { execute, close: async () => {} },
     mobileCompanion: { port: 0, publicOrigin: sourceOrigin, ownerCode: phone.profile.code, pairingCodeHash: digest(pairingCode),
@@ -116,7 +118,30 @@ test('iPhone and desktop share a work thread through the opt-in Mac listener wit
   assert.equal((await request(mobileBase + '/pair', pairing, { token: wrongProof })).status, 401);
   assert.equal((await request(mobileBase + '/pair', pairing, { token: phone.sessionToken })).status, 401);
   const proof = await prove();
-  const { deviceToken, sourceId } = await ok(request(mobileBase + '/pair', pairing, { token: proof }));
+  const connection = { deviceName: pairing.deviceName, clientId: randomUUID() };
+  assert.equal((await request(mobileBase + '/pair/request', connection, { token: wrongProof })).status, 401);
+  assert.equal((await request(mobileBase + '/pair/request', { ...connection, sourceId: randomUUID() }, { token: proof })).status, 404);
+  assert.equal(pairingPrompt, undefined);
+  const enrollment = await ok(request(mobileBase + '/pair/request', connection, { token: proof }));
+  assert.deepEqual(Object.keys(enrollment).sort(), ['expiresAt', 'requestId', 'sourceId', 'sourceName']);
+  assert.match(pairingPrompt.code, /^\d{6}$/);
+  assert.equal(pairingPrompt.deviceName, connection.deviceName);
+  assert.equal(pairingPrompt.expiresAt, Date.parse(enrollment.expiresAt));
+  assert.deepEqual(await ok(request(mobileBase + '/pair/request', connection, { token: await prove() })), enrollment);
+  const desktopSession = app.store.get('friends_identity', 'friend-login-' + digest(friends.origin));
+  const { proof: secondPhoneProof } = await ok(request(endpoint, { action: 'mobile-proof', sourceOrigin }, {
+    headers: app.store.vault.authorization(desktopSession),
+  }));
+  const shortPairing = { requestId: enrollment.requestId, pairingCode: pairingPrompt.code, deviceName: connection.deviceName, clientId: randomUUID() };
+  assert.equal((await request(mobileBase + '/pair/request', connection, { token: secondPhoneProof })).status, 429);
+  assert.equal((await request(mobileBase + '/pair', shortPairing, { token: secondPhoneProof })).status, 409);
+  const wrongCode = shortPairing.pairingCode === '123456' ? '654321' : '123456';
+  assert.equal((await request(mobileBase + '/pair', { ...shortPairing, pairingCode: wrongCode }, { token: await prove() })).status, 403);
+  const { deviceToken, sourceId } = await ok(request(mobileBase + '/pair', shortPairing, { token: await prove() }));
+  assert.equal(pairingPrompt, null);
+  assert.equal(sourceId, enrollment.sourceId);
+  assert.equal((await ok(request(mobileBase + '/pair', shortPairing, { token: await prove() }))).deviceToken, deviceToken);
+  assert.equal((await request(mobileBase + '/pair', { ...shortPairing, clientId: randomUUID() }, { token: proof })).status, 409);
   const mobile = (path, body) => request(mobileBase + path, body, { token: proof, headers: { 'X-AgentRoom-Device': deviceToken } });
   assert.equal((await desktop('/mobile/v1/state')).status, 404);
   const state = await ok(mobile('/state'));

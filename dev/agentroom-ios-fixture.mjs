@@ -244,6 +244,7 @@ await new Promise((resolve, reject) => {
   sourceGateway.listen(0, '127.0.0.1', resolve);
 });
 const pairingCode = token();
+let pendingPairingPrompt;
 const sourceOrigin = 'http://127.0.0.1:' + sourceGateway.address().port;
 const execute = async ({ signal } = {}) => {
   if (heldRuns.size && workspace?.worker.current) {
@@ -283,7 +284,7 @@ async function waitForExactRead(runId, phase) {
 async function openWorkspace(folder, mobileCompanion) {
   const server = await createPersonalServer({
     dataDir: join(directory, folder), port: 0, friendsOrigin: friends.origin, assistantManager: false,
-    mobileCompanion,
+    mobileCompanion, onMobilePairingPrompt: mobileCompanion ? prompt => { pendingPairingPrompt = prompt; } : undefined,
     ...(!model && {
       discoverLocalAgents: async () => ({ agents: [{ id: 'pi', name: 'Pi', installed: true,
         auth: { status: 'configured' }, execution: { supported: true } }] }),
@@ -389,6 +390,10 @@ control = createServer(async (request, response) => {
     if (command === 'code') {
       const code = codes.get(emails.phone);
       return responseJSON(response, { code: code ?? null });
+    }
+    if (command === 'pairing-prompt') {
+      if (!pendingPairingPrompt || pendingPairingPrompt.expiresAt <= Date.now()) return responseJSON(response, {}, 404);
+      return responseJSON(response, { code: pendingPairingPrompt.code });
     }
     if (command === 'hold-account-state' && !accountStateGate) {
       advertiseSignInProviders = true;
@@ -648,7 +653,11 @@ control = createServer(async (request, response) => {
         failed: false, text: 'Confirmed on the Desktop Group Agent.' }, peerAuth);
       return responseJSON(response, { ok: state === 'finished' });
     }
-    if (command === 'visitor-request') {
+    if (command === 'visitor-request' || command === 'pairing-visitor-request') {
+      if (command === 'pairing-visitor-request') {
+        await desktop('/friends', { action: 'card-create', clientId: randomUUID(), localAgentId: agentId,
+          audience: 'public', name: 'Pairing test Agent', requireApproval: true });
+      }
       const { cards } = await desktop('/friends', { action: 'card-list' });
       const card = cards.find(item => item.audience === 'public');
       if (!card) return responseJSON(response, {}, 404);

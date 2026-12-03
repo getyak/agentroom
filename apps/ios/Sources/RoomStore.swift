@@ -824,20 +824,52 @@ final class RoomStore {
         }
     }
 
-    func pairSource(url: String, code: String) async -> Bool {
+    func requestSourcePairing(origin: URL, sourceId: String?, clientId: String) async -> RoomPairingStart? {
+        guard let current = account else { return nil }
+        let sessionID = accountSessionID
+        return await perform(default: nil) {
+            let proof = try await FriendsTransport(http: self.http, origin: current.origin)
+                .action(SourceProof.self, "mobile-proof", token: current.token, fields: ["sourceOrigin": origin.absoluteString])
+            guard self.accountSessionID == sessionID, !Task.isCancelled else { return nil }
+            var fields = ["deviceName": "iPhone", "clientId": clientId]
+            if let sourceId { fields["sourceId"] = sourceId }
+            do {
+                let request = try await self.http.call(RoomPairingRequest.self, origin: origin,
+                    path: "api/mobile/v1/pair/request", token: proof.proof, body: fields)
+                guard self.accountSessionID == sessionID, !Task.isCancelled else { return nil }
+                guard (sourceId == nil || sourceId == request.sourceId), !self.retiredSourceIds.contains(request.sourceId) else {
+                    throw RoomServerError(status: 409, message: String(localized: "This workspace has changed. Refresh and try again."))
+                }
+                return .requested(request)
+            } catch let error as RoomServerError where error.code == "mobile_device_required" || error.code == "mobile_not_found" {
+                guard self.accountSessionID == sessionID, !Task.isCancelled else { return nil }
+                return .legacy
+            }
+        }
+    }
+
+    func pairSource(url: String, code: String, request: RoomPairingRequest? = nil, sourceId: String? = nil) async -> RoomSource? {
         guard let current = account, let origin = RoomHTTP.origin(url) else {
             errorMessage = "Enter the workspace’s HTTPS address."
-            return false
+            return nil
         }
-        let key = "pair/" + origin.absoluteString
-        let paired = await perform(default: false, receiptKey: key) {
+        let sessionID = accountSessionID
+        let key = "pair/" + origin.absoluteString + (request.map { "/" + $0.requestId } ?? "")
+        let paired: RoomSource? = await perform(default: nil, receiptKey: key) {
             let pairingCode = code.trimmingCharacters(in: .whitespacesAndNewlines)
             let clientId = try self.receipt(key, material: pairingCode)
             let proof = try await FriendsTransport(http: self.http, origin: current.origin)
                 .action(SourceProof.self, "mobile-proof", token: current.token, fields: ["sourceOrigin": origin.absoluteString])
+            guard self.accountSessionID == sessionID, !Task.isCancelled else { return nil }
+            var fields = ["pairingCode": pairingCode, "deviceName": "iPhone", "clientId": clientId]
+            if let request { fields["requestId"] = request.requestId }
             let result = try await self.http.call(PairReply.self, origin: origin, path: "api/mobile/v1/pair", token: proof.proof,
-                                                  body: ["pairingCode": pairingCode, "deviceName": "iPhone", "clientId": clientId])
-            guard self.account?.token == current.token, !self.retiredSourceIds.contains(result.sourceId) else { return false }
+                                                  body: fields)
+            guard self.accountSessionID == sessionID, !Task.isCancelled else { return nil }
+            let expected = request?.sourceId ?? sourceId
+            guard (expected == nil || expected == result.sourceId), !self.retiredSourceIds.contains(result.sourceId) else {
+                throw RoomServerError(status: 409, message: String(localized: "This workspace has changed. Refresh and try again."))
+            }
             let source = SourceCredentials(url: origin, sourceId: result.sourceId, sourceName: result.sourceName,
                                            deviceToken: result.deviceToken, accountCode: current.profile.code, accountOrigin: current.origin)
             var sources = self.sourceCredentials.filter { $0.sourceId != source.sourceId }
@@ -849,9 +881,17 @@ final class RoomStore {
             }
             self.sourceCredentials = sources
             self.finishReceipt(key)
-            return true
+            return RoomSource(id: result.sourceId, name: result.sourceName, status: "online")
         }
-        if paired { await refresh() }
+        if let paired {
+            if request != nil, let transport = source(paired.id) {
+                _ = await refreshPairedSource(transport)
+                rebuild()
+            } else {
+                await refresh()
+            }
+        }
+        guard accountSessionID == sessionID, !Task.isCancelled else { return nil }
         return paired
     }
 
@@ -867,6 +907,12 @@ final class RoomStore {
             self.rebuild()
             return true
         }
+    }
+
+    func refreshWorkspace(_ id: String) async {
+        guard let transport = source(id) else { return }
+        _ = await refreshPairedSource(transport)
+        if isCurrentSource(transport), !Task.isCancelled { rebuild() }
     }
 
     func canRetireSource(_ source: RoomSource) -> Bool {

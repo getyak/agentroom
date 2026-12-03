@@ -10,6 +10,16 @@ struct RoomAccount: Codable, Sendable {
     let code: String
 }
 
+struct RoomPairingRequest: Decodable, Sendable {
+    let requestId: String
+    let sourceId: String
+    let expiresAt: Date
+}
+
+enum RoomPairingStart {
+    case requested(RoomPairingRequest), legacy
+}
+
 struct RoomChat: Identifiable, Hashable, Sendable {
     let id: String
     let title: String

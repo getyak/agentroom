@@ -230,6 +230,7 @@ export async function createPersonalServer(options = {}) {
     onSessionChanged: () => {
       agentCardHost.kick();
       friendsAgentHost.accountChanged();
+      mobileCompanion?.recheckPairingSession();
       if (friends.session) {
         mobileCompanion?.publish();
         publishWorkspaceDiscovery();
@@ -491,6 +492,7 @@ export async function createPersonalServer(options = {}) {
     mobileCompanion = mobileConfig && createMobileCompanion({
       config: mobileConfig, store, messenger, decisions,
       verifyOwner: (proof, ownerCode, sourceId) => verifyCompanionOwner(friends, proof, ownerCode, mobileConfig.publicOrigin, sourceId),
+      onPairingPrompt: options.onMobilePairingPrompt,
       appendMessage: appendChatMessage,
       refreshAgents: async () => { const detected = await localAgents(); if (!switchPrepared && !shuttingDown) messenger.sync(detected); },
       onThreadChanged: (threadId, send) => { notify({ threadId }); if (send) worker.kick(); },

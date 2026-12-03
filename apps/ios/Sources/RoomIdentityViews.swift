@@ -394,6 +394,7 @@ struct RoomLoginView: View {
 struct RoomAccountView: View {
     let store: RoomStore
     let matrix: RoomMatrixTransport
+    let openChat: (RoomChat) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
@@ -440,9 +441,16 @@ struct RoomAccountView: View {
                 Section("Workspaces") {
                     ForEach(store.sources, id: \.id) { source in
                         Group {
-                            if let origin = source.pairingOrigin {
+                            if source.paired {
                                 NavigationLink {
-                                    RoomSourceView(store: store, embedded: true, pairingOrigin: origin)
+                                    RoomPairedWorkspaceView(store: store, workspace: source, openChat: openChat)
+                                } label: {
+                                    workspaceLabel(source)
+                                }
+                            } else if let origin = source.pairingOrigin {
+                                NavigationLink {
+                                    RoomSourceView(store: store, openChat: openChat, embedded: true,
+                                                   pairingOrigin: origin, sourceId: source.id)
                                 } label: {
                                     workspaceLabel(source)
                                 }
@@ -462,7 +470,7 @@ struct RoomAccountView: View {
                         }
                     }
                     NavigationLink {
-                        RoomSourceView(store: store, embedded: true)
+                        RoomSourceView(store: store, openChat: openChat, embedded: true)
                     } label: {
                         Label("Pair a workspace", systemImage: "laptopcomputer.and.iphone")
                     }
@@ -837,13 +845,24 @@ private struct RoomServiceView: View {
 
 struct RoomSourceView: View {
     let store: RoomStore
+    let openChat: (RoomChat) -> Void
     var embedded = false
     var pairingOrigin: URL? = nil
+    var sourceId: String? = nil
 
     @Environment(\.dismiss) private var dismiss
     @State private var address = ""
     @State private var code = ""
     @State private var pairing = false
+    @State private var requesting = false
+    @State private var request: RoomPairingRequest?
+    @State private var requestClientId = UUID().uuidString.lowercased()
+    @State private var requestExpired = false
+    @State private var legacy = false
+    @State private var pairedWorkspace: RoomSource?
+    @FocusState private var codeFocused: Bool
+
+    private var manual: Bool { legacy || pairingOrigin == nil }
 
     var body: some View {
         if embedded {
@@ -858,57 +877,158 @@ struct RoomSourceView: View {
     }
 
     private var form: some View {
+        Group {
+            if let pairedWorkspace {
+                RoomPairedWorkspaceView(store: store, workspace: pairedWorkspace, openChat: openChat)
+            } else {
+                pairingForm
+            }
+        }
+    }
+
+    private var pairingForm: some View {
         Form {
-            Section {
-                if pairingOrigin == nil {
-                    TextField("Workspace HTTPS URL", text: $address)
-                        .textContentType(.URL)
-                        .keyboardType(.URL)
+            if manual || (request != nil && !requestExpired) {
+                Section {
+                    if pairingOrigin == nil {
+                        TextField("Workspace HTTPS URL", text: $address)
+                            .textContentType(.URL)
+                            .keyboardType(.URL)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .accessibilityIdentifier("room-source-address")
+                    }
+                    TextField("One-time code", text: $code)
+                        .textContentType(manual ? nil : .oneTimeCode)
+                        .keyboardType(manual ? .default : .numberPad)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                        .accessibilityIdentifier("room-source-address")
-                }
-                TextField("One-time code", text: $code)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .accessibilityIdentifier("room-source-code")
-            } footer: {
-                if pairingOrigin != nil {
-                    Text("Enter the one-time pairing code from AgentRoom on your Mac.")
-                } else {
-                    Text("Use the workspace address and pairing code from AgentRoom on your Mac.")
-                }
-            }
-            Section {
-                Button {
-                    beginPairing()
-                } label: {
-                    if pairing {
-                        ProgressView("Pairing workspace")
+                        .focused($codeFocused)
+                        .disabled(pairing)
+                        .accessibilityIdentifier("room-source-code")
+                        .onChange(of: code) { _, value in
+                            guard !manual else { return }
+                            let digits = String(decoding: value.utf8.filter { (48...57).contains($0) }.prefix(6), as: UTF8.self)
+                            if digits != value { code = digits }
+                            else if digits.count == 6 { beginPairing() }
+                        }
+                } footer: {
+                    if manual {
+                        Text("Use the workspace address and pairing code from AgentRoom on your Mac.")
                     } else {
-                        Label("Pair workspace", systemImage: "link")
+                        Text("Enter the six-digit code shown in AgentRoom on your Mac.")
                     }
                 }
-                .disabled(pairing || (pairingOrigin == nil && address.isEmpty) || code.isEmpty)
-                .accessibilityIdentifier("room-source-submit")
+                Section {
+                    Button(action: beginPairing) {
+                        if pairing { ProgressView("Pairing workspace") }
+                        else { Label("Pair workspace", systemImage: "link") }
+                    }
+                    .disabled(pairing || (pairingOrigin == nil && address.isEmpty) || (manual ? code.isEmpty : code.count != 6))
+                    .accessibilityIdentifier("room-source-submit")
+                }
+            } else {
+                Section {
+                    Button(action: beginRequest) {
+                        if requesting { ProgressView("Requesting connection…") }
+                        else { Label(requestExpired ? "Request new code" : "Request connection", systemImage: "laptopcomputer.and.iphone") }
+                    }
+                    .disabled(requesting || pairing)
+                    .accessibilityIdentifier("room-source-request")
+                } footer: {
+                    Text(requestExpired ? "This code expired. Request a new one from your Mac." :
+                         "Turn on Tailscale and open AgentRoom on your Mac to see the code.")
+                }
             }
         }
         .scrollContentBackground(.hidden)
         .background(RoomTheme.page.ignoresSafeArea())
         .navigationTitle("Pair workspace")
         .navigationBarTitleDisplayMode(.inline)
+        .task(id: request?.requestId) {
+            guard let active = request else { return }
+            do { try await Task.sleep(for: .seconds(max(0, active.expiresAt.timeIntervalSinceNow))) }
+            catch { return }
+            if active.requestId == request?.requestId { requestExpired = true }
+        }
+    }
+
+    private func beginRequest() {
+        guard let pairingOrigin, !requesting, !pairing else { return }
+        requesting = true
+        if requestExpired { requestClientId = UUID().uuidString.lowercased() }
+        Task {
+            defer { requesting = false }
+            switch await store.requestSourcePairing(origin: pairingOrigin, sourceId: sourceId, clientId: requestClientId) {
+            case .some(.requested(let issued)):
+                code = ""
+                request = issued
+                requestExpired = issued.expiresAt <= Date()
+                codeFocused = !requestExpired
+            case .some(.legacy):
+                legacy = true
+            case nil:
+                break
+            }
+        }
     }
 
     private func beginPairing() {
-        guard !pairing else { return }
+        guard !pairing, manual || (request != nil && !requestExpired && code.count == 6) else { return }
         pairing = true
         let endpoint = pairingOrigin?.absoluteString ?? address.trimmingCharacters(in: .whitespacesAndNewlines)
         let oneTimeCode = code.trimmingCharacters(in: .whitespacesAndNewlines)
         Task {
-            let paired = await store.pairSource(url: endpoint, code: oneTimeCode)
-            pairing = false
-            if paired { dismiss() }
+            defer { pairing = false }
+            guard let paired = await store.pairSource(url: endpoint, code: oneTimeCode, request: request, sourceId: sourceId) else { return }
+            codeFocused = false
+            if manual { dismiss() }
+            else { pairedWorkspace = paired }
         }
+    }
+}
+
+private struct RoomPairedWorkspaceView: View {
+    let store: RoomStore
+    let workspace: RoomSource
+    let openChat: (RoomChat) -> Void
+
+    var body: some View {
+        List {
+            if store.sources.contains(where: { $0.id == workspace.id && $0.paired }) {
+                Section("Agents") {
+                    ForEach(store.agents.filter { $0.id.hasPrefix(workspace.id + "/") }) { agent in
+                        NavigationLink(agent.name) {
+                            RoomAgentDetailView(store: store, agent: agent, openChat: openChat)
+                        }
+                        .accessibilityIdentifier("room-workspace-agent-" + agent.id)
+                    }
+                }
+                Section("Approvals") {
+                    ForEach(store.approvals.filter { $0.id.hasPrefix(workspace.id + "/") && $0.isRoomPending }) { approval in
+                        NavigationLink(approval.title) {
+                            RoomApprovalView(store: store, initialApproval: approval, openChat: openChat)
+                        }
+                        .accessibilityIdentifier("room-workspace-approval-" + approval.id)
+                    }
+                }
+                Section("Chats") {
+                    ForEach(store.chats.filter { $0.id.hasPrefix("workspace/" + workspace.id + "/") }) { chat in
+                        Button(chat.title) { openChat(chat) }
+                            .accessibilityIdentifier("room-workspace-chat-" + chat.id)
+                    }
+                }
+            } else {
+                Text("Workspace unavailable").foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityIdentifier("room-paired-workspace")
+        .scrollContentBackground(.hidden)
+        .background(RoomTheme.page.ignoresSafeArea())
+        .navigationTitle(workspace.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: workspace.id) { await store.refreshWorkspace(workspace.id) }
+        .refreshable { await store.refreshWorkspace(workspace.id) }
     }
 }
 

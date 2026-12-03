@@ -118,6 +118,7 @@ process.parentPort.on('message', async ({ data }) => {
       ...(data.staticDir ? { staticAssetsDir: resolve(data.staticDir, '..', 'assets') } : {}),
       buildRef: data.buildRef, codexCommand: data.codexCommand, workspaceDiscovery: true,
       federatedAgentCalls: federated.hostOptions(),
+      onMobilePairingPrompt: (prompt) => { if (!closing) send({ type: 'mobile-pairing-prompt', prompt }); },
       onChange: (event) => { if (!closing) send({ type: 'changed', event }); } });
     federated.attach(application);
     starting = false;
