@@ -55,6 +55,9 @@ export function useAccountConversationDraft(actorCode: string | undefined, key: 
   const editId = useRef<string | undefined>(undefined);
   const worker = useRef<{ scope: string; schedule: (read?: boolean) => void }>(undefined);
   const activeScope = useRef<string | undefined>(undefined);
+  const recentDrafts = useRef({
+    identity, session, values: new Map<string, { draft: AccountDraftState; editId?: string }>(),
+  });
   const requestedScope = useRef(scope);
   requestedScope.current = scope;
   const localDraft = useRef(migrateLocalDraft);
@@ -69,6 +72,7 @@ export function useAccountConversationDraft(actorCode: string | undefined, key: 
       edits.current++;
       editId.current = restoredEditId ?? crypto.randomUUID();
     }
+    if (restoredEditId) editId.current = restoredEditId;
     model.current = next;
     if (activeScope.current) storeLocalDraft(activeScope.current, next, editId.current);
     render(next);
@@ -76,16 +80,33 @@ export function useAccountConversationDraft(actorCode: string | undefined, key: 
 
   useEffect(() => {
     const previousScope = activeScope.current;
-    if (previousScope !== scope) edits.current++;
-    if (previousScope && previousScope !== scope) {
+    const recent = recentDrafts.current;
+    const sameSession = recent.identity === identity && recent.session === session;
+    if (!sameSession) {
+      recent.values.clear();
+      recent.identity = identity;
+      recent.session = session;
+    }
+    if (previousScope !== scope || !sameSession) edits.current++;
+    if (previousScope && (previousScope !== scope || !sameSession)) {
+      if (sameSession) {
+        if (recent.values.size >= 24) {
+          const oldest = recent.values.keys().next().value;
+          if (oldest !== undefined) recent.values.delete(oldest);
+        }
+        recent.values.set(previousScope, { draft: model.current, editId: editId.current });
+      }
       activeScope.current = undefined;
       apply(() => ({ text: "", dirty: false }));
       editId.current = undefined;
     }
     activeScope.current = scope;
     if (!scope || !key) return;
-    const cached = readLocalDraft(scope);
-    if (cached && !model.current.dirty) apply(() => cached, true, cached.editId);
+    const remembered = recent.values.get(scope);
+    recent.values.delete(scope);
+    const saved = readLocalDraft(scope);
+    const cached = saved ? { draft: saved, editId: saved.editId } : remembered;
+    if (cached && !model.current.dirty) apply(() => cached.draft, true, cached.editId);
     const local = !cached && !model.current.dirty ? localDraft.current?.() : undefined;
     if (local) {
       const moved = editAccountDraft(model.current, local.text);
@@ -189,6 +210,11 @@ export function useAccountConversationDraft(actorCode: string | undefined, key: 
     const local = readLocalDraft(savedScope);
     if (local && (!receipt.editId || local.editId !== receipt.editId)) return;
     if (local) storeLocalDraft(savedScope, { text: "", dirty: false });
+    const remembered = recentDrafts.current.values.get(savedScope);
+    if (remembered && (receipt.editId && receipt.editId === remembered.editId ||
+        receipt.version !== undefined && receipt.version === remembered.draft.version)) {
+      recentDrafts.current.values.delete(savedScope);
+    }
     if (receipt.version !== undefined || receipt.editId) {
       void friendAction<DraftReply>("conversation-draft-clear", {
         actorCode: receipt.actorCode, key: receipt.key, version: receipt.version, editId: receipt.editId,
