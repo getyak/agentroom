@@ -2303,7 +2303,7 @@ final class RoomStore {
             defer {
                 if sendingFriendsText[requestID] == operation { sendingFriendsText.removeValue(forKey: requestID) }
             }
-            func isCurrent() -> Bool {
+            @MainActor func isCurrent() -> Bool {
                 accountSessionID == sessionID && account?.token == current.token
                     && friendsConversationScope(in: chat) == scope && sendingFriendsText[requestID] == operation
                     && friendsTextOutbox[requestID] != nil
