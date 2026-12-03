@@ -715,6 +715,8 @@ Agent 页的 `web-owned-agent-sources` 显示「我的工作区」。每个 `web
 
 已授权 Web 的来源提供 `web-owned-agent-open`。对话使用 `web-owned-workspace-chat` 和 `data-thread-id`，消息使用 `web-owned-chat-message`，输入和发送使用 `web-owned-chat-input`、`web-owned-chat-send`。
 
+刷新时，Web 用当前浏览器会话查询当前浏览记录中的发送标识，确认后读取原 Mac 会话。浏览记录只保存操作、账号、来源、Agent 和会话标识以及发送时间。 `web-owned-chat-send-recovery` 显示核对结果。回执无法恢复时，`web-owned-chat-new-draft` 可以明确开始新草稿。
+
 在窄屏使用 `web-chat-back` 从 Agent 会话返回列表。好友私信和好友群继续使用 `friends-chat-back` 和 `friends-group-back`。
 
 启用独立 Matrix Web 源站后，已验证的浏览器用户在「设置」使用 `web-matrix-open` 打开独立加密会话入口。

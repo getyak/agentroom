@@ -26,7 +26,7 @@ const offline = () => new APIError(503, 'owned_workspace_offline', '来源 Mac �
 export const ownedWorkspaceRelayActions = {
   'owned-workspace-submit': ['actorCode', 'sourceId', 'agentId', 'threadId', 'operation', 'clientId', 'text',
     'decisionId', 'reviewRequestId', 'version', 'choice'],
-  'owned-workspace-result': ['actorCode', 'sourceId', 'requestId'],
+  'owned-workspace-result': ['actorCode', 'sourceId', 'requestId', 'clientId', 'agentId', 'threadId'],
   'owned-workspace-claim': ['actorCode', 'sourceId', 'epoch', 'claim', 'approvalPreview', 'approvalDecisions'],
   'owned-workspace-authorize-answer': ['actorCode', 'sourceId', 'epoch', 'requestId', 'claim'],
   'owned-workspace-finish': ['actorCode', 'sourceId', 'epoch', 'requestId', 'claim', 'result'],
@@ -36,6 +36,10 @@ export const ownedWorkspaceRelayActions = {
 function validate(value, pattern) {
   if (typeof value !== 'string' || !pattern.test(value)) throw invalid();
   return value;
+}
+
+function looksUpSend(input) {
+  return input.clientId !== undefined || input.agentId !== undefined || input.threadId !== undefined;
 }
 
 function command(input) {
@@ -200,6 +204,7 @@ export class OwnedWorkspaceRelay {
     if (!browser) return false;
     if (input.action === 'owned-workspace-submit') return input.operation === 'approval-preview' || isWritingApproval(input.operation);
     if (input.action !== 'owned-workspace-result') return false;
+    if (looksUpSend(input)) return false;
     if (typeof input.requestId !== 'string' || !identifier.test(input.requestId) ||
         typeof input.sourceId !== 'string' || !identifier.test(input.sourceId)) return true;
     const request = this.db.prepare(`SELECT agent_id,operation FROM owned_workspace_requests
@@ -320,14 +325,21 @@ export class OwnedWorkspaceRelay {
       (id,owner,source_id,epoch,browser_session,client_id,agent_id,thread_id,request_hash,command,expires_at,operation,approval_scope)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .run(id, source.owner, source.source_id, presence.epoch, browserSession, operation.clientId, queued.agentId ?? previewAgent,
-        queued.threadId ?? null, fingerprint, queuedCommand, now + requestLifetime, approval ? operation.operation : null, approvalScope);
+        queued.threadId ?? null, fingerprint, queuedCommand, now + requestLifetime,
+        approval || operation.operation === 'send' ? operation.operation : null, approvalScope);
     return { requestId: id };
   }
 
   result(source, agents, input, browserSession, now) {
-    const row = this.db.prepare(`SELECT agent_id,epoch,result,operation FROM owned_workspace_requests
+    const recoverSend = looksUpSend(input);
+    if (recoverSend && input.requestId !== undefined) throw invalid();
+    const row = recoverSend ? this.db.prepare(`SELECT agent_id,epoch,result,operation FROM owned_workspace_requests
+      WHERE owner=? AND source_id=? AND browser_session=? AND client_id=? AND agent_id=? AND thread_id=? AND operation='send'`)
+      .get(source.owner, source.source_id, browserSession, validate(input.clientId, receipt),
+        validate(input.agentId, identifier), validate(input.threadId, identifier))
+      : this.db.prepare(`SELECT agent_id,epoch,result,operation FROM owned_workspace_requests
       WHERE id=? AND owner=? AND source_id=? AND browser_session=?`)
-      .get(validate(input.requestId, identifier), source.owner, source.source_id, browserSession);
+        .get(validate(input.requestId, identifier), source.owner, source.source_id, browserSession);
     const presence = this.presence(source, now);
     if (!row || !presence?.signed_in || !presence.enabled || presence.epoch !== row.epoch) throw unavailable();
     if (row.agent_id === previewAgent) this.requireApprovalPreview(presence, now);
@@ -335,6 +347,10 @@ export class OwnedWorkspaceRelay {
     if (isWritingApproval(row.operation)) this.requireApprovalDecisions(presence, now);
     if (!row.result) return { state: 'waiting' };
     const result = JSON.parse(row.result);
+    if (recoverSend) {
+      if (result.thread?.id !== input.threadId || result.thread?.agentId !== input.agentId) throw unavailable();
+      return { state: 'complete' };
+    }
     if (row.operation === 'approval-detail' && result.approvalDetail) return { state: 'complete', approvalDetail: result.approvalDetail };
     if (row.agent_id === previewAgent && result.approvals) {
       const showReview = presence.approval_decisions_seen_at && now - presence.approval_decisions_seen_at < heartbeatLifetime;
