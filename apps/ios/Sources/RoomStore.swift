@@ -2145,12 +2145,17 @@ final class RoomStore {
     }
 
     func needsLegacyShareDraft(_ agent: RoomAgent, target: RoomShareTarget) -> Bool {
-        if let receipt = receipts[shareReceiptKey(agent, target: target)] { return receipt.shareCreate == nil }
-        return receipts["share/" + agent.id] != nil
+        receipts[shareReceiptKey(agent, target: target)].map { $0.shareCreate == nil } ?? false
+    }
+
+    func canRetryEarlierShare(_ agent: RoomAgent, target: RoomShareTarget) -> Bool {
+        target.audience != .email && receipts[shareReceiptKey(agent, target: target)] == nil &&
+            receipts["share/" + agent.id] != nil
     }
 
     func shareAgent(
         _ agent: RoomAgent, target: RoomShareTarget, name: String, description: String, shareDuration: String? = nil, requireApproval: Bool = false,
+        retryEarlierShare: Bool = false,
         reportError: @escaping (String) -> Void
     ) async -> RoomShare? {
         let audience = target.audience
@@ -2165,7 +2170,7 @@ final class RoomStore {
         let legacyMatch = !requireApproval && shareDuration == nil && audience != .email && receipts[legacyKey]?.fingerprint == Self.fingerprint(legacyMaterial)
         let key = legacyMatch ? legacyKey : scopedKey
         return await perform(default: nil, receiptKey: key, reportError: reportError) {
-            if !legacyMatch, self.receipts[scopedKey] == nil, self.receipts[legacyKey] != nil {
+            if retryEarlierShare && !legacyMatch {
                 throw RoomServerError(status: 0, message: String(localized: "Retry the previous link using its original recipient and card details."))
             }
             guard self.canShareAgent(agent) else {

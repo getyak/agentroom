@@ -1502,6 +1502,7 @@ private struct RoomShareAgentView: View {
     @State private var email = ""
     @State private var legacyName = ""
     @State private var legacyDescription = ""
+    @State private var retryEarlierShare = false
     @State private var shareDuration = ""
     @State private var requireApproval = false
     @State private var share: RoomShare?
@@ -1521,7 +1522,11 @@ private struct RoomShareAgentView: View {
     }
 
     private var pendingDraft: RoomAgentShareDraft? { target.flatMap { store.pendingShareDraft(agent, target: $0) } }
-    private var needsLegacyDraft: Bool { target.map { store.needsLegacyShareDraft(agent, target: $0) } ?? false }
+    private var canRetryEarlierShare: Bool { target.map { store.canRetryEarlierShare(agent, target: $0) } ?? false }
+    private var retryingEarlierShare: Bool { canRetryEarlierShare && retryEarlierShare }
+    private var needsLegacyDraft: Bool {
+        retryingEarlierShare || (target.map { store.needsLegacyShareDraft(agent, target: $0) } ?? false)
+    }
     private var trimmedName: String {
         (pendingDraft?.name ?? (needsLegacyDraft ? legacyName : agent.name)).trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -1554,7 +1559,7 @@ private struct RoomShareAgentView: View {
                         }
                         .listRowBackground(RoomTheme.surface)
                     }
-                    if pendingDraft == nil && audience != .publicLink && store.supportsShareApproval(agent) {
+                    if pendingDraft == nil && !retryingEarlierShare && audience != .publicLink && store.supportsShareApproval(agent) {
                         Section {
                             Toggle("Require approval for the first message", isOn: $requireApproval)
                                 .listRowBackground(RoomTheme.surface)
@@ -1564,7 +1569,7 @@ private struct RoomShareAgentView: View {
                         }
                         .disabled(generating)
                     }
-                    if pendingDraft == nil && store.supportsShareExpiration(agent) {
+                    if pendingDraft == nil && !retryingEarlierShare && store.supportsShareExpiration(agent) {
                         Section {
                             Picker("Link expires", selection: $shareDuration) {
                                 Text("No deadline").tag("")
@@ -1697,6 +1702,10 @@ private struct RoomShareAgentView: View {
 
     private var detailsSection: some View {
         Section {
+            if canRetryEarlierShare {
+                Toggle("Retry an earlier link", isOn: $retryEarlierShare)
+                    .listRowBackground(RoomTheme.surface)
+            }
             if needsLegacyDraft {
                 TextField("Original Agent name", text: $legacyName)
                     .accessibilityIdentifier("room-share-agent-name")
@@ -1753,13 +1762,14 @@ private struct RoomShareAgentView: View {
         guard canCreate, let target else { return }
         let displayName = trimmedName
         let displayDescription = trimmedDescription
-        let duration = pendingDraft == nil ? (shareDuration.isEmpty ? nil : shareDuration) : pendingDraft?.duration
-        let approval = pendingDraft?.requireApproval ?? (audience != .publicLink && requireApproval)
+        let retryEarlier = retryingEarlierShare
+        let duration = pendingDraft == nil && !retryEarlier ? (shareDuration.isEmpty ? nil : shareDuration) : pendingDraft?.duration
+        let approval = pendingDraft?.requireApproval ?? (!retryEarlier && audience != .publicLink && requireApproval)
         generating = true
         problem = nil
         Task {
             share = await store.shareAgent(agent, target: target, name: displayName, description: displayDescription,
-                shareDuration: duration, requireApproval: approval) {
+                shareDuration: duration, requireApproval: approval, retryEarlierShare: retryEarlier) {
                 problem = $0
             }
             generating = false
