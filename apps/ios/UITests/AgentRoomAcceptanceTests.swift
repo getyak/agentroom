@@ -548,7 +548,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         let interceptCreation: Status = try await read("lose-next-share-reply", at: endpoint)
         XCTAssertTrue(interceptCreation.ok)
         tap(createShare)
-        let retryShare = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label == %@",
+        let retryShare = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label == %@ AND enabled == YES",
             "room-create-agent-share", "Retry link")).firstMatch
         wait(retryShare)
         let committedShare: ShareExpiry = try await read("directed-share-expiry", at: endpoint)
