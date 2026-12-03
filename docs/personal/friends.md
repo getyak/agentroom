@@ -156,6 +156,8 @@ Mac 和独立好友页在打开好友面板时长轮询当前账号的修订号�
 
 启用 APNs 后，iPhone 可接收私信、群聊和来源审批提醒。消息、修订号和投递队列在同一事务提交。投递和重试前核对当前设备会话及私信关系、群参与资格或审批源。同一账号在任一端读到某条私信或群消息后，服务会跳过该会话已读范围内尚未发出的提醒，更新的未读消息仍可提醒。已交给 APNs 的请求仍可能送达，缺少消息标识的旧队列记录沿用原有投递检查。普通提醒收到 APNs 的 5xx 响应后，服务至少等待 15 分钟才会重试，并将下次投递时间保存到持久队列。 [Apple 的 APNs 响应处理说明](https://developer.apple.com/documentation/usernotifications/handling-notification-responses-from-apns)
 
+在提供 TestFlight 推送的部署中，将 `AGENTROOM_APNS_REQUIRED_ENV=production` 写入服务启动配置，并从私有配置载入 [APNs 凭据](../../apps/ios/README.md#signed-links-and-push)。这样即使凭据文件没有载入，或者服务误用了沙盒环境，候选服务也会在启动时报告配置错误。升级前用同样的启动配置验证候选服务，再切换生产进程。发布时用真实设备验证登记及锁屏送达。
+
 同一个事件发往同一设备时，首次投递和服务重启后的重试沿用同一个 `apns-collapse-id`。标识从持久投递记录与设备令牌派生，其他事件或其他设备各有自己的值。APNs 使用该头合并同一提醒的多次请求，客户端仍按服务端状态同步实际消息。 [APNs 请求头](https://developer.apple.com/documentation/usernotifications/sending-notification-requests-to-apns?changes=_3_4)
 
 若普通提醒的 HTTP/2 流在返回响应头前关闭，服务将当次投递标记为未知，按原队列和原标识安排重试，后续提醒可继续投递。 [Node.js HTTP/2 流关闭](https://nodejs.org/api/http2.html#event-close_1)
