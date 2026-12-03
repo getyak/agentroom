@@ -1543,7 +1543,18 @@ private struct RoomShareAgentView: View {
                     audienceSection
                     recipientSection
                     detailsSection
-                    if audience != .publicLink && store.supportsShareApproval(agent) {
+                    if let pendingDraft {
+                        Section {
+                            LabeledContent("Link expires",
+                                value: pendingDraft.duration.flatMap(RoomShareRenewalDuration.init(rawValue:))?.title ?? String(localized: "No deadline"))
+                            if audience != .publicLink {
+                                LabeledContent("First message",
+                                    value: pendingDraft.requireApproval ? String(localized: "Requires approval") : String(localized: "Can start immediately"))
+                            }
+                        }
+                        .listRowBackground(RoomTheme.surface)
+                    }
+                    if pendingDraft == nil && audience != .publicLink && store.supportsShareApproval(agent) {
                         Section {
                             Toggle("Require approval for the first message", isOn: $requireApproval)
                                 .listRowBackground(RoomTheme.surface)
@@ -1553,7 +1564,7 @@ private struct RoomShareAgentView: View {
                         }
                         .disabled(generating)
                     }
-                    if store.supportsShareExpiration(agent) {
+                    if pendingDraft == nil && store.supportsShareExpiration(agent) {
                         Section {
                             Picker("Link expires", selection: $shareDuration) {
                                 Text("No deadline").tag("")
@@ -1591,9 +1602,11 @@ private struct RoomShareAgentView: View {
                 }
                 if share == nil {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("Create link", action: createLink)
-                            .disabled(!canCreate)
-                            .accessibilityIdentifier("room-create-agent-share")
+                        Button(action: createLink) {
+                            Text(pendingDraft != nil || needsLegacyDraft ? "Retry link" : "Create link")
+                        }
+                        .disabled(!canCreate)
+                        .accessibilityIdentifier("room-create-agent-share")
                     }
                 }
             }
@@ -1721,7 +1734,7 @@ private struct RoomShareAgentView: View {
                 .accessibilityIdentifier("room-agent-share-receipt-\(share.audience ?? "")")
                 .listRowBackground(RoomTheme.surface)
             if !share.isExpired {
-                ShareLink(item: share.url, subject: Text(trimmedName)) {
+                ShareLink(item: share.url, subject: Text(share.name ?? trimmedName)) {
                     Label("Share link", systemImage: "square.and.arrow.up")
                 }
                 .accessibilityIdentifier("room-agent-share-link")
@@ -1740,8 +1753,8 @@ private struct RoomShareAgentView: View {
         guard canCreate, let target else { return }
         let displayName = trimmedName
         let displayDescription = trimmedDescription
-        let duration = shareDuration.isEmpty ? nil : shareDuration
-        let approval = audience != .publicLink && requireApproval
+        let duration = pendingDraft == nil ? (shareDuration.isEmpty ? nil : shareDuration) : pendingDraft?.duration
+        let approval = pendingDraft?.requireApproval ?? (audience != .publicLink && requireApproval)
         generating = true
         problem = nil
         Task {
