@@ -41,16 +41,18 @@ export class FriendsAccounts {
       CREATE INDEX IF NOT EXISTS friend_login_by_time ON friend_login_challenges(created_at);
       CREATE TABLE IF NOT EXISTS friend_login_sessions (
         token_hash TEXT PRIMARY KEY, code TEXT NOT NULL REFERENCES people(code),
-        browser INTEGER NOT NULL, device_key TEXT NOT NULL, expires_at INTEGER NOT NULL, created_at INTEGER
+        browser INTEGER NOT NULL, device_key TEXT NOT NULL, expires_at INTEGER NOT NULL, created_at INTEGER,
+        device_kind TEXT, device_name TEXT
       );
       CREATE INDEX IF NOT EXISTS friend_login_sessions_expires ON friend_login_sessions(expires_at);
     `);
     if (!this.db.prepare('PRAGMA table_info(friend_accounts)').all().some(column => column.name === 'legacy_device_hash')) {
       this.db.exec('ALTER TABLE friend_accounts ADD COLUMN legacy_device_hash TEXT');
     }
-    if (!this.db.prepare('PRAGMA table_info(friend_login_sessions)').all().some(column => column.name === 'created_at')) {
-      this.db.exec('ALTER TABLE friend_login_sessions ADD COLUMN created_at INTEGER');
-    }
+    const sessionColumns = new Set(this.db.prepare('PRAGMA table_info(friend_login_sessions)').all().map(column => column.name));
+    if (!sessionColumns.has('created_at')) this.db.exec('ALTER TABLE friend_login_sessions ADD COLUMN created_at INTEGER');
+    if (!sessionColumns.has('device_kind')) this.db.exec('ALTER TABLE friend_login_sessions ADD COLUMN device_kind TEXT');
+    if (!sessionColumns.has('device_name')) this.db.exec('ALTER TABLE friend_login_sessions ADD COLUMN device_name TEXT');
     if (sendCode || providers.length) this.db.prepare("INSERT OR IGNORE INTO settings VALUES ('account_login', 'required')").run();
     this.required = Boolean(this.db.prepare("SELECT 1 FROM settings WHERE key='account_login'").get());
   }
@@ -152,8 +154,11 @@ export class FriendsAccounts {
       }
       claim.afterClaim?.();
       const token = randomToken();
-      this.db.prepare('INSERT INTO friend_login_sessions(token_hash,code,browser,device_key,expires_at,created_at) VALUES (?,?,?,?,?,?)')
-        .run(digest(token), profile.code, Number(identity.browser), device || digest(token), now + sessionSeconds * 1000, now);
+      const info = identity.deviceInfo;
+      this.db.prepare(`INSERT INTO friend_login_sessions
+        (token_hash,code,browser,device_key,expires_at,created_at,device_kind,device_name) VALUES (?,?,?,?,?,?,?,?)`)
+        .run(digest(token), profile.code, Number(identity.browser), device || digest(token), now + sessionSeconds * 1000, now,
+          info?.kind ?? null, info?.name ?? null);
       return { profile, token, legacyLinked };
     });
     if (!result) throw invalidProof();
@@ -167,6 +172,12 @@ export class FriendsAccounts {
       FROM friend_login_sessions s JOIN people p ON p.code=s.code
       WHERE s.token_hash=? AND s.browser=? AND s.expires_at>?
     `).get(digest(identity.token), Number(identity.browser), this.directory.clock());
+  }
+
+  updateLoginDevice(code, identity, { kind, name = null }) {
+    this.db.prepare(`UPDATE friend_login_sessions SET device_kind=?,device_name=?
+      WHERE token_hash=? AND code=? AND browser=? AND expires_at>? AND (device_kind IS NOT ? OR device_name IS NOT ?)`)
+      .run(kind, name, digest(identity.token), code, Number(identity.browser), this.directory.clock(), kind, name);
   }
 
   requireExpectedSession(code, identity, current, expected) {
@@ -185,11 +196,12 @@ export class FriendsAccounts {
   }
 
   listSessions(code, current) {
-    return { sessions: this.db.prepare(`SELECT token_hash,browser,created_at,expires_at
+    return { sessions: this.db.prepare(`SELECT token_hash,browser,created_at,expires_at,device_kind,device_name
       FROM friend_login_sessions WHERE code=? AND expires_at>? ORDER BY token_hash=? DESC, expires_at DESC LIMIT 100`)
       .all(code, this.directory.clock(), current).map(row => ({
         id: this.mac('session-view', row.token_hash), platform: row.browser ? 'browser' : 'desktop',
         current: row.token_hash === current, expiresAt: new Date(row.expires_at).toISOString(),
+        ...(row.device_kind && { device: { kind: row.device_kind, ...(row.device_name && { name: row.device_name }) } }),
         ...(row.created_at !== null && { createdAt: new Date(row.created_at).toISOString() }),
       })) };
   }

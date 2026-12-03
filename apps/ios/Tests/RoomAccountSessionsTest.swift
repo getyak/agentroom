@@ -3,12 +3,16 @@ import Foundation
 @main
 struct RoomAccountSessionsTest {
     static func main() throws {
-        let current = row(0, platform: "desktop", current: true)
-        let app = row(1, platform: "desktop")
-        let browser = row(2, platform: "browser")
+        let current = row(0, platform: "desktop", current: true, device: ["kind": "ipad"])
+        let app = row(1, platform: "desktop", device: ["kind": "mac", "name": "工作室 Mac mini"])
+        let browser = row(2, platform: "browser", device: ["kind": "browser", "name": "Chrome · macOS"])
         let future = row(3, platform: "future-client")
-        let sessions = try decode([app, browser, current, future]).sessions
-        precondition(sessions.map(\.kind) == [.currentPhone, .app, .browser, .other])
+        let legacy = row(4, platform: "desktop")
+        let malformed = row(5, platform: "desktop", device: ["kind": "browser", "name": "Untrusted"])
+        let sessions = try decode([app, browser, current, future, legacy, malformed]).sessions
+        precondition(sessions.map(\.kind) == [.ipad, .mac, .browser, .other, .app, .app])
+        precondition(sessions.map(\.current) == [true, false, false, false, false, false])
+        precondition(sessions.map(\.deviceName) == [nil, "工作室 Mac mini", "Chrome · macOS", nil, nil, nil])
         precondition(sessions[0].createdAt == nil)
         precondition(sessions[1].createdAt != nil)
         precondition(sessions[0].expiresAt > sessions[1].createdAt!)
@@ -57,13 +61,14 @@ struct RoomAccountSessionsTest {
         print("Account session rows enforce scope and exact target, including removal confirmation from bounded readback.")
     }
 
-    private static func row(_ index: Int, platform: String, current: Bool = false) -> [String: Any] {
+    private static func row(_ index: Int, platform: String, current: Bool = false, device: [String: String]? = nil) -> [String: Any] {
         var row: [String: Any] = [
             "id": String(format: "%064x", index),
             "platform": platform,
             "current": current,
             "expiresAt": "2027-01-01T12:00:00.000Z",
         ]
+        row["device"] = device
         if !current { row["createdAt"] = "2026-12-01T12:00:00Z" }
         return row
     }

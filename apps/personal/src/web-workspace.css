@@ -233,6 +233,9 @@
 .web-session-list { margin-block: 16px 0; }
 .web-session-list ul { list-style: none; padding: 0; margin: 8px 5px 0; }
 .web-session-list li { min-height: 52px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; padding: 7px 0; border-top: 1px solid var(--web-line); }
+.web-session-device { display: flex; align-items: start; gap: 10px; min-width: 0; }
+.web-session-device > svg { flex: none; margin-top: 2px; color: var(--web-muted); }
+.web-session-name { min-width: 0; overflow-wrap: anywhere; }
 .web-session-name :is(strong, small) { display: block; }
 .web-session-name small { color: var(--web-muted); }
 .web-session-actions { display: flex; flex-wrap: wrap; gap: 6px; }

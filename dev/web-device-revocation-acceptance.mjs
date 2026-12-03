@@ -24,8 +24,8 @@ try {
     staticDir: resolve(process.env.AGENTROOM_FRIENDS_STATIC_DIR || 'apps/personal/dist'),
     sendCode: async (email, code) => { codes.set(email, code); } });
   browser = await chromium.launch({ headless: true, ...(process.platform === 'darwin' ? { channel: 'chrome' } : {}) });
-  const call = (context, action, fields, bearer) => context.request.post(service.origin + '/api/friends', {
-    headers: { Origin: service.origin, ...(bearer && { Authorization: 'Bearer ' + bearer }) }, data: { action, ...fields },
+  const call = (context, action, fields, bearer, device) => context.request.post(service.origin + '/api/friends', {
+    headers: { Origin: service.origin, ...(bearer && { Authorization: 'Bearer ' + bearer }), ...(device && { 'X-AgentRoom-Client-Device': device }) }, data: { action, ...fields },
   });
 
   async function signIn(context, native = false) {
@@ -35,7 +35,8 @@ try {
     const start = await call(context, 'auth-start', { email }, bearer);
     assert.equal(start.status(), 200);
     const { challengeId } = await start.json();
-    const finish = await call(context, 'auth-verify', { challengeId, code: codes.get(email), name: 'Device Fixture Owner' }, bearer);
+    const finish = await call(context, 'auth-verify', { challengeId, code: codes.get(email), name: 'Device Fixture Owner' }, bearer,
+      native ? 'mac:' + encodeURIComponent('工作室 Mac mini') : undefined);
     assert.equal(finish.status(), 200);
     const state = await finish.json();
     assert.equal(state.auth.signedIn, true);
@@ -70,8 +71,10 @@ try {
   await expect(page.getByTestId('web-settings')).toBeVisible();
   const section = page.getByTestId('web-sessions');
   const current = section.getByTestId('web-session').and(section.locator('[data-current="true"]'));
-  const target = section.getByTestId('web-session').filter({ hasText: 'AgentRoom App' });
+  const target = section.getByTestId('web-session').filter({ hasText: '工作室 Mac mini' });
   await expect(current).toContainText('当前浏览器');
+  await expect(current).toContainText('Chrome');
+  await expect(target).toContainText('会话 ' + targetId.slice(0, 6).toUpperCase());
   await expect(current.getByTestId('web-session-revoke')).toHaveCount(0);
   await expect(target).toHaveCount(1);
   await expect(page.getByTestId('web-account-profile-link')).toContainText('Device Fixture Owner');

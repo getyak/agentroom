@@ -1,10 +1,15 @@
+import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { hostname } from 'node:os';
+import { promisify } from 'node:util';
 import { APIError, digest } from './store.mjs';
 import { directImageBodyLimit, directImageInput, directImagePath, friendsOrigin, readFriendAction } from './friends-service.mjs';
 import { isManagedDeviceId, isManagedMatrixUserId, managedMatrixPath, readManagedMatrixOrigin, readManagedMatrixResponse, revokeManagedMatrixDevice } from './friends-managed-matrix.mjs';
+import { friendsLoginDeviceHeader, loginDeviceName } from './friends-login-device.mjs';
 import { validateBearerToken } from './vault.mjs';
 
 const signInActions = new Set(['auth-start', 'auth-verify', 'auth-provider-start', 'auth-provider-finish']);
+const signInCompletions = new Set(['auth-verify', 'auth-provider-finish']);
 const signInStarts = new Set(['register', 'auth-start', 'auth-provider-start']);
 const verifiedActorActions = new Set([
   'card-received', 'card-received-answer', 'card-received-handoff', 'contact-preferences-set', 'read-position', 'message-history',
@@ -19,6 +24,21 @@ const loginRequired = () => new APIError(401, 'friend_login_required', '请先�
 const loginChanged = () => new APIError(409, 'friend_login_changed', '登录状态已改变，请刷新后重试');
 const managedMatrixError = status => new APIError(status, 'managed_matrix_unavailable',
   status === 429 ? '操作频繁，请稍后再试' : 'AgentRoom 消息暂时无法连接，请稍后重试');
+
+const runFile = promisify(execFile);
+let macDevice;
+
+async function readMacLoginDevice() {
+  let name;
+  try {
+    const { stdout } = await runFile('/usr/sbin/scutil', ['--get', 'ComputerName'], { timeout: 500 });
+    name = loginDeviceName(stdout.trim());
+  } catch {
+    // Some Macs only have a local host name configured.
+  }
+  name ??= loginDeviceName(hostname().replace(/\.local$/i, ''));
+  return name ? 'mac:' + encodeURIComponent(name) : 'mac';
+}
 
 function managedAccountKey(origin, session) {
   if (!origin || !session?.credentialRef || typeof session.profileCode !== 'string' ||
@@ -149,12 +169,16 @@ export class FriendsClient {
       if (this.session?.credentialRef !== sessionRef) throw loginChanged();
     };
     const headers = this.credential(input?.action);
+    const reportsDevice = process.platform === 'darwin' && (signInCompletions.has(input?.action) || (!input && sessionRef));
+    const device = reportsDevice ? await (macDevice ??= readMacLoginDevice()) : undefined;
     let response;
     try {
       const timeout = AbortSignal.timeout(input?.action === 'watch' ? 14000 : 8000);
       response = await this.fetch(fixedPath ? this.origin + fixedPath : this.endpoint, {
         method: input ? 'POST' : 'GET', redirect: 'error', signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-        headers: { ...headers, ...(input && { 'Content-Type': 'application/json', Origin: this.origin }) },
+        headers: { ...headers,
+          ...(device && { [friendsLoginDeviceHeader]: device }),
+          ...(input && { 'Content-Type': 'application/json', Origin: this.origin }) },
         ...(input && { body: JSON.stringify(input) }),
       });
     } catch {
@@ -171,7 +195,7 @@ export class FriendsClient {
       throw new APIError(response.status, error?.code || 'friends_unreachable', error?.message || unreachable().message);
     }
     if (input?.action === 'card-inbox' && this.session?.credentialRef !== sessionRef) return { requests: [] };
-    if (input?.action === 'auth-verify' || input?.action === 'auth-provider-finish') {
+    if (signInCompletions.has(input?.action)) {
       if (typeof sessionToken !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(sessionToken) || !result.auth?.signedIn || !result.profile?.code) throw unreachable();
       assertSameSession();
       this.setSession(sessionToken, result.profile.code, legacyLinked === true);

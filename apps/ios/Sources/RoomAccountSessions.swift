@@ -8,16 +8,25 @@ struct RoomAccountSessionsRoute: Hashable, Sendable {
 }
 
 struct RoomAccountLoginSession: Identifiable, Decodable, Sendable {
-    enum Kind: Sendable {
-        case currentPhone, app, browser, other
+    enum Kind: String, Sendable {
+        case mac, iphone, ipad, app, browser, other
     }
 
     let id: String
+    let current: Bool
     let kind: Kind
+    let deviceName: String?
     let createdAt: Date?
     let expiresAt: Date
 
-    private enum CodingKeys: String, CodingKey { case id, platform, current, createdAt, expiresAt }
+    var reference: String { id.prefix(6).uppercased() }
+
+    private struct Device: Decodable {
+        let kind: String
+        let name: String?
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, platform, current, device, createdAt, expiresAt }
 
     init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -27,19 +36,19 @@ struct RoomAccountLoginSession: Identifiable, Decodable, Sendable {
             throw DecodingError.dataCorruptedError(forKey: .id, in: container, debugDescription: "Invalid login session identifier")
         }
         let platform = try container.decode(String.self, forKey: .platform)
-        let current = try container.decode(Bool.self, forKey: .current)
+        current = try container.decode(Bool.self, forKey: .current)
         guard !platform.isEmpty, platform.utf8.prefix(33).count <= 32, !current || platform == "desktop" else {
             throw DecodingError.dataCorruptedError(forKey: .platform, in: container, debugDescription: "Invalid login device")
         }
-        if current {
-            kind = .currentPhone
-        } else {
-            switch platform {
-            case "desktop": kind = .app
-            case "browser": kind = .browser
-            default: kind = .other
-            }
+        let device = try? container.decode(Device.self, forKey: .device)
+        let reportedKind = device.flatMap { Kind(rawValue: $0.kind) }
+        let displayKind: Kind? = switch (platform, reportedKind) {
+        case ("desktop", .mac), ("desktop", .iphone), ("desktop", .ipad), ("browser", .browser): reportedKind
+        default: nil
         }
+        kind = displayKind ?? (platform == "desktop" ? .app : platform == "browser" ? .browser : .other)
+        let name = device?.name?.trimmingCharacters(in: .whitespacesAndNewlines)
+        deviceName = if displayKind != nil, let name, !name.isEmpty, name.utf8.prefix(97).count <= 96 { name } else { nil }
         let expiration = try Self.date(.expiresAt, in: container)
         expiresAt = expiration
         let creation = try container.decodeIfPresent(String.self, forKey: .createdAt)
@@ -71,11 +80,11 @@ struct RoomAccountSessionsReply: Decodable, Sendable {
     init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let rows = try container.decode([RoomAccountLoginSession].self, forKey: .sessions)
-        let current = rows.filter { $0.kind == .currentPhone }
+        let current = rows.filter(\.current)
         guard rows.count <= Self.maximumSessions, Set(rows.map(\.id)).count == rows.count, rows.isEmpty || current.count == 1 else {
             throw DecodingError.dataCorruptedError(forKey: .sessions, in: container, debugDescription: "Invalid login session list")
         }
-        sessions = current + rows.filter { $0.kind != .currentPhone }
+        sessions = current + rows.filter { !$0.current }
     }
 }
 
@@ -84,13 +93,13 @@ struct RoomAccountSessionRevocation: Sendable {
     let targetID: String
 
     init?(route: RoomAccountSessionsRoute, target: RoomAccountLoginSession) {
-        guard target.kind != .currentPhone else { return nil }
+        guard !target.current else { return nil }
         self.route = route
         targetID = target.id
     }
 
     func confirmsRemoval(in rows: [RoomAccountLoginSession], exactResponse: Bool) -> Bool {
-        rows.contains { $0.kind == .currentPhone } && !rows.contains { $0.id == targetID }
+        rows.contains(where: \.current) && !rows.contains { $0.id == targetID }
             && (exactResponse || rows.count < RoomAccountSessionsReply.maximumSessions)
     }
 }

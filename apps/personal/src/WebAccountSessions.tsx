@@ -1,13 +1,14 @@
+import { CircleHelp, Globe, Laptop, Smartphone, Tablet } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, RequestError } from "./api";
 import { useFriendsAccount } from "./FriendsAccount";
-import { confirmsSessionRevocation, readAccountSessions, selectSessionRevocation, type AccountSession,
+import { accountSessionDevice, confirmsSessionRevocation, readAccountSessions, selectSessionRevocation, type AccountSession,
   type SessionRevocation } from "./web-account-sessions";
 import { webSessionChanged } from "./web-agent-api";
 
 const formatDate = (value: string) => new Date(value).toLocaleString("zh-CN", { dateStyle: "medium", timeStyle: "short" });
 const errorText = (error: unknown) => error instanceof RequestError ? error.message : "暂时无法管理登录设备，请重试。";
-const deviceName = (session: AccountSession) => session.current ? "当前浏览器" : session.platform === "browser" ? "浏览器" : "AgentRoom App";
+const deviceIcons = { mac: Laptop, iphone: Smartphone, ipad: Tablet, browser: Globe, unknown: CircleHelp };
 
 export function WebAccountSessions({ actorCode, boundSessionRevocation, onSessionChanged }: {
   actorCode: string; boundSessionRevocation?: true; onSessionChanged: () => void;
@@ -154,12 +155,18 @@ export function WebAccountSessions({ actorCode, boundSessionRevocation, onSessio
     {!error && !sessions && <p role="status">正在读取登录设备…</p>}
     {sessions && !sessions.length && <p>当前没有登录记录。</p>}
     {!!sessions?.length && <ul>{sessions.map(session => {
-      const description = session.createdAt ? `${deviceName(session)}，登录于 ${formatDate(session.createdAt)}` : deviceName(session);
+      const device = accountSessionDevice(session);
+      const Icon = deviceIcons[device.kind];
+      const description = `${device.name}，会话 ${device.reference}${session.createdAt ? `，登录于 ${formatDate(session.createdAt)}` : ""}`;
       return <li key={session.id} data-testid="web-session" data-current={session.current ? "true" : undefined}>
-        <div className="web-session-name">
-          <strong>{deviceName(session)}</strong>
-          {session.createdAt && <small>登录于 <time dateTime={session.createdAt}>{formatDate(session.createdAt)}</time></small>}
-          <small>有效至 <time dateTime={session.expiresAt}>{formatDate(session.expiresAt)}</time></small>
+        <div className="web-session-device">
+          <Icon size={18} aria-hidden="true" />
+          <div className="web-session-name">
+            <bdi><strong>{device.name}</strong></bdi>
+            <small>{[device.type, session.current && "当前浏览器", `会话 ${device.reference}`].filter(Boolean).join(" · ")}</small>
+            {session.createdAt && <small>登录于 <time dateTime={session.createdAt}>{formatDate(session.createdAt)}</time></small>}
+            <small>有效至 <time dateTime={session.expiresAt}>{formatDate(session.expiresAt)}</time></small>
+          </div>
         </div>
         {!session.current && (confirm?.target.id === session.id ? <div className="web-session-actions">
           <button ref={cancelButton} type="button" className="web-button" data-testid="web-session-revoke-cancel"
