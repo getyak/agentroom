@@ -496,8 +496,8 @@ export class FederatedAgentHost {
           const job = this.#assertJob(record.runId, 'publish');
           const original = this.store.require('thread', job.threadId).messages
             .find(message => message.runId === job.runId && message.role === 'assistant')?.text;
-          if (!original) throw accessChanged();
           event.result = federatedAgentResult(original);
+          if (!event.result) throw accessChanged();
         } catch (error) {
           if (error?.code === 'agent_call_authority_paused') { failed.add(row.requestKey); continue; }
           if (!(error instanceof APIError)) throw error;
