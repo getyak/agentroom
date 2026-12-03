@@ -51,7 +51,7 @@ export function RemoteNodes({ nodes, onRefresh, runFact }: { nodes: RemoteNode[]
       }} /></label>}
       <label>设备地址<input type="url" required value={url} disabled={Boolean(busy)} placeholder="http://100.x.x.x:18750" data-testid="personal-node-url" onChange={e => { setUrl(e.target.value); requestId.current = key(); }} /></label>
       <label>节点访问令牌<input type="password" required autoComplete="new-password" spellCheck={false} value={token} maxLength={512} disabled={Boolean(busy)} data-testid="personal-node-token" onChange={e => { setToken(e.target.value); requestId.current = key(); }} /></label>
-      <p className="field-help">地址和令牌由来源设备的“共享这台 Mac”提供，也可以使用服务器节点。一次添加该节点开放的助手，凭据只保存在本机加密库中。</p>
+      <p className="field-help">地址和令牌由来源设备的“共享此设备”提供，也可以使用服务器节点。一次添加该节点开放的助手，凭据只保存在本机加密库中。</p>
       <div className="form-actions"><button className="text-button" type="button" disabled={Boolean(busy)} onClick={reset}>取消</button><button className="integration-button" disabled={Boolean(busy)} data-testid="personal-node-save">{busy === "connect" ? "正在连接…" : "添加设备"}</button></div>
     </form>}
     <p className="integration-note">来源设备使用自己的登录与权限。自动检查连接，短暂断网先显示重连；已接收的任务可继续，回复会在重新连接并核查后读回。</p>

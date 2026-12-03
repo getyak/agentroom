@@ -23,6 +23,7 @@ const PROVIDERS: { id: PersonalServiceId; name: string; description: string; ico
   { id: "dots", name: "ChatGPT Dots", description: "连接 ChatGPT 中的个人 Agent", icon: chatgptIcon },
   { id: "cue", name: "Cue", description: "登录 Manus；为本工作间创建可撤销密钥，连接该账号的 Cue 助手", icon: cueIcon },
 ];
+const platformLabel: Partial<Record<string, string>> = { darwin: "macOS", linux: "Linux", win32: "Windows" };
 const FLOW_KEY = "agentstudio.personal.native-connection-flow";
 const terminal = (state: string) => ["ready", "failed", "cancelled"].includes(state);
 type Flow = { flowId: string; scope: "local" | "service"; title: string; progress: NativeIntegrationReply };
@@ -50,9 +51,12 @@ function jumpTo(source: HTMLElement, headingId: string) {
   heading.focus({ preventScroll: true });
 }
 const message = (error: unknown) => error instanceof Error ? error.message : "暂时无法完成，请稍后重试。";
-const webLink = (value?: string) => {
-  try { const url = new URL(value || ""); return url.protocol === "https:" && !url.username && !url.password ? url.href : null; }
-  catch { return null; }
+const webLink = (value?: string | null, { allowLoopback = false } = {}) => {
+  try {
+    const url = new URL(value || "");
+    const loopback = allowLoopback && url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
+    return (url.protocol === "https:" || loopback) && !url.username && !url.password ? url.href : null;
+  } catch { return null; }
 };
 function restoreFlow(): Flow | null {
   try {
@@ -169,7 +173,7 @@ export function Connections({ data, runs, onRefresh, onOpenAgentPicker }: {
     if (!mounted.current) return;
     setFlow(next); setFlowError("");
     if (reply.state === "ready") {
-      setNotice(context.scope === "local" ? "登录配置已更新，可以在这台 Mac 中选择使用。" : "个人 Agent 已连接。发送资料前仍会核对本次范围。");
+      setNotice(context.scope === "local" ? "登录配置已更新，可以在本机助手中选择使用。" : "个人 Agent 已连接。发送资料前仍会核对本次范围。");
       await refresh(context.scope === "local");
     }
   }, [refresh]);
@@ -248,6 +252,8 @@ export function Connections({ data, runs, onRefresh, onOpenAgentPicker }: {
     <div className="form-actions"><button className="text-button" type="button" data-testid="personal-connection-cancel" disabled={Boolean(busy)} onClick={closeAddress}>取消</button><button className="primary-button" disabled={Boolean(busy)} data-testid="personal-connection-save">{busy === "manual" ? "正在添加…" : manual === "advanced" ? "添加连接地址" : addressType === "a2a" ? "添加 Agent" : "添加 MCP 工具"}</button></div>
   </form>;
   const activeFlow = Boolean(flow && !terminal(flow.progress.state));
+  const runtimePlatform = platformLabel[integrations?.hostPlatform ?? ""];
+  const runnerSetupUrl = webLink(integrations?.runnerSetupUrl, { allowLoopback: true });
   const selected = integrations?.selectedLocalAgentId || data.settings.localAgentId || "codex";
   const inventoryRank = { configured: 0, setup: 1, install: 2, unsupported: 3 };
   const inventory = [...(integrations?.agents || [])].sort((a, b) =>
@@ -291,14 +297,16 @@ export function Connections({ data, runs, onRefresh, onOpenAgentPicker }: {
       <button type="button" className="text-button integration-entry-link" data-testid="personal-jump-services" onClick={event => jumpTo(event.currentTarget, "connections-agents-title")}>连接个人服务</button>
     </section>
     <section className="integration-section" aria-labelledby="connections-mac-title">
-      <div className="integration-section-heading"><h3 id="connections-mac-title" tabIndex={-1}>这台 Mac</h3><button className="text-button" data-testid="personal-integrations-refresh" disabled={Boolean(busy)} onClick={() => void perform("refresh", () => reload(true), false)}><RefreshCw size={14} className={busy === "refresh" ? "working" : ""} />重新检查</button></div>
-      <p className="integration-intro">选择之后开始的执行所用助手，正在进行的事情保持原来的安排。</p>
+      <div className="integration-section-heading"><h3 id="connections-mac-title" tabIndex={-1} data-testid="personal-local-runtime-heading">本机助手</h3><button className="text-button" data-testid="personal-integrations-refresh" disabled={Boolean(busy)} onClick={() => void perform("refresh", () => reload(true), false)}><RefreshCw size={14} className={busy === "refresh" ? "working" : ""} />重新检查</button></div>
+      <p className="integration-intro">默认助手用于之后发起的运行。{runtimePlatform && <> 运行设备系统为 <span data-testid="personal-local-runtime-platform">{runtimePlatform}</span>。</>}</p>
       {loading && <p className="integration-loading" role="status"><Loader2 size={15} className="working" />正在检查本机助手…</p>}
       {visible.map(localRow)}
       {other.length > 0 && <details className="integration-details" open={visible.length ? undefined : true}><summary>其他助手 · {other.length}</summary>{other.map(localRow)}</details>}
       <Row icon={<FileText size={19} />} name="本地资料整理" description="统计与保存原文，不调用模型" action={<span className="integration-state">始终可用</span>} />
-      <p className="integration-note">检查结果来自本机配置。运行结果可在聊天的执行记录里查看。</p>
+      <p className="integration-note">检查运行此工作区的设备上的配置。运行结果可在聊天的执行记录里查看。</p>
       <CcSwitchInventory inventory={integrations?.ccSwitch} />
+      {runnerSetupUrl && <a className="text-button integration-entry-link" href={runnerSetupUrl} target="_blank" rel="noreferrer"
+        data-testid="personal-connect-runner">在网页连接另一台运行设备 <ArrowUpRight size={14} aria-hidden="true" /></a>}
     </section>
 
     <section className="integration-section" aria-labelledby="connections-agents-title">

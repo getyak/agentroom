@@ -167,8 +167,10 @@ async function verifyRunner(page, origin) {
   assert.deepEqual(doctor.harnesses, [{ id: 'pi', requiredVersion: '0.85.1', status: 'ready' }]);
   assert.equal(doctor.pairing.status, 'unpaired');
 
-  await panel.getByTestId('runner-pair-start').click();
+  await panel.getByTestId('runner-setup-open').click();
+  await panel.getByTestId('runner-platform').selectOption(expectedPlatform);
   await panel.getByTestId('runner-harness').selectOption('pi');
+  await panel.getByTestId('runner-pair-start').click();
   const pairCode = await panel.getByTestId('runner-pair-code').inputValue();
   await runCLI(['pair', '--harness', 'pi', '--origin', origin, '--name', 'Real model runner'], pairCode + '\n');
   const runnerProcess = start(process.execPath, [runnerPath, 'run', '--state-dir', stateDir], { env: runnerEnv, cwd: dirname(runnerPath) });

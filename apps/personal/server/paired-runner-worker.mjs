@@ -34,6 +34,7 @@ export function createPairedRunnerClient(origin, token, fetchRequest = fetch) {
       if (!response.ok || !payload || typeof payload !== 'object') {
         const error = new Error('运行器服务暂时不可用');
         error.status = response.ok ? 502 : response.status;
+        if (typeof payload?.error?.code === 'string') error.code = payload.error.code;
         throw error;
       }
       return payload;

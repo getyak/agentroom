@@ -122,7 +122,7 @@ export function LocalAgentPicker({ onAdded, onOpen, onConnect, onConfigure, onCu
     </div>
     <div className="im-local-content" role="tabpanel" id="im-local-panel" aria-labelledby={`im-local-tab-${tab}`} data-testid="im-local-panel">
       {tab === "discover" ? <AssistantManagement management={management} localChoices={choices} query={search} blocked={blocked} onLocal={() => { setTab("local"); setSearch(""); }} onOpen={selectLocal} /> : <>
-        <p className="im-local-intro">沿用这台 Mac 上已有的登录和模型配置，选择一位开始聊天。</p>
+        <p className="im-local-intro">沿用运行设备已有的登录和模型配置，选择一位开始聊天。</p>
         {loading && <p role="status" className="im-local-loading"><Loader2 size={15} className="working" />{inventory ? "正在更新助手状态…" : "正在查找本机助手…"}</p>}
         {ready.length > 0 && <section className="im-local-choices"><h4 className="im-local-group-heading">可用</h4>{ready.map(renderChoice)}</section>}
         {setup.length > 0 && <section className="im-local-choices"><h4 className="im-local-group-heading">待配置</h4>{setup.map(renderChoice)}</section>}

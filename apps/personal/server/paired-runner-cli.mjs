@@ -323,6 +323,7 @@ main().catch(error => {
   let message = '运行器暂时无法启动或连接，请运行 doctor 检查本机状态。';
   if (error instanceof RunnerSetupError) message = error.message;
   else if (error?.status === 401 || error?.status === 403) message = '运行器的访问权已经失效，请在浏览器里重新配对。';
+  else if (error?.code === 'runner_pair_target_mismatch') message = '配对码与当前系统或助手不一致，请核对网页选择与 doctor 输出。';
   else if (error?.status === 404) message = '配对码已过期或使用过，请在浏览器里生成新码。';
   else if (error?.code === 'ERR_MODULE_NOT_FOUND') message = '运行器文件缺失，请重新下载并完整解压。';
   process.stderr.write(message + '\n');

@@ -6,7 +6,7 @@
 
 - **我的工作区** 显示同一账号的 Mac 伴侣目录，包括已选 Agent、发布时的状态和最近发布时间。在 Mac 上启用 iPhone 伴侣后，来源会在新增或重命名 Agent 时更新目录，并定期核对目录。启用了 `allowWebChats` 的来源可以从 Web 直接打开同一条 Mac 私聊并查看近期文字消息。对话在来源 Mac 上继续执行。
 - **远程 Agent** 由部署者配置，只有被授予访问的已验证邮箱账号能看到。浏览器登录后即可发起 A2A 对话。
-- **本机 Agent** 在 Agent 页下载约 100 KB 的运行器。解压后运行 `node runner.mjs doctor` 检查本机配置，再根据页面配对并启动。Linux、WSL 2 和 macOS 走同一套协议。参见[运行器安装与诊断](paired-runner.md)。
+- **本机 Agent** 在 Agent 页下载约 100 KB 的运行器。选择要执行的设备系统和助手，解压并运行 `doctor`，准备就绪后再生成配对码。Linux、Windows（WSL 2）和 macOS 使用同一套协议。参见[运行器安装与诊断](paired-runner.md)。
 - **登录会话** 在账号设置中可以查看并撤销其他 Web 或桌面 Friends 会话。Matrix 设备由其 homeserver 和客户端管理。
 
 ## 独立 Matrix Web 入口

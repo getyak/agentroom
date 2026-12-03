@@ -38,7 +38,7 @@ export function HostDiscovery({ onOpenContact, onPrepareRoles, onConnect, refres
     let cancelled = false;
     setLoading(true); setError("");
     void api<HostDiscoveryResult>("/host/discovery").then(result => { if (!cancelled) setData(result); })
-      .catch(reason => { if (!cancelled) setError(reason instanceof Error ? reason.message : "暂时无法检查这台 Mac"); })
+      .catch(reason => { if (!cancelled) setError(reason instanceof Error ? reason.message : "暂时无法检查本机助手"); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
   }, [refreshKey, revision]);
@@ -63,8 +63,8 @@ export function HostDiscovery({ onOpenContact, onPrepareRoles, onConnect, refres
   const row = (contact: DiscoveredContact, statusLabel?: string) => <ExistingContact key={contact.contactId} contact={contact} statusLabel={statusLabel} disabled={disabled} opening={opening === contact.contactId} onOpen={() => void openContact(contact.contactId)} />;
   const memory = data?.host.totalMemoryGiB;
 
-  return <section className="im-host-discovery" data-testid="im-host-discovery" aria-label="这台 Mac 上发现的助手">
-    <header className="im-discovery-heading"><div><Laptop size={16} /><h3>这台 Mac 上的助手</h3></div><button className="im-icon" data-testid="im-discovery-refresh" disabled={loading} onClick={() => setRevision(value => value + 1)} aria-label="重新检查本机助手"><RefreshCw size={15} className={loading ? "working" : ""} /></button></header>
+  return <section className="im-host-discovery" data-testid="im-host-discovery" aria-label="本机发现的助手">
+    <header className="im-discovery-heading"><div><Laptop size={16} /><h3>本机助手</h3></div><button className="im-icon" data-testid="im-discovery-refresh" disabled={loading} onClick={() => setRevision(value => value + 1)} aria-label="重新检查本机助手"><RefreshCw size={15} className={loading ? "working" : ""} /></button></header>
     <p className="im-discovery-intro">使用已有伙伴，或让助手根据你的工作准备合适的角色。</p>
     {loading && !data && <p className="im-discovery-status" role="status"><Loader2 size={15} className="working" />正在检查本机配置…</p>}
     {error && <p className="im-discovery-error" role="alert">{error}<button className="im-text-button" data-testid="im-discovery-retry" onClick={() => setRevision(value => value + 1)}>重试检查</button></p>}
