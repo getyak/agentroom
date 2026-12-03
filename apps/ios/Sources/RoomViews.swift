@@ -252,13 +252,14 @@ struct RoomRootView: View {
 
     private func showNotice(_ notice: RoomPushNotice) {
         guard store.session != nil else { return }
-        sheet = nil
         switch notice.kind {
         case "approval":
+            guard let approval = store.approval(for: notice) else { return }
+            sheet = nil
             tab = .inbox
-            approvalPath.removeAll()
-            if let approval = store.approval(for: notice) { approvalPath = [approval] }
+            approvalPath = [approval]
         case "friend", "group":
+            sheet = nil
             tab = .chats
             chatPath.removeAll()
             if let chat = store.chat(for: notice) { showChat(chat) }
