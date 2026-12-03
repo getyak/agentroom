@@ -165,6 +165,25 @@ struct RoomChatView: View {
                 }
             }
             .accessibilityIdentifier("room-chat-detail")
+            .overlay(alignment: .bottomTrailing) {
+                if !nearBottom, tailID != nil {
+                    Button {
+                        withAnimation(reduceMotion ? nil : .snappy) { scroll.scrollTo("timeline-bottom", anchor: .bottom) }
+                    } label: {
+                        Label("Jump to latest message", systemImage: "arrow.down")
+                            .labelStyle(.iconOnly)
+                            .font(.headline)
+                            .frame(width: 44, height: 44)
+                            .background(RoomTheme.surface, in: .circle)
+                            .overlay { Circle().strokeBorder(RoomTheme.secondarySurface) }
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(RoomTheme.accent)
+                    .accessibilityIdentifier("room-chat-latest")
+                    .padding(.trailing, 17)
+                    .padding(.bottom, 8)
+                }
+            }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if let notice = store.sharedReadOnlyNotice(chat) {
                     let expired = store.isExpiredSharedChat(chat)
@@ -443,6 +462,7 @@ struct RoomChatView: View {
         }
         let quote = message.replyTo.flatMap { target in messages.first { $0.id == target } }
         RoomMessageBubble(message: message, showsSender: startsGroup && !message.isMine, showsTime: endsGroup, quote: quote,
+            usesMarkdownBlocks: message.isAgent || (chat.kind == .agent && !message.isMine),
             onJump: {
                 if let quote {
                     withAnimation(reduceMotion ? nil : .snappy) { scroll.scrollTo(quote.id, anchor: .center) }
@@ -1083,6 +1103,7 @@ private struct RoomMessageBubble: View {
     let showsSender: Bool
     let showsTime: Bool
     let quote: RoomMessage?
+    let usesMarkdownBlocks: Bool
     let onJump: () -> Void
     let onReply: (() -> Void)?
     let onOpenPhoto: (() -> Void)?
@@ -1095,7 +1116,8 @@ private struct RoomMessageBubble: View {
     }
 
     var body: some View {
-        let combinesAccessibilityChildren = message.replyTo == nil && onOpenPhoto == nil
+        let blocks = usesMarkdownBlocks ? RoomAgentMarkdownBlock.parse(message.text) : nil
+        let combinesAccessibilityChildren = message.replyTo == nil && onOpenPhoto == nil && blocks == nil
         HStack {
             if message.isMine { Spacer(minLength: min(oppositeInset, 76)) }
             VStack(alignment: .leading, spacing: 4) {
@@ -1121,7 +1143,7 @@ private struct RoomMessageBubble: View {
                 }
                 Grid(alignment: .leading, verticalSpacing: 3) {
                     GridRow {
-                        bubbleContent
+                        bubbleContent(blocks: blocks)
                             .font(.body)
                             .multilineTextAlignment(.leading)
                             .textSelection(.enabled)
@@ -1169,7 +1191,7 @@ private struct RoomMessageBubble: View {
         .frame(maxWidth: .infinity)
     }
 
-    private var bubbleContent: some View {
+    private func bubbleContent(blocks: [RoomAgentMarkdownBlock]?) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             if let quote {
                 Button(action: onJump) { RoomReplyExcerpt(text: quote.text) }
@@ -1194,6 +1216,15 @@ private struct RoomMessageBubble: View {
                 .accessibilityIdentifier("room-friend-photo-open-\(message.id)")
                 if message.text.hasPrefix("[图片]\n") {
                     rendered(String(message.text.dropFirst("[图片]\n".count)))
+                }
+            } else if let blocks {
+                let timestampBlock = blocks.firstIndex { $0.style != .divider }
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
+                        RoomAgentMarkdownBlockView(block: block)
+                            .accessibilityValue(timestampAccessibilityValue, isEnabled:
+                                index == timestampBlock && message.replyTo == nil && message.time != nil)
+                    }
                 }
             } else {
                 rendered(message.text)
@@ -1227,6 +1258,70 @@ private struct RoomMessageBubble: View {
                 options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
               ) else { return Text(text) }
         return Text(markdown)
+    }
+}
+
+private struct RoomAgentMarkdownBlockView: View {
+    let block: RoomAgentMarkdownBlock
+
+    var body: some View {
+        Group {
+            if let item = block.listItem {
+                HStack(alignment: .firstTextBaseline, spacing: 7) {
+                    Text(verbatim: item.marker)
+                        .monospacedDigit()
+                        .foregroundStyle(item.showsMarker ? Color.secondary : .clear)
+                        .accessibilityHidden(!item.showsMarker)
+                    content
+                }
+                .padding(.leading, CGFloat(min(item.depth, 4)) * 12)
+            } else {
+                content
+            }
+        }
+        .padding(.leading, block.isQuote ? 11 : 0)
+        .overlay(alignment: .leading) {
+            if block.isQuote {
+                Capsule().fill(RoomTheme.accent.opacity(0.45)).frame(width: 2)
+                    .accessibilityHidden(true)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier(blockIdentifier)
+    }
+
+    private var blockIdentifier: String {
+        if block.isQuote { return "room-agent-markdown-quote" }
+        if block.listItem != nil { return "room-agent-markdown-list-item" }
+        switch block.style {
+        case .paragraph: return "room-agent-markdown-paragraph"
+        case .heading: return "room-agent-markdown-heading"
+        case .code: return "room-agent-markdown-code"
+        case .divider: return "room-agent-markdown-divider"
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch block.style {
+        case .paragraph:
+            Text(block.text)
+        case .heading(let level):
+            Text(block.text)
+                .font(level <= 2 ? .title3.weight(.semibold) : .headline)
+                .accessibilityAddTraits(.isHeader)
+        case .code:
+            ScrollView(.horizontal) {
+                Text(verbatim: String(block.text.characters))
+                    .font(.system(.footnote, design: .monospaced))
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+            }
+            .background(RoomTheme.secondarySurface, in: .rect(cornerRadius: 9))
+        case .divider:
+            Divider().accessibilityHidden(true)
+        }
     }
 }
 
