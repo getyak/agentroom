@@ -8,7 +8,7 @@ struct RoomRootView: View {
     @State private var tab: RoomTab = .chats
     @State private var sheet: RoomSheet?
     @State private var chatPath: [RoomWorkspaceDestination] = []
-    @State private var approvalPath: [RoomApproval] = []
+    @State private var inboxPath: [RoomInboxDestination] = []
     @State private var friendPath: [RoomWorkspaceDestination] = []
     @State private var openedChats: [String: RoomChat] = [:]
     @State private var drafts = RoomDraftEditor()
@@ -42,7 +42,7 @@ struct RoomRootView: View {
             matrix.closeTextFilePreview()
             sheet = nil
             chatPath.removeAll()
-            approvalPath.removeAll()
+            inboxPath.removeAll()
             friendPath.removeAll()
             openedChats.removeAll()
             drafts.reset()
@@ -127,17 +127,24 @@ struct RoomRootView: View {
                 }
             }
             Tab("Inbox", systemImage: "tray", value: RoomTab.inbox) {
-                NavigationStack(path: $approvalPath) {
-                    RoomInboxView(store: store, pendingRequests: pendingRequests, invitationCount: invitationCount,
-                                  openChat: showChat) {
+                NavigationStack(path: $inboxPath) {
+                    RoomInboxView(store: store, pendingRequests: pendingRequests, invitationCount: invitationCount) {
                         friendPath.removeAll()
                         tab = .friends
                     }
                         .toolbar {
                             RoomHeaderActions(account: { sheet = .account })
                         }
-                        .navigationDestination(for: RoomApproval.self) { approval in
-                            RoomApprovalView(store: store, initialApproval: approval, openChat: showChat)
+                        .navigationDestination(for: RoomInboxDestination.self) { destination in
+                            switch destination {
+                            case .request(let approval):
+                                RoomApprovalView(store: store, initialApproval: approval, openChat: showChat)
+                            case .history:
+                                RoomInboxHistoryView(store: store)
+                            case .sentRequests:
+                                RoomSentAgentRequestsView(store: store, sessionID: store.accountSessionID, openChat: showChat)
+                                    .id(store.accountSessionID)
+                            }
                         }
                 }
             }
@@ -268,7 +275,7 @@ struct RoomRootView: View {
             guard let approval = store.approval(for: notice) else { return }
             sheet = nil
             tab = .inbox
-            approvalPath = [approval]
+            inboxPath = [.request(approval)]
         case "friend", "group":
             sheet = nil
             tab = .chats
@@ -322,6 +329,12 @@ private enum RoomWorkspaceDestination: Hashable {
     case chat(String)
     case contact(RoomContactRoute)
     case encryptedChats(RoomMatrixOwner)
+}
+
+private enum RoomInboxDestination: Hashable {
+    case request(RoomApproval)
+    case history
+    case sentRequests
 }
 
 private enum RoomTab: Hashable {
@@ -785,7 +798,6 @@ private struct RoomInboxView: View {
     let store: RoomStore
     let pendingRequests: [RoomApproval]
     let invitationCount: Int
-    let openChat: (RoomChat) -> Void
     let showAgentInvitations: () -> Void
 
     private var hasInvitations: Bool {
@@ -818,19 +830,14 @@ private struct RoomInboxView: View {
             if store.sentAgentRequestsRevision != nil || hasHistory {
                 Section {
                     if store.sentAgentRequestsRevision != nil {
-                        NavigationLink {
-                            RoomSentAgentRequestsView(store: store, sessionID: store.accountSessionID, openChat: openChat)
-                                .id(store.accountSessionID)
-                        } label: {
+                        NavigationLink(value: RoomInboxDestination.sentRequests) {
                             Label("Sent Agent requests", systemImage: "paperplane")
                         }
                         .listRowBackground(Color.clear)
                         .accessibilityIdentifier("room-sent-agent-requests")
                     }
                     if hasHistory {
-                        NavigationLink {
-                            RoomInboxHistoryView(store: store)
-                        } label: {
+                        NavigationLink(value: RoomInboxDestination.history) {
                             Label("Request history", systemImage: "clock.arrow.circlepath")
                         }
                         .listRowBackground(Color.clear)
@@ -882,7 +889,7 @@ private struct RoomInboxRequestRow: View {
     let approval: RoomApproval
 
     var body: some View {
-        NavigationLink(value: approval) {
+        NavigationLink(value: RoomInboxDestination.request(approval)) {
             RoomIdentityRow(name: approval.displayTitle, detail: approval.summary, kind: .inbox,
                             status: approval.isRoomPending ? approval.source : "\(approval.source) · \(approval.roomStateTitle)")
         }
