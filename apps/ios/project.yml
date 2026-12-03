@@ -6,8 +6,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "0.1.2"
-    CURRENT_PROJECT_VERSION: "6"
+    MARKETING_VERSION: "0.1.3"
+    CURRENT_PROJECT_VERSION: "7"
 packages:
   MatrixRustSDK:
     url: https://github.com/matrix-org/matrix-rust-components-swift
@@ -35,6 +35,7 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CODE_SIGN_ENTITLEMENTS: $(AGENTROOM_APP_ENTITLEMENTS)
         AGENTROOM_FRIENDS_URL: "https://agentroom-friends.roamorrow.com"
+        AGENTROOM_FRIENDS_DOMAIN: "agentroom-friends.roamorrow.com"
         AGENTROOM_PUSH_ENV: ""
     scheme:
       gatherCoverageData: false
