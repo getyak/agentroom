@@ -938,6 +938,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
   const candidateSocial = candidate && (socialContacts.find(item => item.person.code === candidate.person.code) ?? {
     person: candidate.person, following: false, followsYou: false, canMessage: false,
   });
+  const primaryFriendRequest = sharedContactCode ? !candidateSocial?.canMessage : !socialEnabled || !canOpenCandidateProfile;
   const supportsAgentProfiles = state?.profileAgents !== undefined || state?.localProfileAgents !== undefined;
   const signedInAccount = accountOnly && state?.auth?.signedIn;
   const agentToShare = shareAgentId ? sourceAgents.find(agent => agent.id === shareAgentId) : undefined;
@@ -1124,13 +1125,13 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
         {candidate.self || candidate.person.code === state.profile.code ? <small>你的名片</small> :
           <div className="friends-actions">
             {canOpenCandidateProfile && socialEnabled && candidateSocial && <ProfileActions profile={{ ...candidateSocial, canMessage: candidateSocial.canMessage || candidateState?.state === "accepted" }}
-              busy={busy} onFollow={following => followPerson(candidate.person, following)} onMessage={() => openMessage(candidate.person)} />}
+              busy={busy} showFollow={!sharedContactCode} onFollow={following => followPerson(candidate.person, following)} onMessage={() => openMessage(candidate.person)} />}
             {canOpenCandidateProfile && (socialEnabled || supportsAgentProfiles && candidateState?.state === "accepted") &&
               <button type="button" className="friends-text" data-testid="friends-result-profile" onClick={() => setViewedProfile(candidate.person)}>查看名片</button>}
             {candidateState?.state === "accepted" ? !socialEnabled && <button type="button" className="friends-button"
               onClick={() => openMessage(candidate.person)}><Check size={16} />打开私聊</button> :
               candidateState?.state === "pending" ? <small>{candidateState.direction === "incoming" ? "在收到的申请里接受" : "等待对方接受"}</small> :
-              <button type="button" className={`friends-button${socialEnabled && canOpenCandidateProfile ? "" : " primary"}`} disabled={busy} onClick={() => void request(candidate)} data-testid="friends-request">发送好友申请</button>}
+              <button type="button" className={`friends-button${primaryFriendRequest ? " primary" : ""}`} disabled={busy} onClick={() => void request(candidate)} data-testid="friends-request">发送好友申请</button>}
           </div>}
         </div>
       </div>}
