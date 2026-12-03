@@ -266,18 +266,20 @@ struct RoomAccountView: View {
                 }
                 Section("Workspaces") {
                     ForEach(store.sources, id: \.id) { source in
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text(source.name)
-                            if !source.status.isEmpty {
-                                Text(source.status)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                        Group {
+                            if let origin = source.pairingOrigin {
+                                NavigationLink {
+                                    RoomSourceView(store: store, embedded: true, pairingOrigin: origin)
+                                } label: {
+                                    workspaceLabel(source)
+                                }
+                            } else {
+                                workspaceLabel(source)
                             }
                         }
-                        .accessibilityElement(children: .combine)
                         .accessibilityIdentifier("room-source-workspace-\(source.id)")
                         .swipeActions(allowsFullSwipe: false) {
-                            if source.status != "pairing required" {
+                            if source.paired {
                                 Button("Disconnect", role: .destructive) { sourceToDisconnect = source }
                             }
                             if store.canRetireSource(source) {
@@ -386,6 +388,19 @@ struct RoomAccountView: View {
             Text("This workspace will disappear from Web and iPhone. Its chats will stay on your Mac.")
         }
     }
+
+    private func workspaceLabel(_ source: RoomSource) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(source.name)
+            if !source.status.isEmpty {
+                Text(LocalizedStringKey(source.status))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
     private func requestNotifications() {
         guard !requestingNotifications else { return }
         requestingNotifications = true
@@ -628,6 +643,7 @@ private struct RoomServiceView: View {
 struct RoomSourceView: View {
     let store: RoomStore
     var embedded = false
+    var pairingOrigin: URL? = nil
 
     @Environment(\.dismiss) private var dismiss
     @State private var address = ""
@@ -649,18 +665,24 @@ struct RoomSourceView: View {
     private var form: some View {
         Form {
             Section {
-                TextField("Workspace HTTPS URL", text: $address)
-                    .textContentType(.URL)
-                    .keyboardType(.URL)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .accessibilityIdentifier("room-source-address")
+                if pairingOrigin == nil {
+                    TextField("Workspace HTTPS URL", text: $address)
+                        .textContentType(.URL)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .accessibilityIdentifier("room-source-address")
+                }
                 TextField("One-time code", text: $code)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .accessibilityIdentifier("room-source-code")
             } footer: {
-                Text("Use the workspace address and pairing code from AgentRoom on your Mac.")
+                if pairingOrigin != nil {
+                    Text("Enter the one-time pairing code from AgentRoom on your Mac.")
+                } else {
+                    Text("Use the workspace address and pairing code from AgentRoom on your Mac.")
+                }
             }
             Section {
                 Button {
@@ -672,7 +694,7 @@ struct RoomSourceView: View {
                         Label("Pair workspace", systemImage: "link")
                     }
                 }
-                .disabled(pairing || address.isEmpty || code.isEmpty)
+                .disabled(pairing || (pairingOrigin == nil && address.isEmpty) || code.isEmpty)
                 .accessibilityIdentifier("room-source-submit")
             }
         }
@@ -685,7 +707,7 @@ struct RoomSourceView: View {
     private func beginPairing() {
         guard !pairing else { return }
         pairing = true
-        let endpoint = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        let endpoint = pairingOrigin?.absoluteString ?? address.trimmingCharacters(in: .whitespacesAndNewlines)
         let oneTimeCode = code.trimmingCharacters(in: .whitespacesAndNewlines)
         Task {
             let paired = await store.pairSource(url: endpoint, code: oneTimeCode)

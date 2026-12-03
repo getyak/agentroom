@@ -83,6 +83,10 @@ process.parentPort.on('message', async ({ data }) => {
     }
     return;
   }
+  if (data?.type === 'workspace-matrix-connection' && application && data.ownerId === ownerId && !closing) {
+    application.updateWorkspaceMatrixConnection(data.connection);
+    return;
+  }
   if (data?.type === 'artifact-preview-result' && application && !closing) {
     try { application.creation.runtime.recordPreviewCheck(data.workId, data.revisionId, data.checks); } catch { /* An old check cannot complete a changed work. */ }
     return;
@@ -112,7 +116,7 @@ process.parentPort.on('message', async ({ data }) => {
     federated = new FederatedAgentUtility({ publish: publishFederatedReceipt });
     application = await createPersonalServer({ dataDir: data.dataDir, port: 0, host: '127.0.0.1', staticDir: data.staticDir,
       ...(data.staticDir ? { staticAssetsDir: resolve(data.staticDir, '..', 'assets') } : {}),
-      buildRef: data.buildRef, codexCommand: data.codexCommand,
+      buildRef: data.buildRef, codexCommand: data.codexCommand, workspaceDiscovery: true,
       federatedAgentCalls: federated.hostOptions(),
       onChange: (event) => { if (!closing) send({ type: 'changed', event }); } });
     federated.attach(application);

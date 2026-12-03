@@ -1372,9 +1372,22 @@ struct RoomAgentDetailView: View {
                     .background(RoomTheme.surface, in: .rect(cornerRadius: 20))
                 }
                 VStack(spacing: 13) {
-                    RoomPrimaryButton(title: "Message", systemImage: "bubble.left") { startChat() }
-                        .disabled(opening)
-                        .accessibilityIdentifier("room-open-agent-chat")
+                    if let origin = agent.workspaceToPair {
+                        NavigationLink {
+                            RoomSourceView(store: store, embedded: true, pairingOrigin: origin)
+                        } label: {
+                            Label("Pair workspace", systemImage: "laptopcomputer.and.iphone")
+                        }
+                        .accessibilityIdentifier("room-agent-pair-workspace")
+                    } else if agent.discoveredWithoutConnection {
+                        Text("Set up iPhone access in AgentRoom on this Mac to message its Agents.")
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                    } else {
+                        RoomPrimaryButton(title: "Message", systemImage: "bubble.left") { startChat() }
+                            .disabled(opening)
+                            .accessibilityIdentifier("room-open-agent-chat")
+                    }
                     if store.canShareAgent(agent) {
                         Button("Share Agent", systemImage: "square.and.arrow.up") { sheet = .share }
                             .frame(minHeight: 44)

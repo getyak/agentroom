@@ -22,6 +22,12 @@ struct RoomMatrixContactVerifier: Sendable {
     let owner: String
     let token: String
 
+    func historyScope(for room: Room) async throws -> RoomMatrixContactEvidence.State? {
+        guard let state = try await currentState(roomId: room.id()),
+              try await Self.localScope(room, matches: state) else { return nil }
+        return state
+    }
+
     func proof(for room: Room) async throws -> RoomMatrixContactProof? {
         let roomId = room.id()
         guard room.membership() == .joined, room.encryptionState() == .encrypted else { return nil }

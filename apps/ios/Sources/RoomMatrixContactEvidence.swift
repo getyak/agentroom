@@ -139,6 +139,12 @@ enum RoomMatrixContactEvidence {
         let recipientState: RoomMatrixContactEvent
         let policyEventIds: [String]
 
+        func peer(for owner: String) -> String? {
+            if owner == initiator { return recipient }
+            if owner == recipient { return initiator }
+            return nil
+        }
+
         func sameGeneration(as other: State) -> Bool {
             roomId == other.roomId && initiator == other.initiator && recipient == other.recipient &&
                 initiatorState.id == other.initiatorState.id && recipientState.id == other.recipientState.id &&

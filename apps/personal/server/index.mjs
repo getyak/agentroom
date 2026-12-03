@@ -1,6 +1,8 @@
 import { A2APresence, probeA2APresence } from './a2a-presence.mjs';
 import { notificationItems, UnreadMessages } from './unread.mjs';
 import http from 'node:http';
+import { randomUUID } from 'node:crypto';
+import { hostname } from 'node:os';
 import { syncNativeServices, nativeSource } from './native-services.mjs';
 import { readFile, stat, realpath } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -228,7 +230,10 @@ export async function createPersonalServer(options = {}) {
     onSessionChanged: () => {
       agentCardHost.kick();
       friendsAgentHost.accountChanged();
-      if (friends.session) mobileCompanion?.publish();
+      if (friends.session) {
+        mobileCompanion?.publish();
+        publishWorkspaceDiscovery();
+      }
       notify({ agentCardInbox: true, friendsAccountChanged: true });
     },
   });
@@ -276,6 +281,45 @@ export async function createPersonalServer(options = {}) {
   Object.assign(decisions.options, { provider: providerApprovals, messenger });
   const codex = codexAvailable(options.codexCommand);
   const localAgents = assistantInventory({ manager: assistants, deps: localAgentDeps, discover: options.discoverLocalAgents || discoverLocalAgents });
+  let discoveryTask, discoveryTimer, discoveryMatrix;
+  let discoveryQueued = false;
+  const discoveryStop = new AbortController();
+  function publishWorkspaceDiscovery() {
+    const session = friends.session;
+    if (!options.workspaceDiscovery || !session?.profileCode || discoveryStop.signal.aborted) return;
+    if (discoveryTask) { discoveryQueued = true; return; }
+    const actorCode = session.profileCode;
+    const key = 'account-workspace-discovery';
+    const previous = store.get('setting', key);
+    if (previous && previous.owner !== actorCode) return;
+    discoveryTask = (async () => {
+      const state = await friends.state();
+      if (!state.mobileSourceDiscovery || state.profile?.code !== actorCode || !state.auth?.signedIn ||
+          friends.session?.credentialRef !== session.credentialRef) return;
+      const detected = await localAgents();
+      if (discoveryStop.signal.aborted || friends.session?.credentialRef !== session.credentialRef || switchPrepared) return;
+      messenger.sync(detected);
+      const source = previous ?? { id: key, owner: actorCode, sourceId: 'mac-' + randomUUID() };
+      if (!previous) store.put('setting', source);
+      const agents = store.list('contact').filter(contact => canPublishFriendCard(contact) && contact.binding &&
+        (contact.added !== false || contact.binding.type === 'local' && contact.availability === 'ready'))
+        .map(contact => messenger.publicContact(contact))
+        .filter(contact => /^[A-Za-z0-9_-]{1,128}$/.test(contact.id) && contact.name?.trim())
+        .slice(0, 100)
+        .map(contact => ({ id: contact.id, name: contact.name.trim().slice(0, 80), description: '',
+          status: (contact.availability || 'unknown').slice(0, 40) }));
+      await friends.act({ action: 'mobile-source-discover', actorCode, sourceId: source.sourceId,
+        sourceName: hostname().replace(/\.local$/i, '').slice(0, 80) || 'Mac', agents,
+        ...(discoveryMatrix && { matrix: discoveryMatrix }) }, discoveryStop.signal);
+    })().catch(() => {}).finally(() => {
+      discoveryTask = null;
+      if (discoveryQueued || friends.session && friends.session.credentialRef !== session.credentialRef) {
+        discoveryQueued = false;
+        publishWorkspaceDiscovery();
+      }
+    });
+  }
+
   // Injected CLI inventories are synthetic; never supplement them with real account metadata.
   const ccSwitch = () => (options.discoverCcSwitch || (options.discoverLocalAgents && !localAgentDeps.home ? ccSwitchNotFound : readCcSwitch))({ home: localAgentDeps.home });
   roomie.options.discover = () => localAgents(true);
@@ -1244,6 +1288,12 @@ export async function createPersonalServer(options = {}) {
   scheduler.start(options.schedulerTickMs ?? 30_000);
   return {
     server, store, worker, scheduler, creation, providerApprovals, sharing, playrooms, playNetwork, federatedAgentHost, matrixOwnAgent, mobileCompanion, agentWorkspaces: messenger.workspaces,
+    updateWorkspaceMatrixConnection(value) {
+      const connection = value?.origin && value?.userId ? { origin: value.origin, userId: value.userId } : undefined;
+      if (connection?.origin === discoveryMatrix?.origin && connection?.userId === discoveryMatrix?.userId) return;
+      discoveryMatrix = connection;
+      publishWorkspaceDiscovery();
+    },
     managedMatrixAccount: () => ({ accountKey: friends.managedMatrixAccount() }),
     openManagedMatrix: deviceId => friends.openManagedMatrix(deviceId),
     openReceivedAgentCard: input => {
@@ -1288,6 +1338,11 @@ export async function createPersonalServer(options = {}) {
         server.once('error', reject);
         server.listen(port, host, () => { server.removeListener('error', reject); resolveListen(server.address()); });
       });
+      if (options.workspaceDiscovery && !discoveryTimer) {
+        publishWorkspaceDiscovery();
+        discoveryTimer = setInterval(publishWorkspaceDiscovery, 45_000);
+        discoveryTimer.unref();
+      }
       if (mobileCompanion) {
         try {
           await mobileCompanion.listen();
@@ -1303,12 +1358,15 @@ export async function createPersonalServer(options = {}) {
       agentCardHost.suspended = true;
       if (federatedAgentHost) federatedAgentHost.suspended = true;
       friendWatch.abort();
+      discoveryStop.abort();
+      clearInterval(discoveryTimer);
       clearInterval(roomieTimer);
       clearTimeout(roomieDebounce);
       for (const client of clients) client.end();
       const stopped = server.listening ? new Promise((resolveClose) => server.close(resolveClose)) : Promise.resolve();
       server.closeIdleConnections();
       await mobileCompanion?.close();
+      await discoveryTask;
       await roomieTask;
       await playNetwork.stop(); await playrooms.close(); await playExecutor.close(); await friendsAgentHost.close(); await agentCardHost.close();
       await sharing.close(); await remoteNodes.close(); await a2aPresence.close();

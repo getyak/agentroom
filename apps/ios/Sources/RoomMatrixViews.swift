@@ -58,6 +58,20 @@ struct RoomMatrixAccountView: View {
                         Text("Add this iPhone as its own device on the Matrix account provided by your Friends service.")
                     }
                 }
+                if !store.discoveredMatrixConnections.isEmpty, !matrix.hasSavedAccount {
+                    Section("Matrix accounts from your Macs") {
+                        ForEach(store.discoveredMatrixConnections, id: \.self) { connection in
+                            Button {
+                                homeserver = connection.origin.absoluteString
+                                userID = connection.userId
+                                password = ""
+                            } label: {
+                                RoomIdentityRow(name: connection.userId, detail: connection.origin.host() ?? "", kind: .person)
+                            }
+                            .accessibilityIdentifier("room-matrix-discovered-account-\(connection.userId)")
+                        }
+                    }
+                }
                 Section {
                     TextField("HTTPS homeserver address", text: $homeserver)
                         .textContentType(.URL)
@@ -148,7 +162,7 @@ struct RoomMatrixRoomList: View {
     }
 }
 
-private struct RoomMatrixContactView: View {
+struct RoomMatrixContactView: View {
     let matrix: RoomMatrixTransport
     let owner: RoomMatrixOwner
     let room: RoomMatrixRoom
@@ -168,6 +182,15 @@ private struct RoomMatrixContactView: View {
 
     var body: some View {
         Form {
+            if isAvailable, room.peer != nil {
+                NavigationLink {
+                    RoomMatrixContactHistoryView(matrix: matrix, owner: owner, room: room)
+                } label: {
+                    Label("Encrypted history", systemImage: "bubble.left.and.bubble.right")
+                }
+                .accessibilityIdentifier("room-matrix-contact-history")
+            }
+
             switch inspection {
             case .checking:
                 ProgressView("Checking acceptance notice")
@@ -205,6 +228,78 @@ private struct RoomMatrixContactView: View {
             if phase != .active { matrix.closeContact(roomID: room.id, owner: owner) }
         }
         .onDisappear { matrix.closeContact(roomID: room.id, owner: owner) }
+    }
+}
+
+private struct RoomMatrixContactHistoryView: View {
+    let matrix: RoomMatrixTransport
+    let owner: RoomMatrixOwner
+    let room: RoomMatrixRoom
+
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var loaded: Bool?
+
+    private var available: Bool {
+        matrix.owner == owner && matrix.rooms.contains { $0.id == room.id && $0.peer == room.peer }
+    }
+
+    var body: some View {
+        List {
+            if available, scenePhase == .active {
+                let messages = matrix.messages[room.id] ?? []
+                if loaded == true, !matrix.historyStartReached {
+                    Button("Load earlier messages") {
+                        Task { await matrix.loadEarlier(roomId: room.id, owner: owner) }
+                    }
+                    .disabled(matrix.isLoadingEarlier)
+                }
+                ForEach(messages) { message in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(message.isMine ? String(localized: "You") : room.title)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        switch message.body {
+                        case .text(let content):
+                            Text(verbatim: content)
+                                .textSelection(.enabled)
+                        case nil:
+                            Text("Encrypted message")
+                                .foregroundStyle(.secondary)
+                        default:
+                            Text("Attachment")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .accessibilityIdentifier("room-matrix-contact-message-\(message.id)")
+                }
+                if loaded == nil {
+                    ProgressView("Loading encrypted history")
+                } else if loaded == false {
+                    Text("Encrypted history is unavailable.")
+                        .foregroundStyle(.secondary)
+                } else if messages.isEmpty || messages.allSatisfy({ $0.state == .unavailable }) {
+                    Text("Use Matrix settings to restore your encrypted history.")
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                Text("Encrypted history is unavailable.")
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .roomList()
+        .navigationTitle(room.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: scenePhase == .active && available) {
+            guard available, scenePhase == .active else { return }
+            loaded = nil
+            let result = await matrix.loadMessages(roomId: room.id, owner: owner)
+            if !Task.isCancelled { loaded = result }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { matrix.closeMessages(roomId: room.id, owner: owner) }
+        }
+        .onDisappear { matrix.closeMessages(roomId: room.id, owner: owner) }
+        .modifier(RoomMatrixErrorAlert(matrix: matrix))
     }
 }
 

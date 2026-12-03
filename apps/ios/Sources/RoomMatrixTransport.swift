@@ -21,6 +21,7 @@ struct RoomMatrixRoom: Identifiable, Equatable, Sendable {
     let id: String
     let title: String
     let kind: RoomMatrixRoomKind
+    var peer: String? = nil
 }
 
 struct RoomMatrixContactInspection {
@@ -83,6 +84,7 @@ final class RoomMatrixTransport {
     @ObservationIgnored private var needsRoomRefresh = false
     @ObservationIgnored private var epoch = UUID()
     @ObservationIgnored private var selectedTimeline: MatrixOpenTimeline?
+    @ObservationIgnored private var contactScopes: [String: RoomMatrixContactEvidence.State] = [:]
     @ObservationIgnored private var imagePreviewTask: Task<Void, Never>?
     @ObservationIgnored private var textFilePreviewTask: Task<Void, Never>?
     @ObservationIgnored private var textFileLeaseTask: Task<Void, Never>?
@@ -264,7 +266,7 @@ final class RoomMatrixTransport {
 
     @discardableResult
     func loadMessages(roomId: String, owner: RoomMatrixOwner) async -> Bool {
-        guard self.owner == owner, let client, rooms.contains(where: { $0.id == roomId }) else { return false }
+        guard self.owner == owner, let client, let entry = rooms.first(where: { $0.id == roomId }) else { return false }
         let currentEpoch = epoch
         if let selectedTimeline, selectedTimeline.roomId == roomId, selectedTimeline.timeline != nil {
             return true
@@ -277,8 +279,14 @@ final class RoomMatrixTransport {
         }
 
         do {
-            guard let room = try client.getRoom(roomId: roomId), await Self.isEligible(room),
-                  isCurrent(currentEpoch, selection: selection), !Task.isCancelled else { return false }
+            guard let room = try client.getRoom(roomId: roomId), await Self.roomKind(room) == entry.kind else { return false }
+            if entry.kind == .contact {
+                guard let verifier = contactVerifier,
+                      let scope = try await verifier.historyScope(for: room),
+                      scope.peer(for: verifier.owner) == entry.peer else { return false }
+                selection.contactScope = scope
+            }
+            guard isCurrent(currentEpoch, selection: selection), !Task.isCancelled else { return false }
             selection.room = room
             let timeline = try await room.timeline()
             guard isCurrent(currentEpoch, selection: selection), !Task.isCancelled else { return false }
@@ -621,10 +629,15 @@ final class RoomMatrixTransport {
     func loadEarlier(roomId: String, owner: RoomMatrixOwner) async -> Bool {
         guard self.owner == owner else { return false }
         guard let selection = selectedTimeline, selection.roomId == roomId, let timeline = selection.timeline,
-              selection.room?.membership() == .joined, selection.room?.encryptionState() == .encrypted else {
+              let room = selection.room, room.membership() == .joined, room.encryptionState() == .encrypted else { return false }
+        let currentEpoch = epoch
+        if let scope = selection.contactScope,
+           (try? await RoomMatrixContactVerifier.localScope(room, matches: scope)) != true {
+            if isCurrent(currentEpoch, selection: selection) { clearTimeline() }
             return false
         }
-        return await paginate(timeline, in: selection, epoch: epoch, reportErrors: true)
+        guard isCurrent(currentEpoch, selection: selection) else { return false }
+        return await paginate(timeline, in: selection, epoch: currentEpoch, reportErrors: true)
     }
 
     private func paginate(_ timeline: Timeline, in selection: MatrixOpenTimeline, epoch currentEpoch: UUID,
@@ -800,6 +813,7 @@ final class RoomMatrixTransport {
         clearTimeline()
         contactInspection = nil
         client = nil
+        contactScopes.removeAll()
         session = nil
         self.owner = owner
         account = nil
@@ -850,22 +864,45 @@ final class RoomMatrixTransport {
         }
     }
 
+    private var contactVerifier: RoomMatrixContactVerifier? {
+        guard let account, let session else { return nil }
+        return .init(http: http, homeserver: account.homeserver, owner: account.userId, token: session.accessToken)
+    }
+
+    private func contactScope(for room: Room) async -> RoomMatrixContactEvidence.State? {
+        if let cached = contactScopes[room.id()],
+           (try? await RoomMatrixContactVerifier.localScope(room, matches: cached)) == true {
+            return cached
+        }
+        guard let verifier = contactVerifier else { return nil }
+        return try? await verifier.historyScope(for: room)
+    }
+
     private func refreshRooms(_ client: Client, epoch currentEpoch: UUID) async {
         while epoch == currentEpoch, needsRoomRefresh, !Task.isCancelled {
             needsRoomRefresh = false
             var available: [RoomMatrixRoom] = []
+            var scopes: [String: RoomMatrixContactEvidence.State] = [:]
             for room in client.rooms() {
                 guard epoch == currentEpoch, !Task.isCancelled else { return }
-                if let kind = await Self.roomKind(room) {
-                    available.append(.init(id: room.id(), title: room.displayName() ?? "Encrypted room", kind: kind))
-                }
+                guard let kind = await Self.roomKind(room) else { continue }
+                let scope = kind == .contact ? await contactScope(for: room) : nil
+                let peer = account.flatMap { scope?.peer(for: $0.userId) }
+                scopes[room.id()] = scope
+                available.append(.init(id: room.id(), title: room.displayName() ?? peer ?? "Encrypted room", kind: kind, peer: peer))
             }
             guard epoch == currentEpoch, !Task.isCancelled else { return }
+            contactScopes = scopes
             rooms = available.sorted {
                 let titleOrder = $0.title.localizedStandardCompare($1.title)
                 return titleOrder == .orderedSame ? $0.id < $1.id : titleOrder == .orderedAscending
             }
-            if let selectedTimeline, !rooms.contains(where: { $0.id == selectedTimeline.roomId && $0.kind == .standard }) {
+            if let selectedTimeline, selectedTimeline.timeline != nil, !rooms.contains(where: { entry in
+                guard entry.id == selectedTimeline.roomId else { return false }
+                if entry.kind == .standard { return true }
+                guard let original = selectedTimeline.contactScope, let current = scopes[entry.id] else { return false }
+                return original.sameGeneration(as: current)
+            }) {
                 clearTimeline()
             } else if let preview = imagePreview, let generation = preview.generation,
                       let account, let room = selectedTimeline?.room,
@@ -911,7 +948,11 @@ final class RoomMatrixTransport {
               current.snapshotVersion < version, current.room?.membership() == .joined,
               current.room?.encryptionState() == .encrypted, rooms.contains(where: { $0.id == current.roomId }) else { return }
         current.snapshotVersion = version
-        messages[current.roomId] = items
+        if let scope = current.contactScope {
+            messages[current.roomId] = items.filter { $0.sender == scope.initiator || $0.sender == scope.recipient }
+        } else {
+            messages[current.roomId] = items
+        }
         if let preview = imagePreview,
            !items.contains(where: { $0.id == preview.messageID && $0.imageRevision == preview.revision }) {
             closeImagePreview()
@@ -988,6 +1029,7 @@ private final class MatrixOpenTimeline {
     let id = UUID()
     let roomId: String
     var room: Room?
+    var contactScope: RoomMatrixContactEvidence.State?
     var timeline: Timeline?
     var handle: TaskHandle?
     var snapshotVersion: UInt64 = 0

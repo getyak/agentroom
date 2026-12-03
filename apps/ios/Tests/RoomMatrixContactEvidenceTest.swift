@@ -23,6 +23,9 @@ struct RoomMatrixContactEvidenceTest {
         guard let state = Evidence.currentState(events, roomId: room, own: initiator) else {
             preconditionFailure("Expected an encrypted two-person contact room")
         }
+        precondition(state.peer(for: initiator) == recipient)
+        precondition(state.peer(for: recipient) == initiator)
+        precondition(state.peer(for: "@other:example.test") == nil)
         precondition(Evidence.currentState(events, roomId: room, own: "@other:example.test") == nil)
         precondition(Evidence.currentState(events + [invited], roomId: room, own: initiator) == nil)
         precondition(Evidence.currentState(events.dropLast() + [event("$left", "m.room.member", initiator, key: initiator,
