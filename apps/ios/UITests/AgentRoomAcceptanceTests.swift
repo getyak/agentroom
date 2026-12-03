@@ -250,6 +250,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         let inbox = tab("Inbox", in: app)
         tap(inbox)
         wait(identified("room-inbox-empty", in: app))
+        capture("Inbox with legacy cards filtered", in: app)
         XCTAssertFalse(identified("room-inbox-history", in: app).exists)
 
         let visitor: Status = try await read("pairing-visitor-request", at: endpoint)
@@ -258,8 +259,10 @@ final class AgentRoomAcceptanceTests: XCTestCase {
             format: "identifier BEGINSWITH %@", "room-approval-" + identity.sourceId + "/card_"
         )).firstMatch
         wait(request)
+        capture("Inbox with one guest access request", in: app)
+        XCTAssertTrue(inbox.isSelected)
         XCTAssertFalse(identified("room-inbox-empty", in: app).exists)
-        tapListItem(request, in: app)
+        tap(request)
         wait(app.staticTexts["May I talk with this Agent?"])
         tap(app.buttons["room-choice-once"])
         tap(app.sheets.buttons["room-confirm-choice"].firstMatch)
@@ -269,10 +272,10 @@ final class AgentRoomAcceptanceTests: XCTestCase {
 
         back(in: app)
         wait(identified("room-inbox-empty", in: app))
-        tapListItem(identified("room-inbox-history", in: app), in: app)
+        tap(identified("room-inbox-history", in: app))
         wait(request)
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Legacy internal card")).firstMatch.exists)
-        tapListItem(request, in: app)
+        tap(request)
         wait(identified("room-approval-resolved-state", in: app))
     }
 
