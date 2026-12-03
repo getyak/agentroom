@@ -36,7 +36,7 @@ export type NativeIntegrationReply = {
   link?: { label: string; url: string };
 };
 export type DesktopUpdate = {
-  phase: "unsupported" | "idle" | "checked" | "checking" | "check-error" | "available" | "downloading" | "waiting" | "preparing" | "installing" | "error";
+  phase: "unsupported" | "idle" | "checked" | "checking" | "check-error" | "available" | "downloading" | "downloaded" | "waiting" | "preparing" | "installing" | "error";
   currentVersion: string;
   targetVersion?: string;
   manual?: boolean;

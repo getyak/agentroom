@@ -83,7 +83,7 @@ Discussion tools: `artifact_list/read`, `creation_propose/update`, `permission_r
 
 ## macOS update IPC
 
-The trusted personal preload provides `update({kind: "state"})`, `update({kind: "apply", version})`, `update({kind: "postpone", version})`, and `onUpdate(listener)`. Snapshots contain the phase, installed version, optional target version, a manual-download flag and user-facing failure detail. Main owns release discovery, candidate selection and installation. The renderer supplies only a displayed version. The native menu triggers a manual check. No HTTP update endpoint is exposed.
+The trusted personal preload provides `update({kind: "state"})`, `update({kind: "apply", version})`, `update({kind: "postpone", version})`, and `onUpdate(listener)`. Snapshots contain the phase, installed version, optional target version, a manual-download flag and user-facing failure detail. Main selects and verifies the archive. A manual download reports `downloaded` after saving the verified ZIP to Downloads. Eligible installs continue through the native updater. The renderer supplies only a displayed version. The native menu triggers a manual check. No HTTP update endpoint is exposed.
 
 ## Default personal desktop IPC
 
