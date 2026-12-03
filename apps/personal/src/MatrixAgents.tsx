@@ -5,7 +5,7 @@ import { Avatar } from "./ContactAvatar";
 import { ChatBubble, ChatSendButton, CopyMessageButton } from "./ChatMessage";
 import { RichText } from "./Markdown";
 import { Modal } from "./ConversationPanels";
-import { ContactSummary, ConversationIdentity } from "./MessengerIdentity";
+import { ConversationIdentity } from "./MessengerIdentity";
 import { ContactLabels } from "./ContactLabels";
 import { FederatedAgentCards, FederatedAgentSelector } from "./FederatedAgentCards";
 import { defaultFederatedAgentSelections, type AgentCallDecision, type AgentCallDuration, type AgentCallState, type AgentIdentityOutbox, type AgentTemplateImport, type AgentTemplateRuntime, type FederatedAgentConversation,
@@ -16,6 +16,7 @@ import { matrixAgentRequestLimit, matrixAgentRequestText, readMatrixAgentCheckli
 import type { MatrixAction } from "./MatrixConversations";
 import type { PersonalDesktopBridge } from "./desktop-contract";
 import type { WorkspaceReference } from "./conversation-state";
+import { AgentCardIdentity, agentCardHarnessNames } from "./SharedAgentProfile";
 
 const durationLabels: Record<AgentCallDuration, string> = { once: "仅这次", day: "24 小时", week: "7 天", month: "30 天", "long-lived": "长期" };
 const statusLabels: Record<AgentCallState, string> = { pending: "待审批", allowed: "已允许", running: "运行中", succeeded: "已完成",
@@ -377,7 +378,9 @@ export function MatrixAgentChat({ target, groupTitle, owner, callerAccount, call
   const timeline = useRef<HTMLDivElement>(null);
   const card = view?.cards.find(item => item.targetKey === targetKey);
   const avatar = card?.avatar ?? (view?.ready ? null : target.avatar);
-  const contact = { id: targetKey, kind: "agent" as const, name: card?.name ?? target.name, color: avatar?.palette ?? "teal", avatar };
+  const details = card?.cardDetails;
+  const contact = { id: targetKey, kind: "agent" as const, name: card?.name ?? target.name,
+    color: details?.color ?? avatar?.palette ?? "teal", icon: details?.icon, avatarAgent: details?.harness, avatar };
   const portrait = <Avatar contact={contact} size="small" />;
   const ownerLabel = owner ? `${owner.name} 的 Agent` : "好友的 Agent";
   const identityShared = !groupRoomId && Boolean(card?.identityFiles?.length || view?.identityOutbox.length);
@@ -430,11 +433,14 @@ export function MatrixAgentChat({ target, groupTitle, owner, callerAccount, call
     {profileAnchor && <Modal title="Agent 资料" className="im-dialog matrix-contact-popover" anchor={profileAnchor} onClose={() => setProfileAnchor(null)}>
       <article className="matrix-contact-card profile-card-surface" data-testid="matrix-agent-profile">
         <header className="matrix-profile-hero profile-card-header">
-          <ContactSummary contact={contact}>
+          <div className="agent-share-identity matrix-agent-public-identity">
+          <AgentCardIdentity contact={contact} description={details?.description}>
             <p dir="auto" data-testid="matrix-agent-profile-owner">{ownerLabel}</p>
+            {details && <p data-testid="matrix-agent-profile-harness">{agentCardHarnessNames[details.harness]}</p>}
             {owner && <p className="matrix-agent-owner-id" dir="ltr" data-testid="matrix-agent-profile-owner-id">{owner.mxid}</p>}
             <ContactLabels target={labelTarget} />
-          </ContactSummary>
+          </AgentCardIdentity>
+          </div>
           <button className="im-primary" type="button" data-testid="matrix-agent-profile-back" onClick={() => {
             setProfileAnchor(null);
             requestAnimationFrame(() => composerInput.current?.focus({ preventScroll: true }));

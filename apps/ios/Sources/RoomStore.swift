@@ -134,6 +134,7 @@ final class RoomStore {
         var reaction: RoomFriendReactionIntent? = nil
         var sourceApproval: RoomSourceApprovalSubmission? = nil
         var shareRenewal: ShareRenewalIntent? = nil
+        var shareCreate: RoomAgentShareDraft? = nil
     }
 
     private struct CachedSharedCard {
@@ -185,6 +186,8 @@ final class RoomStore {
     }
 
     private struct SourceThread: Decodable { let thread: SourceState.Thread? }
+    private struct OwnedAgentCardReply: Decodable { let profile: RoomAgentCardProfile? }
+    private struct AgentCardPortraitReply: Decodable { let portraitPng: String? }
     private struct SharedPreviewReply: Decodable {
         struct Card: Decodable {
             let name: String
@@ -192,6 +195,7 @@ final class RoomStore {
             let audience: String
             let ownerName: String?
             let requiresApproval: Bool?
+            let profile: RoomAgentCardProfile?
         }
         let card: Card
         let eligible: Bool
@@ -2132,6 +2136,19 @@ final class RoomStore {
         agents.contains { $0.id == agent.id } && agentRoutes[agent.id] != nil
     }
 
+    private func shareReceiptKey(_ agent: RoomAgent, target: RoomShareTarget) -> String {
+        "share/\(agent.id)/\(target.audience.rawValue)/" + Self.fingerprint(target.recipient ?? "")
+    }
+
+    func pendingShareDraft(_ agent: RoomAgent, target: RoomShareTarget) -> RoomAgentShareDraft? {
+        receipts[shareReceiptKey(agent, target: target)]?.shareCreate
+    }
+
+    func needsLegacyShareDraft(_ agent: RoomAgent, target: RoomShareTarget) -> Bool {
+        if let receipt = receipts[shareReceiptKey(agent, target: target)] { return receipt.shareCreate == nil }
+        return receipts["share/" + agent.id] != nil
+    }
+
     func shareAgent(
         _ agent: RoomAgent, target: RoomShareTarget, name: String, description: String, shareDuration: String? = nil, requireApproval: Bool = false,
         reportError: @escaping (String) -> Void
@@ -2139,11 +2156,18 @@ final class RoomStore {
         let audience = target.audience
         let recipient = target.recipient
         let legacyKey = "share/" + agent.id
+        let scopedKey = shareReceiptKey(agent, target: target)
+        let draft = pendingShareDraft(agent, target: target) ?? RoomAgentShareDraft(
+            name: name, description: description, duration: shareDuration, requireApproval: requireApproval)
+        let (name, description, shareDuration, requireApproval) = (draft.name, draft.description, draft.duration, draft.requireApproval)
         let legacyMaterial = [recipient ?? "", name, description].joined(separator: "\u{1f}")
         // Replay an unfinished receipt from before explicit audiences when the submitted fields match.
         let legacyMatch = !requireApproval && shareDuration == nil && audience != .email && receipts[legacyKey]?.fingerprint == Self.fingerprint(legacyMaterial)
-        let key = legacyMatch ? legacyKey : legacyKey + "/" + audience.rawValue + "/" + Self.fingerprint(recipient ?? "")
+        let key = legacyMatch ? legacyKey : scopedKey
         return await perform(default: nil, receiptKey: key, reportError: reportError) {
+            if !legacyMatch, self.receipts[scopedKey] == nil, self.receipts[legacyKey] != nil {
+                throw RoomServerError(status: 0, message: String(localized: "Retry the previous link using its original recipient and card details."))
+            }
             guard self.canShareAgent(agent) else {
                 throw RoomServerError(status: 0, message: String(localized: "Sharing is unavailable on the source Mac."))
             }
@@ -2170,7 +2194,7 @@ final class RoomStore {
             if let shareDuration { shareFields.append(shareDuration) }
             if requireApproval { shareFields.append("require-owner-approval") }
             let material = legacyMatch ? legacyMaterial : String(decoding: try JSONEncoder().encode(shareFields), as: UTF8.self)
-            var body = ["name": name, "description": description, "clientId": try self.receipt(key, material: material)]
+            var body = ["name": name, "description": description, "clientId": try self.receipt(key, material: material, shareCreate: draft)]
             // Older sources deterministically map a friend code to a friend link and omission to a public link.
             if explicitAudience { body["audience"] = audience.rawValue }
             body["recipient"] = recipient
@@ -2183,6 +2207,8 @@ final class RoomStore {
                 guard self.isCurrentSource(transport) else { return nil }
                 self.finishReceipt(key)
                 throw RoomServerError(status: 409, message: String(localized: "The previous link was revoked. You can create a new one."))
+            } catch let error as RoomServerError where error.status == 400 && name.utf16.count > 64 {
+                throw RoomServerError(status: 400, message: String(localized: "Update the source Mac and Friends service to share this Agent’s full name."))
             }
             guard self.isCurrentSource(transport) else { return nil }
             guard !requireApproval || response.requiresApproval == true else {
@@ -2274,6 +2300,22 @@ final class RoomStore {
             throw RoomServerError(status: 0, message: String(localized: "Sharing is unavailable on the source Mac."))
         }
         return (route, transport)
+    }
+
+    func ownedAgentCard(_ agent: RoomAgent) async -> RoomAgentCardProfile? {
+        guard let (route, transport) = try? sharingSource(agent),
+              let result = try? await transport.call(OwnedAgentCardReply.self, "agents/\(route.value)/card"),
+              isCurrentSource(transport), !Task.isCancelled else { return nil }
+        return result.profile
+    }
+
+    func receivedAgentPortrait(_ invitation: RoomReceivedAgentInvitation) async -> String? {
+        guard invitation.agent.profile?.avatar != nil, let current = account else { return nil }
+        let service = FriendsTransport(http: http, origin: current.origin)
+        let result = try? await service.action(AgentCardPortraitReply.self, "card-received-portrait",
+            token: current.token, fields: ["actorCode": current.profile.code, "cardId": invitation.id])
+        guard account?.token == current.token, !Task.isCancelled else { return nil }
+        return result?.portraitPng
     }
 
     func approvalConsent(for approval: RoomApproval, choice: RoomApprovalChoice) -> RoomApprovalConsent? {
@@ -2401,11 +2443,17 @@ final class RoomStore {
         }
         return await perform(default: nil) {
             let service = FriendsTransport(http: self.http, origin: current.origin)
-            let result = try await service.action(SharedPreviewReply.self, "card-preview",
-                token: current.token, fields: ["token": token])
+            let result: SharedPreviewReply
+            do {
+                result = try await service.action(SharedPreviewReply.self, "card-preview",
+                    token: current.token, fields: ["token": token], flags: ["nativePortrait": true])
+            } catch let error as RoomServerError where error.status == 400 {
+                result = try await service.action(SharedPreviewReply.self, "card-preview",
+                    token: current.token, fields: ["token": token])
+            }
             guard self.account?.token == current.token else { return nil }
             return RoomSharedPreview(url: url, name: result.card.name, description: result.card.description,
-                ownerName: result.card.ownerName, canOpenNatively: result.eligible && result.card.audience != "public",
+                ownerName: result.card.ownerName, profile: result.card.profile, canOpenNatively: result.eligible && result.card.audience != "public",
                 isPublic: result.card.audience == "public", declined: result.declined == true,
                 requiresApproval: result.card.requiresApproval == true)
         }
@@ -3499,7 +3547,7 @@ final class RoomStore {
         }
     }
 
-    private func receipt(_ key: String, material: String) throws -> String {
+    private func receipt(_ key: String, material: String, shareCreate: RoomAgentShareDraft? = nil) throws -> String {
         let fingerprint = Self.fingerprint(material)
         if let receipt = receipts[key] {
             if receipt.fingerprint != fingerprint {
@@ -3507,7 +3555,7 @@ final class RoomStore {
             }
             return receipt.requestId
         }
-        let value = Receipt(fingerprint: fingerprint, requestId: UUID().uuidString)
+        let value = Receipt(fingerprint: fingerprint, requestId: UUID().uuidString, shareCreate: shareCreate)
         var next = receipts
         next[key] = value
         try RoomKeychain.save(next, key: "receipts")

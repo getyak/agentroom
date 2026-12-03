@@ -11,6 +11,7 @@ import { maximumOwnedApprovalPreviews } from './owned-workspace-relay.mjs';
 import { normalizeEmail } from './friends-account.mjs';
 import { createMobileRunActivityRelay } from './mobile-run-live-activity.mjs';
 import { mobileThreadIndexBatchSize } from './friends-mobile-sources.mjs';
+import { robotPortrait } from './agent-card-portrait.mjs';
 
 const prefix = '/api/mobile/v1';
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
@@ -380,7 +381,7 @@ export function createMobileCompanion({
 
   const catalog = () => [...config.agentIds].map(availableAgent).filter(Boolean).map(contact => {
       const info = messenger.publicContact(contact);
-      return { id: info.id, name: info.name, description: info.description || '', status: info.availability || 'unknown',
+      return { id: info.id, name: info.name, description: info.card?.description ?? (info.description || ''), status: info.availability || 'unknown',
         canShare: config.allowSharing && info.binding?.type === 'local' && ['codex', 'pi'].includes(info.binding.localAgentId) };
   });
 
@@ -632,7 +633,7 @@ export function createMobileCompanion({
     } else if (audience !== 'public' || input.recipient !== undefined) {
       throw invalid();
     }
-    const name = input.name === undefined ? contact.name.slice(0, 64) : field(input.name, 64);
+    const name = input.name === undefined ? contact.name.slice(0, 64) : field(input.name, 80);
     const { shareDuration, requireApproval } = input;
     if (shareDuration !== undefined && !['1d', '7d', '30d'].includes(shareDuration)) throw invalid();
     if (requireApproval !== undefined && typeof requireApproval !== 'boolean') throw invalid();
@@ -701,6 +702,13 @@ export function createMobileCompanion({
     if (type === 'threads' && suffix === 'messages' && method === 'POST') return sendMessage(request, id, access);
     if (type === 'decisions' && !suffix && method === 'POST') return answerDecision(request, id, access, deviceId);
     if (type === 'agents' && suffix === 'open' && method === 'POST') return openAgent(request, id, access);
+    if (type === 'agents' && suffix === 'card' && method === 'GET') {
+      const info = messenger.publicContact(requireAgent(id));
+      if (!info.card) return { profile: null };
+      const { harness, color, icon, avatar } = info.card;
+      const portraitSvg = avatar ? Buffer.from(robotPortrait(avatar).toString()).toString('base64') : undefined;
+      return { profile: { harness, color, icon, ...(portraitSvg && { portraitSvg }) } };
+    }
     if (type === 'agents' && suffix === 'share' && method === 'POST') return createShare(request, id, access);
     if (type === 'agents' && suffix === 'shares' && method === 'GET') {
       const cards = await listShares(id, access);

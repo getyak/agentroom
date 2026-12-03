@@ -19,6 +19,7 @@ import { configureFriendsProviders, FriendsProviderLogin, friendsProvidersFromEn
 import { FriendsManagedMatrix, isManagedDeviceId, managedMatrixFromEnv, managedMatrixPath, readManagedMatrixConfig, revokeManagedMatrixDevice } from './friends-managed-matrix.mjs';
 import { FriendsManagedWebReservations } from './friends-managed-web-reservations.mjs';
 import { AgentCardSharing, agentCardActions, browserBoundAgentCardActions, publicAgentCardActions } from './agent-card-sharing.mjs';
+import { nativeAgentCardPortrait } from './native-agent-card-portrait.mjs';
 
 import { PairedRunnerService } from './paired-runner-service.mjs';
 
@@ -1442,6 +1443,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       const state = (person, currentSession) => ({
         ...directory.state(person, Boolean(currentSession)),
         cardProfiles: true,
+        cardNameLimit: 80,
         cardShareApproval: true,
         cardOwnedShares: true,
         cardAccessApprovals: true,
@@ -1568,6 +1570,13 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           browserSessionHash,
           checkCardRate: id => checkRate(buckets, `${input.action}:${id}:${actor}`, limit),
         });
+        if (input.action === 'card-preview' && input.nativePortrait === true && result.card?.profile?.avatar) {
+          const portraitPng = await nativeAgentCardPortrait(result.card.profile.avatar);
+          if (portraitPng) result.card.profile.portraitPng = portraitPng;
+        }
+        if (input.action === 'card-received-portrait') {
+          return json(response, 200, { portraitPng: await nativeAgentCardPortrait(result.avatar) }, headers);
+        }
         return json(response, 200, result, headers);
       }
       if (emailDiscoveryAction) {

@@ -1221,6 +1221,7 @@ struct RoomAgentDetailView: View {
 
     @State private var sheet: Sheet?
     @State private var opening = false
+    @State private var cardProfile: RoomAgentCardProfile?
 
     private enum Sheet: String, Identifiable {
         case share
@@ -1232,17 +1233,7 @@ struct RoomAgentDetailView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 24) {
-                VStack(spacing: 10) {
-                    RoomAvatar(name: agent.name, kind: .agent, size: 78)
-                    Text(agent.name)
-                        .font(.title.weight(.semibold))
-                        .accessibilityAddTraits(.isHeader)
-                    if !agent.summary.isEmpty {
-                        Text(agent.summary)
-                            .multilineTextAlignment(.center)
-                            .foregroundStyle(.secondary)
-                    }
-                }
+                RoomAgentCardIdentityView(name: agent.name, description: agent.summary, profile: cardProfile)
                 if !agent.source.isEmpty || !agent.status.isEmpty {
                     VStack(spacing: 0) {
                         if !agent.source.isEmpty {
@@ -1280,6 +1271,11 @@ struct RoomAgentDetailView: View {
         .background(RoomTheme.page.ignoresSafeArea())
         .navigationTitle("Agent")
         .navigationBarTitleDisplayMode(.inline)
+        .task(id: agent) {
+            cardProfile = nil
+            let profile = await store.ownedAgentCard(agent)
+            if !Task.isCancelled { cardProfile = profile }
+        }
         .sheet(item: $sheet) { item in
             switch item {
             case .share: RoomShareAgentView(store: store, agent: agent)
@@ -1504,19 +1500,13 @@ private struct RoomShareAgentView: View {
     @State private var audience = RoomShareAudience.friend
     @State private var friendID: String?
     @State private var email = ""
-    @State private var name: String
-    @State private var description = ""
+    @State private var legacyName = ""
+    @State private var legacyDescription = ""
     @State private var shareDuration = ""
     @State private var requireApproval = false
     @State private var share: RoomShare?
     @State private var generating = false
     @State private var problem: String?
-
-    init(store: RoomStore, agent: RoomAgent) {
-        self.store = store
-        self.agent = agent
-        _name = State(initialValue: agent.name)
-    }
 
     private var selectedFriend: RoomFriend? {
         store.acceptedFriends.first { $0.id == friendID }
@@ -1530,12 +1520,18 @@ private struct RoomShareAgentView: View {
         }
     }
 
-    private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var trimmedDescription: String { description.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var pendingDraft: RoomAgentShareDraft? { target.flatMap { store.pendingShareDraft(agent, target: $0) } }
+    private var needsLegacyDraft: Bool { target.map { store.needsLegacyShareDraft(agent, target: $0) } ?? false }
+    private var trimmedName: String {
+        (pendingDraft?.name ?? (needsLegacyDraft ? legacyName : agent.name)).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    private var trimmedDescription: String {
+        (pendingDraft?.description ?? (needsLegacyDraft ? legacyDescription : agent.summary)).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 
     private var canCreate: Bool {
         !generating && !store.busy && store.canShareAgent(agent) && target != nil &&
-            (1...64).contains(trimmedName.utf16.count) && trimmedDescription.utf16.count <= 400
+            (1...80).contains(trimmedName.utf16.count) && trimmedDescription.utf16.count <= 400
     }
 
     var body: some View {
@@ -1688,18 +1684,30 @@ private struct RoomShareAgentView: View {
 
     private var detailsSection: some View {
         Section {
-            TextField("Agent name", text: $name)
-                .accessibilityIdentifier("room-share-agent-name")
-                .listRowBackground(RoomTheme.surface)
-            TextField("Description (optional)", text: $description, axis: .vertical)
-                .lineLimit(2...6)
-                .accessibilityIdentifier("room-share-agent-description")
-                .listRowBackground(RoomTheme.surface)
+            if needsLegacyDraft {
+                TextField("Original Agent name", text: $legacyName)
+                    .accessibilityIdentifier("room-share-agent-name")
+                    .listRowBackground(RoomTheme.surface)
+                TextField("Original description", text: $legacyDescription, axis: .vertical)
+                    .accessibilityIdentifier("room-share-agent-description")
+                    .listRowBackground(RoomTheme.surface)
+            } else {
+                Text(trimmedName)
+                    .accessibilityIdentifier("room-share-agent-name")
+                    .listRowBackground(RoomTheme.surface)
+                if !trimmedDescription.isEmpty {
+                    Text(trimmedDescription)
+                        .accessibilityIdentifier("room-share-agent-description")
+                        .listRowBackground(RoomTheme.surface)
+                }
+            }
         } header: {
             Text("Card details")
         } footer: {
-            if trimmedName.utf16.count > 64 || trimmedDescription.utf16.count > 400 {
-                Text("Use up to 64 characters for the name and 400 for the description.")
+            if needsLegacyDraft {
+                Text("Enter the original card details to retry the unconfirmed link.")
+            } else if pendingDraft != nil {
+                Text("Retrying the previous link with its saved card details.")
             } else {
                 Text("Anyone with the link can see the Agent name, description, and your display name.")
             }

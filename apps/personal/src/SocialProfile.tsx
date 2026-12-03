@@ -96,7 +96,7 @@ export function SocialProfileCard({ profile, origin, actions, labels, identity, 
         return <article className={`social-agent${index === 0 ? " social-agent-featured" : ""}`} key={index} data-testid="friends-profile-featured-agent">
           <div className="social-agent-body">
             {agent.portrait ? <Avatar size="large" contact={sharedAgentPortrait({
-              name: agent.name, description: agent.description, ownerName: person.name, audience: "public", profile: agent.portrait,
+              name: agent.name, profile: agent.portrait,
             })} /> : <span aria-hidden="true" className="social-agent-avatar"><Bot size={24} strokeWidth={1.55} /></span>}
             <div><h4>{agent.name}</h4>{agent.description && <p>{agent.description}</p>}</div>
           </div>

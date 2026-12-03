@@ -17,7 +17,7 @@
 .im-agent-profile-identity > .im-avatar.large { width: clamp(48px, 12vw, 66px); height: clamp(48px, 12vw, 66px); }
 .im-agent-profile .im-agent-profile-copy h3 { margin: 0; font-size: clamp(19px, 4.5vw, 24px); font-weight: 670; line-height: 1.2; letter-spacing: -.02em; }
 .im-agent-profile-handle { color: var(--profile-muted); font-size: 12px; overflow-wrap: anywhere; }
-.im-agent-profile .im-agent-description { color: var(--profile-muted); font-size: 13px; line-height: 1.55; margin: 7px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.im-agent-profile .agent-share-description { color: var(--profile-muted); font-size: 13px; line-height: 1.55; margin: 7px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .im-agent-basic { display: flex; align-items: center; gap: 11px; width: 100%; text-align: left; margin: 18px 0 22px; padding: 14px 12px; background: var(--im-bg); border-radius: 10px; color: var(--im-muted); }
 .im-agent-basic:hover { background: var(--im-hover); }
 .im-agent-basic > span { flex: 1; min-width: 0; color: var(--im-ink); font-size: 12px; }

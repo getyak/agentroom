@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import { Check, ChevronRight, Clock3, FolderOpen, Link2, Loader2, Pause, Play, Settings2 } from "lucide-react";
 import { api, key, RequestError } from "./api";
 import { Modal } from "./ConversationPanels";
-import { Avatar } from "./ContactAvatar";
 import { ContactStatusDetails } from "./ContactStatusDetails";
 import type { AgentControl, AgentGoal, AgentSchedule } from "./agent-control-types";
 import type { Contact } from "./types";
@@ -14,6 +13,7 @@ import { contactDescription } from "./contact-presence";
 import { AgentToolAccess } from "./AgentToolAccess";
 import { AgentWorkspaceEditor, type WorkspaceFile } from "./AgentWorkspaceEditor";
 import { AgentSoul } from "./AgentSoul";
+import { AgentCardIdentity, ownedAgentCardPortrait } from "./SharedAgentProfile";
 
 type Settings = { goal: AgentGoal; scheduler: AgentSchedule };
 const stateLabels: Record<AgentControl["state"], string> = {
@@ -31,7 +31,7 @@ const formatDate = (value: string, timeZone?: string) => {
 export function AgentProfile({ contact, onClose, onEdit, onChanged, onOpenThread, pendingApprovals, onApprovals, onShare, onGroupShare }: {
   contact: Contact; onClose: () => void; onEdit: () => void; onChanged: () => Promise<void>; onOpenThread: (id: string) => void; pendingApprovals: number; onApprovals: () => void; onShare?: () => void; onGroupShare?: () => void;
 }) {
-  const description = contactDescription(contact);
+  const description = contact.card?.description ?? contactDescription(contact);
   const workspace = contact.kind === "agent" && contact.binding?.type === "local" && !contact.systemRole && contact.added !== false;
   const soulWorkspace = workspace || contact.systemRole === "guide";
   const [soulEditing, setSoulEditing] = useState(false);
@@ -137,14 +137,11 @@ export function AgentProfile({ contact, onClose, onEdit, onChanged, onOpenThread
   return <Modal title={contact.kind === "agent" ? "Agent 设置" : "联系人信息"} onClose={onClose} className="im-dialog im-agent-dialog">
     <article className="im-agent-profile profile-card-surface" data-testid="im-agent-profile" data-contact-id={contact.id}>
       <header className="im-agent-profile-identity profile-card-header" hidden={soulEditing}>
-        <Avatar contact={contact} size="large" />
-        <div className="im-agent-profile-copy">
-          <h3>{contact.name}</h3>
+        <AgentCardIdentity contact={ownedAgentCardPortrait(contact)} description={description}>
           <div className="im-agent-profile-name"><AgentOriginTag origin={contact.agentOrigin} deviceName={contact.presence?.deviceName} /><span className="im-agent-profile-handle">@{contact.handle}</span></div>
-          {description && <p className="im-agent-description">{description}</p>}
           <ContactStatusDetails contact={contact} />
           <ContactLabels target={contactLabelTarget(contact.id)} />
-        </div>
+        </AgentCardIdentity>
         {onShare && <button className="im-secondary im-agent-share-button" type="button" data-testid="im-agent-share" onClick={onShare}><Link2 size={14} aria-hidden="true" />分享</button>}
       </header>
       {contact.kind === "agent" && (soulWorkspace || contact.binding) && <AgentSoul key={String(soulWorkspace)} contact={contact}

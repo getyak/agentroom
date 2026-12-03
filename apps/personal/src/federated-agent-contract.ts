@@ -11,10 +11,18 @@ export type AgentIdentityState = "pending" | "approved" | "rejected" | "conflict
 export type AgentIdentityRequest = Omit<AgentIdentityProposalInput, "publicationId" | "shareId"> & { agentId: string; baseText: string; version: number; state: AgentIdentityState };
 export type AgentIdentityOutbox = AgentIdentityProposalInput & { targetKey: string; sentAt: number | null; state: AgentIdentityState | "expired" | null };
 
+export type AgentCardDetails = {
+  description: string;
+  harness: "codex" | "pi";
+  color: AgentAvatar["palette"];
+  icon: "auto" | "spark" | "code" | "research" | "write" | "compass" | "brain" | "person";
+};
+
 type FederatedAgentSummary = {
   agentId: string;
   name: string;
   avatar: AgentAvatar | null;
+  cardDetails?: AgentCardDetails;
   capability: FederatedAgentCapability;
   availability: FederatedAgentAvailability;
 };

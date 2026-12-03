@@ -4,6 +4,7 @@ import { readCallGroup } from './agent-call-permissions.mjs';
 import { piGuestBindings } from './pi-isolation.mjs';
 import { resolveExecution } from './agent-profiles.mjs';
 import { canonical } from './decisions.mjs';
+import { agentCardAvatar, agentCardDetails } from './agent-card-profile.mjs';
 import { FederatedAgentDirectory, readFederatedAgentDirectory, shareableIdentityPaths, validIdentityText } from './federated-agent-directory.mjs';
 import { APIError, digest } from './store.mjs';
 import { callerProjectReceipt, registerCallerProjectOwner, saveCallerProjectResult, selectedCallerProject } from './caller-project-result.mjs';
@@ -47,10 +48,11 @@ function extendsDirectory(previous, incoming) {
   if (previous.cards.length !== incoming.cards.length) return false;
   let extended = false;
   return previous.cards.every((card, index) => {
-    const { identityFiles: oldFiles, allowTemplateImport: oldFlag, ...base } = card;
-    const { identityFiles: files, allowTemplateImport: flag, ...nextBase } = incoming.cards[index];
-    extended ||= Boolean((files && !oldFiles) || (flag && !oldFlag));
-    return canonical(base) === canonical(nextBase) && (!oldFiles || canonical(oldFiles) === canonical(files)) && (!oldFlag || flag);
+    const { identityFiles: oldFiles, allowTemplateImport: oldFlag, cardDetails: oldDetails, ...base } = card;
+    const { identityFiles: files, allowTemplateImport: flag, cardDetails, ...nextBase } = incoming.cards[index];
+    extended ||= Boolean((files && !oldFiles) || (flag && !oldFlag) || (cardDetails && !oldDetails));
+    return canonical(base) === canonical(nextBase) && (!oldFiles || canonical(oldFiles) === canonical(files)) &&
+      (!oldFlag || flag) && (!oldDetails || canonical(oldDetails) === canonical(cardDetails));
   }) && extended;
 }
 
@@ -218,7 +220,7 @@ export class FederatedAgentUtility {
       return { id: digest(path), name: file.toLowerCase() === 'skill' && parts.length > 2 ? parts.at(-2) : file };
     });
     return { id: agentId, kind: 'agent', adopted: true, shareable: true, visibility: 'shared', visibilityVersion: contact.federatedVisibilityVersion ?? 1,
-      bindingId, bindingVersion, bindingRevision, name: contact.name, avatar: contact.avatar, capability: 'conversation',
+      bindingId, bindingVersion, bindingRevision, name: contact.name, avatar: agentCardAvatar(contact), cardDetails: agentCardDetails(contact, backend), capability: 'conversation',
       availability: base.availability === 'ready' ? 'ready' : 'unavailable', fingerprint, skillCatalog, costUnits: 1,
       identityFiles: shareableIdentityPaths.flatMap(path => {
         const reference = manifest?.files?.[path];
@@ -389,15 +391,17 @@ export class FederatedAgentUtility {
     if (envelope.kind === 'directory') {
       const basic = readFederatedAgentDirectory(envelope.directory);
       let directory = basic;
-      const { identityFiles, templateImports } = envelope;
-      if (identityFiles !== undefined || templateImports !== undefined) {
+      const { identityFiles, templateImports, cardDetails } = envelope;
+      if (identityFiles !== undefined || templateImports !== undefined || cardDetails !== undefined) {
         if (identityFiles !== undefined && (!Array.isArray(identityFiles) || identityFiles.length !== basic.cards.length || basic.cards.some(card => card.identityFiles))) throw invalid();
         if (templateImports !== undefined && (!Array.isArray(templateImports) || templateImports.length !== basic.cards.length ||
             !templateImports.every(flag => typeof flag === 'boolean') || basic.cards.some(card => card.allowTemplateImport))) throw invalid();
-        if (Buffer.byteLength(JSON.stringify([envelope.directory, identityFiles, templateImports])) > 25_500) throw invalid();
+        if (cardDetails !== undefined && (!Array.isArray(cardDetails) || cardDetails.length !== basic.cards.length || basic.cards.some(card => card.cardDetails))) throw invalid();
+        if (Buffer.byteLength(JSON.stringify([envelope.directory, identityFiles, templateImports, cardDetails])) > 25_500) throw invalid();
         directory = readFederatedAgentDirectory({ ...basic, cards: basic.cards.map((card, index) => ({ ...card,
           ...(identityFiles?.[index] != null ? { identityFiles: identityFiles[index] } : {}),
-          ...(templateImports?.[index] ? { allowTemplateImport: true } : {}) })) });
+          ...(templateImports?.[index] ? { allowTemplateImport: true } : {}),
+          ...(cardDetails?.[index] != null ? { cardDetails: cardDetails[index] } : {}) })) });
       }
       const id = digest(canonical([scopeKey, sender.deviceId]));
       const previous = this.store.get(peerDirectories, id);

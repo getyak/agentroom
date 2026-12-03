@@ -15,13 +15,14 @@ export const agentCardActions = {
   'card-sent-request-open': ['actorCode', 'requestId'],
   'card-sent-request-withdraw': ['actorCode', 'requestId'],
   'card-received-answer': ['actorCode', 'cardId', 'decision'],
+  'card-received-portrait': ['actorCode', 'cardId'],
   'card-received-handoff': ['actorCode', 'token', 'conversationId'],
   'card-received-resume': ['actorCode', 'conversationId', 'sessionBinding'],
   'card-received-excerpt-target': ['actorCode', 'conversationId'],
   'card-received-send-excerpt': ['actorCode', 'conversationId', 'targetBinding', 'sourceId', 'agentId', 'threadId', 'messageId',
     'reviewedReadId', 'freshReadId', 'start', 'end', 'clientId'],
   'card-received-excerpt-receipt': ['actorCode', 'conversationId', 'clientId'],
-  'card-preview': ['token'], 'card-open': ['token', 'nickname', 'handoff'],
+  'card-preview': ['token', 'nativePortrait'], 'card-open': ['token', 'nickname', 'handoff'],
   'card-view': ['token', 'conversationId'], 'card-send': ['token', 'conversationId', 'clientId', 'text', 'excerptScope'],
   'card-withdraw': ['token', 'conversationId', 'requestId'],
   'card-handoff': ['token', 'conversationId'],
@@ -36,7 +37,7 @@ export const browserBoundAgentCardActions = new Set([
   'card-received-resume', 'card-received-excerpt-target', 'card-received-send-excerpt', 'card-received-excerpt-receipt', 'card-access-answer',
 ]);
 const accountAgentCardActions = new Set([
-  'card-received', 'card-received-answer', 'card-received-handoff', ...browserBoundAgentCardActions,
+  'card-received', 'card-received-answer', 'card-received-portrait', 'card-received-handoff', ...browserBoundAgentCardActions,
   'card-sent-requests', 'card-sent-request-open', 'card-sent-request-withdraw', 'card-owned-shares',
   'card-access-requests',
 ]);
@@ -224,6 +225,7 @@ export class AgentCardSharing {
       const cookie = this.cookieName(card);
       const credential = sessionToken(ctx.request, ctx.cookieKey(cookie));
       if (action === 'card-preview') {
+        if (input.nativePortrait !== undefined && typeof input.nativePortrait !== 'boolean') throw invalid();
         const conversation = this.resume(card, ctx.session, credential);
         if (!conversation && this.shareExpired(card)) throw unavailable();
         const declined = card.audience !== 'public' && ctx.session && this.invitationDeclined(card.id, ctx.session.code);
@@ -268,6 +270,11 @@ export class AgentCardSharing {
       if (!ctx.session) throw error(401, 'friend_login_required', '请先登录 AgentRoom 账号');
       if (input.actorCode !== ctx.session.code) throw error(409, 'friend_login_changed', '登录状态已改变，请刷新后重试');
       if (action === 'card-received') return this.received(input, ctx.session, ctx.origin);
+      if (action === 'card-received-portrait') {
+        const [card] = this.receivedRows(ctx.session.code, { cardId: validate(uuidPattern, input.cardId) });
+        if (!card) throw unavailable();
+        return { avatar: card.snapshot ? JSON.parse(card.snapshot).avatar : undefined };
+      }
       if (action === 'card-owned-shares') return this.ownedShares(input, ctx.session);
       if (action === 'card-access-requests') return this.accessRequests(input, ctx.session);
       if (action === 'card-access-answer') return this.answerAccessRequest(input, ctx);
@@ -693,7 +700,7 @@ export class AgentCardSharing {
   create(input, session, origin, authorizeSource) {
     const clientId = validate(receiptPattern, input.clientId);
     const localAgentId = validate(/^[A-Za-z0-9_-]{1,128}$/, input.localAgentId);
-    const name = field(input.name, 64);
+    const name = field(input.name, 80);
     const description = field(input.description ?? '', 400, true);
     const snapshot = profileSnapshot(input.profile);
     if (input.shareDuration !== undefined && (typeof input.shareDuration !== 'string' || !Object.hasOwn(shareDurations, input.shareDuration))) throw invalid();

@@ -1,4 +1,4 @@
-import type { AgentIdentityPath, FederatedAgentAvailability, FederatedAgentCandidate, FederatedAgentCapability, FederatedAgentDirectorySnapshot, FederatedAgentSelection, FederatedFriendScope, SharedAgentIdentityFile } from "../src/federated-agent-contract";
+import type { AgentCardDetails, AgentIdentityPath, FederatedAgentAvailability, FederatedAgentCandidate, FederatedAgentCapability, FederatedAgentDirectorySnapshot, FederatedAgentSelection, FederatedFriendScope, SharedAgentIdentityFile } from "../src/federated-agent-contract";
 
 export type VerifiedFederatedFriend = FederatedFriendScope & {
   verified: true;
@@ -19,6 +19,7 @@ export type FederatedDirectoryAgent = {
   bindingVersion: number;
   name: string;
   avatar?: unknown;
+  cardDetails?: AgentCardDetails;
   capability: FederatedAgentCapability;
   availability: FederatedAgentAvailability;
   costUnits?: number;

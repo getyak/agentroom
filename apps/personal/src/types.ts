@@ -236,6 +236,7 @@ export type Contact = {
   systemRole?: "guide";
   externalGuest?: boolean; groupLegacy?: boolean;
   avatar?: AgentAvatar | null;
+  card?: import("./federated-agent-contract").AgentCardDetails & { avatar: AgentAvatar | null };
   avatarActivity?: AvatarActivity;
   followsDeviceAvatar?: boolean;
   presence?: Presence | null;

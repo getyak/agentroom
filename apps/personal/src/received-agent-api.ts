@@ -1,10 +1,11 @@
 import { api } from "./api";
+import type { SharedAgentCard } from "./SharedAgentProfile";
 
 export type ReceivedAgentStatus = "pending" | "accepted" | "declined" | "awaiting_approval" | "denied" | "expired";
 export type ReceivedAgentInvitation = {
   id: string;
   owner: { code: string; name: string };
-  agent: { id: string; name: string; description: string };
+  agent: Pick<SharedAgentCard, "name" | "description" | "profile"> & { id: string };
   audience: "email" | "friend";
   status: ReceivedAgentStatus;
   createdAt: number;

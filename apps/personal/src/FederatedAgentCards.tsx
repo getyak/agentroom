@@ -10,7 +10,9 @@ const compareAgentCards = (a: FederatedAgentCard | FederatedAgentCandidate, b: F
   availabilityRank[a.availability] - availabilityRank[b.availability] || a.name.localeCompare(b.name, "zh-CN") || a.agentId.localeCompare(b.agentId);
 
 function CardIdentity({ agent, onIdentity }: { agent: FederatedAgentCard | FederatedAgentCandidate; onIdentity?(): void }) {
-  const avatar = <Avatar contact={{ id: agent.agentId, kind: "agent", name: agent.name, color: agent.avatar?.palette ?? "teal", avatar: agent.avatar }} size="small" />;
+  const avatar = <Avatar contact={{ id: agent.agentId, kind: "agent", name: agent.name,
+    color: agent.cardDetails?.color ?? agent.avatar?.palette ?? "teal", icon: agent.cardDetails?.icon,
+    avatarAgent: agent.cardDetails?.harness, avatar: agent.avatar }} size="small" />;
   const Capability = agent.capability === "conversation" ? MessageCircle : ShieldCheck;
   return <span className="friends-directory-identity">
     {onIdentity ? <button className="im-icon" type="button" aria-label={`查看 ${agent.name} 的身份`} data-testid="matrix-agent-identity-open" onClick={onIdentity}>{avatar}</button> : avatar}
