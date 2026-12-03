@@ -136,7 +136,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         wait(query)
         wait(identified("room-pick-friend-code-photo", in: app))
         let decoded = try qrInvite(fixture.invitation)
-        paste(decoded, into: query, in: app)
+        enterFixtureText(decoded, into: query)
         tap(app.buttons["room-friend-lookup"])
         wait(identified("room-friend-preview", in: app))
         tap(app.buttons["room-send-friend-request"])
@@ -450,7 +450,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         let codeField = identified("room-login-code", in: app)
         wait(codeField)
         let verification: Code = try await read("code", at: endpoint)
-        paste(try XCTUnwrap(verification.code), into: codeField, in: app)
+        enterFixtureText(try XCTUnwrap(verification.code), into: codeField)
         tap(app.buttons["room-login-submit"])
         wait(tab("Chats", in: app))
     }
@@ -463,7 +463,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         let source = app.textFields["room-source-address"]
         tap(source)
         source.typeText(fixture.sourceOrigin)
-        paste(fixture.pairingCode, into: identified("room-source-code", in: app), in: app)
+        enterFixtureText(fixture.pairingCode, into: identified("room-source-code", in: app))
         tap(app.buttons["room-source-submit"])
         wait(identified("room-pair-workspace", in: app))
         tap(app.buttons["Done"].firstMatch)
@@ -492,8 +492,8 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         if inference != nil { wait(identified("room-received-agent-approval-policy", in: app)) }
         capture("Received Agents under their owner", in: app)
         tap(identified("room-edit-contact", in: app))
-        paste("Source collaborator", into: identified("room-contact-alias", in: app), in: app)
-        paste("Research partners", into: identified("room-contact-new-tag", in: app), in: app)
+        enterFixtureText("Source collaborator", into: identified("room-contact-alias", in: app))
+        enterFixtureText("Research partners", into: identified("room-contact-new-tag", in: app))
         tap(identified("room-contact-add-tag", in: app))
         tap(identified("room-contact-favorite", in: app))
         tap(identified("room-contact-save", in: app))
@@ -672,7 +672,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         let codeField = identified("room-login-code", in: app)
         wait(codeField)
         let verification: Code = try await read("alternate-code", at: endpoint)
-        paste(try XCTUnwrap(verification.code), into: codeField, in: app)
+        enterFixtureText(try XCTUnwrap(verification.code), into: codeField)
         tap(app.buttons["room-login-submit"])
         tap(tab("Friends", in: app))
         tap(identified("room-agent-owner-" + received.ownerCode, in: app))
@@ -704,11 +704,11 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         let user = app.textFields["room-matrix-user"]
         tap(user)
         user.typeText(matrix.userId)
-        paste(matrix.password, into: app.secureTextFields["room-matrix-password"], in: app)
+        enterFixtureText(matrix.password, into: app.secureTextFields["room-matrix-password"])
         tap(app.buttons["room-matrix-login"])
         wait(app.buttons["room-matrix-recover"])
         if let recoveryKey = matrix.recoveryKey {
-            paste(recoveryKey, into: app.secureTextFields["room-matrix-recovery-key"], in: app)
+            enterFixtureText(recoveryKey, into: app.secureTextFields["room-matrix-recovery-key"])
             tap(app.buttons["room-matrix-recover"])
             wait(app.staticTexts["History is syncing"])
         }
@@ -874,15 +874,10 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         add(attachment)
     }
 
-    @MainActor private func paste(_ value: String, into field: XCUIElement, in app: XCUIApplication) {
+    @MainActor private func enterFixtureText(_ value: String, into field: XCUIElement) {
         wait(field)
-        UIPasteboard.general.string = value
         field.tap()
-        field.press(forDuration: 1)
-        let paste = app.menuItems["Paste"]
-        if paste.waitForExistence(timeout: 3) { paste.tap() }
-        else { tap(app.buttons["Paste"].firstMatch) }
-        UIPasteboard.general.items = []
+        field.typeText(value)
     }
 
     @MainActor private func send(_ text: String, in app: XCUIApplication) {
