@@ -18,6 +18,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         let alternateEmail: String
         let liveActivity: LiveActivityContract?
         let matrix: MatrixContract?
+        let groupTimeline: Bool?
     }
 
     private struct InferenceContract: Decodable {
@@ -624,27 +625,33 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         continueAfterFailure = false
         let endpoint = try fixtureEndpoint()
         let fixture: Contract = try await read("contract", at: endpoint)
-        let prepared: GroupSharingFixture = try await read("prepare-phone-group-sharing", at: endpoint)
-        XCTAssertTrue(prepared.ok)
+        guard fixture.groupTimeline == true else {
+            throw XCTSkip("Set AGENTROOM_IOS_GROUP_TIMELINE=1 and use a fresh fixture for this journey.")
+        }
         let group: GroupTimelineFixture = try await read("send-group-timeline-messages", at: endpoint)
         XCTAssertTrue(group.ok)
-        XCTAssertEqual(group.id, prepared.id)
         XCTAssertEqual(group.messageIDs.count, 4)
 
         let app = XCUIApplication()
         app.launchArguments = ["-friends-origin", fixture.friendsOrigin, "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
-        app.launchEnvironment["AGENTROOM_UI_TEST_SCOPE"] = fixture.run
+        app.launchEnvironment["AGENTROOM_UI_TEST_SCOPE"] = fixture.run + "-group-timeline"
         app.launch()
         defer { app.terminate() }
 
         try await signIn(fixture, at: endpoint, in: app)
         tap(tab("Chats", in: app))
         tap(identified("room-chat-group/" + group.id, in: app))
-        for id in group.messageIDs {
+        let messages = try group.messageIDs.map { id in
             let bubble = identified("room-message-" + id, in: app)
             wait(bubble)
-            XCTAssertTrue((bubble.value as? String)?.contains("Message time") == true)
+            XCTAssertTrue(bubble.isHittable, "All four bubbles must be visible in the screenshot.")
+            let timestamp = try XCTUnwrap(bubble.value as? String)
+            XCTAssertTrue(timestamp.contains("Message time"))
+            return timestamp
         }
+        XCTAssertEqual(messages[0], messages[1])
+        XCTAssertEqual(messages[2], messages[3])
+        XCTAssertNotEqual(messages[1], messages[2])
         capture("Same-minute Friends group messages and next-minute messages", in: app)
     }
 

@@ -115,7 +115,7 @@ Keep the `.xcresult` bundle in the managed artifact. The test attaches screensho
 
 Run `AgentRoomUITests/AgentRoomAcceptanceTests/testOwnedChatVisuals` with the real model fixture for a focused review of the iPhone timeline. It captures a verified reply from the paired Mac Agent and a Markdown reply. Review message alignment, the timestamp at each message group’s end, and the Markdown layout with the everyday text size and with larger text in dark mode.
 
-Run `AgentRoomUITests/AgentRoomAcceptanceTests/testFriendsGroupMessageTimes` with a fresh fixture to review timestamp placement. Three verified Friends accounts create a group, and the fixture verifies the same-minute, next-minute, and changed-sender messages against the Friends server. The test checks that every bubble retains its spoken timestamp and captures the visual grouping.
+Run `AgentRoomUITests/AgentRoomAcceptanceTests/testFriendsGroupMessageTimes` with a fresh `AGENTROOM_IOS_GROUP_TIMELINE=1` fixture to review timestamp placement. Three verified Friends accounts create a group, and the fixture verifies the same-minute, next-minute, and changed-sender messages against the Friends server. The test checks that every bubble retains its spoken timestamp and captures the visual grouping.
 
 Set `AGENTROOM_MATRIX_TEST_BACKUP=1` to create a historical encrypted message and backup before the iPhone connects, then verify recovery as part of the same test.
 
