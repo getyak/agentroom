@@ -1861,8 +1861,10 @@ final class AgentRoomAcceptanceTests: XCTestCase {
             let scale = CGFloat(image.width) / viewport.width
             let rect = CGRect(x: (x - 6) * scale, y: (frame.minY + 16) * scale, width: 12 * scale, height: 12 * scale)
             guard let crop = image.cropping(to: rect.integral) else { return nil }
+            let input = CIImage(cgImage: crop)
             let average = CIFilter.areaAverage()
-            average.inputImage = CIImage(cgImage: crop)
+            average.inputImage = input
+            average.extent = input.extent
             guard let output = average.outputImage else { return nil }
             var pixel = [UInt8](repeating: 0, count: 4)
             context.render(output, toBitmap: &pixel, rowBytes: 4, bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
