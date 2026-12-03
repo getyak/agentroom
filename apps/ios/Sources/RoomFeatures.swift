@@ -1551,7 +1551,7 @@ struct RoomAgentDetailView: View {
                             .disabled(opening || agent.accountWorkspaceOnline == false)
                             .accessibilityIdentifier("room-open-agent-chat")
                     }
-                    if store.canShareAgent(agent) {
+                    if current != nil {
                         Button("Share Agent", systemImage: "square.and.arrow.up") { sheet = .share }
                             .frame(minHeight: 44)
                             .accessibilityIdentifier("room-share-agent")
@@ -1584,7 +1584,7 @@ struct RoomAgentDetailView: View {
         }
         .sheet(item: $sheet) { item in
             switch item {
-            case .share: RoomShareAgentView(store: store, agent: agent)
+            case .share: RoomAgentSharingView(store: store, agent: agent)
             case .manage: RoomManageSharesView(store: store, agent: agent)
             case .group: NavigationStack { RoomGroupSharingView(store: store, agent: agent, showsDone: true) }
             }
@@ -1836,6 +1836,67 @@ private extension RoomShareAudience {
     }
 }
 
+struct RoomAgentSharingView: View {
+    let store: RoomStore
+    let agent: RoomAgent
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var sessionID: UUID
+    @State private var sharingAccess: Bool
+
+    init(store: RoomStore, agent: RoomAgent) {
+        self.store = store
+        self.agent = agent
+        _sessionID = State(initialValue: store.accountSessionID)
+        _sharingAccess = State(initialValue: store.canShareAgent(agent))
+    }
+
+    var body: some View {
+        Group {
+            if sessionID != store.accountSessionID {
+                Color.clear
+            } else if sharingAccess {
+                RoomShareAgentView(store: store, agent: agent)
+            } else {
+                NavigationStack {
+                    List {
+                        if let current = store.agents.first(where: { $0.id == agent.id }) {
+                            Section {
+                                RoomIdentityRow(name: current.name, detail: "", kind: .agent,
+                                                avatar: store.agentAvatar(current.id), store: store)
+                            }
+                            .listRowBackground(Color.clear)
+                            let ownerURL = store.agentOwnerShareURL(current)
+                            Section {
+                                ShareLink(item: ownerURL.map { current.name + "\n" + $0.absoluteString } ?? current.name) {
+                                    Label("Share Agent profile", systemImage: "square.and.arrow.up")
+                                }
+                                .accessibilityIdentifier("room-agent-share-identity")
+                            } footer: {
+                                if ownerURL != nil {
+                                    Text("Share the Agent’s name and a link to its owner. The recipient can ask the owner for access.")
+                                } else {
+                                    Text("Share the Agent’s name. Its owner can invite someone to chat.")
+                                }
+                            }
+                        }
+                    }
+                    .roomList()
+                    .navigationTitle("Share Agent")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Done") { dismiss() }
+                                .accessibilityIdentifier("room-agent-share-done")
+                        }
+                    }
+                }
+            }
+        }
+        .onChange(of: store.accountSessionID) { dismiss() }
+    }
+}
+
 struct RoomShareAgentView: View {
     let store: RoomStore
     let agent: RoomAgent
@@ -1948,6 +2009,7 @@ struct RoomShareAgentView: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Done", role: .cancel) { dismiss() }
                         .disabled(generating)
+                        .accessibilityIdentifier("room-agent-share-done")
                 }
                 if share == nil {
                     ToolbarItem(placement: .confirmationAction) {

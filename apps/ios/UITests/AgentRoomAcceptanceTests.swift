@@ -192,6 +192,15 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         try await signIn(fixture, at: endpoint, in: app)
         wait(prefix("room-chat-workspace/", ending: "/" + fixture.agentThreadID, in: app))
         tap(tab("Agents", in: app))
+        let agentID = fixture.inference?.agentId ?? "agent_pi"
+        let unpairedAgent = identified("room-agent-" + identity.sourceId + "/" + agentID, in: app)
+        wait(unpairedAgent)
+        unpairedAgent.press(forDuration: 1)
+        tap(identified("room-agent-row-share", in: app))
+        wait(identified("room-agent-share-identity", in: app))
+        XCTAssertFalse(identified("room-create-agent-share", in: app).exists)
+        capture("Agent profile sharing before pairing", in: app)
+        tap(identified("room-agent-share-done", in: app))
         tapTabAction("room-account", in: app)
         let sourceRow = identified("room-source-workspace-" + identity.sourceId, in: app)
         tapListItem(sourceRow, in: app)
@@ -203,7 +212,6 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         XCTAssertEqual(code.count, 6)
         enterFixtureText(code, into: input)
         wait(identified("room-paired-workspace", in: app))
-        let agentID = fixture.inference?.agentId ?? "agent_pi"
         tap(identified("room-workspace-agent-" + identity.sourceId + "/" + agentID, in: app))
         tap(app.buttons["room-open-agent-chat"])
         wait(identified("room-chat-detail", in: app))
@@ -683,7 +691,8 @@ final class AgentRoomAcceptanceTests: XCTestCase {
 
         try await signIn(fixture, at: endpoint, in: app)
         tap(tab("Friends", in: app))
-        let friend = identified("room-friend-" + contacts.favorite, in: app)
+        let friend = identified("room-contact-pinned-" + contacts.favorite, in: app)
+        let archivedFriend = identified("room-friend-" + contacts.favorite, in: app)
         wait(friend)
         let following: FollowedContact = try await read("follow-directory-contact", at: endpoint)
         let followed = identified("room-agent-owner-" + following.code, in: app)
@@ -713,14 +722,133 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         XCTAssertTrue(friend.waitForNonExistence(timeout: 15))
         let archive = identified("room-contacts-archive", in: app)
         tap(archive)
-        wait(friend)
-        friend.press(forDuration: 1)
+        wait(archivedFriend)
+        archivedFriend.press(forDuration: 1)
         let restore = identified("room-contact-archive-action", in: app)
         wait(restore)
         XCTAssertEqual(restore.label, "Restore contact")
         tap(restore)
         tap(archive)
         wait(friend)
+    }
+
+    @MainActor
+    func testMessengerDirectoryGestures() async throws {
+        struct DirectoryContacts: Decodable { let favorite: String; let other: String }
+
+        continueAfterFailure = false
+        let endpoint = try fixtureEndpoint()
+        let fixture: Contract = try await read("contract", at: endpoint)
+        let contacts: DirectoryContacts = try await read("prepare-directories", at: endpoint)
+        let app = XCUIApplication()
+        app.launchArguments = ["-friends-origin", fixture.friendsOrigin, "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchEnvironment["AGENTROOM_UI_TEST_SCOPE"] = UUID().uuidString
+        app.launch()
+        defer { app.terminate() }
+        try await signIn(fixture, at: endpoint, in: app)
+
+        let chat = identified("room-chat-" + contacts.other, in: app)
+        wait(chat)
+        chat.swipeRight(velocity: .slow)
+        tap(identified("room-chat-pin", in: app))
+        let pinnedChat = identified("room-chat-pinned-" + contacts.other, in: app)
+        wait(pinnedChat)
+        capturePinned("Chats with pinned conversation", pin: pinnedChat, in: app)
+        pinnedChat.press(forDuration: 1)
+        tap(identified("room-chat-pin", in: app))
+        wait(chat)
+        chat.swipeLeft(velocity: .slow)
+        tap(identified("room-chat-archive-action", in: app))
+        XCTAssertTrue(chat.waitForNonExistence(timeout: 15))
+        let chatFilter = identified("room-chat-filter", in: app)
+        tap(chatFilter)
+        tap(identified("room-chat-archive", in: app))
+        wait(chat)
+        chat.press(forDuration: 1)
+        tap(identified("room-chat-archive-action", in: app))
+        tap(chatFilter)
+        tap(identified("room-chat-archive", in: app))
+        wait(chat)
+        chat.press(forDuration: 1)
+        tap(identified("room-chat-share", in: app))
+        tap(identified("room-contact-share-done", in: app))
+
+        tap(tab("Friends", in: app))
+        let friend = identified("room-friend-" + contacts.other, in: app)
+        let firstPinnedFriend = identified("room-contact-pinned-" + contacts.favorite, in: app)
+        wait(firstPinnedFriend)
+        wait(friend)
+        XCTAssertTrue(friend.isHittable)
+        XCTAssertLessThan(firstPinnedFriend.frame.maxY, friend.frame.minY)
+        XCTAssertLessThan(friend.frame.minY, app.frame.midY)
+        friend.swipeRight(velocity: .slow)
+        tap(identified("room-contact-pin-action", in: app))
+        let pinnedFriend = identified("room-contact-pinned-" + contacts.other, in: app)
+        wait(pinnedFriend)
+        capturePinned("Friends with pinned contacts", pin: pinnedFriend, in: app)
+        pinnedFriend.press(forDuration: 1)
+        tap(identified("room-contact-pin-action", in: app))
+        wait(friend)
+        XCTAssertTrue(firstPinnedFriend.exists)
+        friend.swipeLeft(velocity: .slow)
+        tap(identified("room-contact-archive-action", in: app))
+        XCTAssertTrue(friend.waitForNonExistence(timeout: 15))
+        tap(identified("room-contacts-archive", in: app))
+        wait(friend)
+        friend.press(forDuration: 1)
+        tap(identified("room-contact-archive-action", in: app))
+        tap(identified("room-contacts-archive", in: app))
+
+        pairWorkspace(fixture, in: app)
+        tap(tab("Agents", in: app))
+        let agent = prefix("room-agent-", ending: "/agent_pi", in: app)
+        wait(agent)
+        agent.press(forDuration: 1)
+        tap(identified("room-agent-row-share", in: app))
+        wait(identified("room-create-agent-share", in: app))
+        tap(identified("room-agent-share-done", in: app))
+
+        agent.swipeRight(velocity: .slow)
+        tap(identified("room-agent-row-pin", in: app))
+        let pinnedAgent = prefix("room-agent-pinned-", ending: "/agent_pi", in: app)
+        wait(pinnedAgent)
+        capturePinned("Agents with pinned profile", pin: pinnedAgent, in: app)
+        app.terminate()
+        app.launch()
+        tap(tab("Agents", in: app))
+        wait(pinnedAgent)
+        pinnedAgent.press(forDuration: 1)
+        tap(identified("room-agent-row-pin", in: app))
+        wait(agent)
+        agent.swipeLeft(velocity: .slow)
+        tap(identified("room-agent-row-archive", in: app))
+        XCTAssertTrue(agent.waitForNonExistence(timeout: 15))
+        let filter = identified("room-agent-filter", in: app)
+        tap(filter)
+        tap(identified("room-agent-view-archived", in: app))
+        wait(agent)
+        agent.press(forDuration: 1)
+        tap(identified("room-agent-row-archive", in: app))
+        tap(filter)
+        tap(identified("room-agent-view-active", in: app))
+        wait(agent)
+        agent.swipeLeft(velocity: .slow)
+        tap(identified("room-agent-row-remove", in: app))
+        tap(identified("room-agent-cancel-remove", in: app))
+        wait(agent)
+        agent.press(forDuration: 1)
+        tap(identified("room-agent-row-remove", in: app))
+        tap(identified("room-agent-confirm-remove", in: app))
+        XCTAssertTrue(agent.waitForNonExistence(timeout: 15))
+        tap(filter)
+        tap(identified("room-agent-view-removed", in: app))
+        wait(agent)
+        agent.press(forDuration: 1)
+        tap(identified("room-agent-row-archive", in: app))
+        tap(filter)
+        tap(identified("room-agent-view-active", in: app))
+        tap(agent)
+        wait(identified("room-open-agent-chat", in: app))
     }
 
     @MainActor
@@ -756,23 +884,25 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         let favorite = identified("room-friend-" + contacts.favorite, in: app)
         let hidden = identified("room-friend-" + contacts.hidden, in: app)
         let other = identified("room-friend-" + contacts.other, in: app)
-        wait(favorite)
+        let pinnedFavorite = identified("room-contact-pinned-" + contacts.favorite, in: app)
+        wait(pinnedFavorite)
         wait(other)
+        XCTAssertFalse(favorite.exists)
         XCTAssertFalse(hidden.exists)
-        XCTAssertGreaterThanOrEqual(favorite.frame.height, 44)
-        XCTAssertLessThan(favorite.frame.height, 56)
+        XCTAssertGreaterThanOrEqual(other.frame.height, 56)
+        XCTAssertLessThan(other.frame.height, 80)
         let add = identified("room-add-friend", in: app)
-        let detail = identified("room-agent-owner-" + contacts.favorite, in: app)
+        let detail = identified("room-agent-owner-" + contacts.other, in: app)
         XCTAssertTrue(add.isHittable)
         XCTAssertFalse(app.navigationBars.staticTexts["Friends"].exists)
         XCTAssertFalse(identified("room-my-qr", in: app).exists)
-        XCTAssertLessThan(favorite.frame.minY - add.frame.maxY, 110)
+        XCTAssertLessThan(pinnedFavorite.frame.minY - add.frame.maxY, 110)
         XCTAssertGreaterThan(detail.frame.maxX, app.frame.maxX - 30)
         capture("Compact Friends list", in: app)
         tap(detail)
         wait(identified("room-contact-identity", in: app))
         back(in: app)
-        wait(favorite)
+        wait(pinnedFavorite)
 
         let contactFilter = identified("room-contact-filter", in: app)
         tap(contactFilter)
@@ -789,7 +919,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         wait(other)
         XCTAssertTrue(hidden.waitForNonExistence(timeout: 5))
 
-        tap(favorite)
+        tap(pinnedFavorite)
         wait(identified("room-chat-detail", in: app))
         let chatTitle = identified("room-chat-contact", in: app)
         wait(chatTitle)
@@ -1719,6 +1849,42 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
+    }
+
+    @MainActor private func capturePinned(_ name: String, pin: XCUIElement, in app: XCUIApplication,
+                                          file: StaticString = #filePath, line: UInt = #line) {
+        let frame = pin.frame
+        let viewport = app.frame
+        let context = CIContext()
+
+        func sample(_ image: CGImage, x: CGFloat) -> [UInt8]? {
+            let scale = CGFloat(image.width) / viewport.width
+            let rect = CGRect(x: (x - 6) * scale, y: (frame.minY + 16) * scale, width: 12 * scale, height: 12 * scale)
+            guard let crop = image.cropping(to: rect.integral) else { return nil }
+            let input = CIImage(cgImage: crop)
+            let average = CIFilter.areaAverage()
+            average.inputImage = input
+            average.extent = input.extent
+            guard let output = average.outputImage else { return nil }
+            var pixel = [UInt8](repeating: 0, count: 4)
+            context.render(output, toBitmap: &pixel, rowBytes: 4, bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
+                           format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
+            return Array(pixel.prefix(3))
+        }
+
+        for _ in 0..<12 {
+            let screenshot = app.screenshot()
+            guard let image = screenshot.image.cgImage, let portrait = sample(image, x: frame.midX),
+                  let background = sample(image, x: viewport.maxX - 20),
+                  zip(portrait, background).contains(where: { abs(Int($0.0) - Int($0.1)) >= 14 }) else { continue }
+            let attachment = XCTAttachment(screenshot: screenshot)
+            attachment.name = name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+            return
+        }
+        capture(name + " missing portrait", in: app)
+        XCTFail("The pinned portrait should be visible against the page background", file: file, line: line)
     }
 
     @MainActor private func reveal(_ element: XCUIElement, in app: XCUIApplication,
