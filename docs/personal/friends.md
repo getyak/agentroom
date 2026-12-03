@@ -134,6 +134,8 @@ Web 请求页从账号快照读取好友申请和群聊邀请。支持账号绑�
 
 ### 较早消息分页
 
+支持前台发送回执的服务在原生登录状态中返回 `outgoingMessageReceipts: true`。原生客户端可在 `messages` 或 `group-view` 中发送 `includeOutgoingReceipts: true`。服务只在当前账号自己发送的可见消息上附加 `outgoingClientId`，原生客户端用它确认等待中的发送。其他成员、浏览器会话和省略该参数的请求只收到原有消息字段。
+
 已验证会话的 `messages` 和 `group-view` 仍按消息写入顺序返回最近最多 100 条可见消息。当前页之前还有可见消息时，响应附带 `historyCursor`，值为当前页最早一条可见消息的 ID。客户端把该值作为 `message-history` 的 `beforeMessageId`，并提交当前会话的 `actorCode` 和一个好友码 `code` 或群 ID `groupId`。响应为 `{messages, historyCursor?}`，按从旧到新顺序返回游标之前最多 100 条消息。加载期间新增消息不会改变这个边界。
 
 每次分页都会重新验证当前账号和会话权限。游标必须是该会话当前可见的消息。群聊沿用当前成员的加入位置和 Agent 回复来源限制。较早消息沿用当前时间线的回复引用、回应和图片描述权限；图片内容仍须单独读取。分页不会更新已读位置或订阅修订号。省略 `historyCursor` 时结束翻页，旧服务和未验证会话沿用只返回最近消息的接口。

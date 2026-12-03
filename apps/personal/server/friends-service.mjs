@@ -70,7 +70,7 @@ const directContacts = `WITH contacts(peer) AS (
 const actionFields = {
   register: ['name', 'clientId'], lookup: ['code'], request: ['code', 'version', 'actorCode'],
   respond: ['code', 'version', 'decision', 'actorCode'], invite: ['clientId', 'actorCode'], revoke: ['inviteId'],
-  preview: ['token'], join: ['token', 'version'], messages: ['code', 'actorCode'], send: ['code', 'text', 'clientId', 'actorCode', 'replyTo'],
+  preview: ['token'], join: ['token', 'version'], messages: ['code', 'actorCode', 'includeOutgoingReceipts'], send: ['code', 'text', 'clientId', 'actorCode', 'replyTo'],
   react: ['code', 'actorCode', 'messageId', 'emoji', 'clientId'],
   'read-position': ['actorCode', 'code', 'groupId', 'messageId'],
   'conversation-preferences-set': ['actorCode', 'key', 'version', 'field', 'value'],
@@ -806,7 +806,7 @@ class FriendDirectory {
     return this.db.prepare('SELECT id,seq FROM messages WHERE id=? AND low=? AND high=?').get(messageId, ...pair);
   }
 
-  messages(code, peer, verified, imageWrites, beforeMessageId) {
+  messages(code, peer, verified, imageWrites, beforeMessageId, includeOutgoingReceipts = false) {
     return this.transaction(() => {
       const pair = this.messagePair(code, peer);
       const before = beforeMessageId === undefined ? null : this.visibleDirectMessage(pair, beforeMessageId);
@@ -815,7 +815,10 @@ class FriendDirectory {
         SELECT * FROM messages WHERE low=? AND high=? AND seq<=? ORDER BY seq DESC LIMIT ?
       `).all(...pair, before ? before.seq - 1 : Number.MAX_SAFE_INTEGER, verified ? 101 : 100);
       const hasMore = rows.length > 100;
-      const messages = rows.slice(0, 100).reverse().map(message => this.message(message));
+      const messages = rows.slice(0, 100).reverse().map(message => ({
+        ...this.message(message),
+        ...(verified && includeOutgoingReceipts && message.sender === code && { outgoingClientId: message.client_id }),
+      }));
       const imageEligible = verified && this.directImageEligible(code, peer);
       if (verified) {
         this.attachReactions('direct', messages);
@@ -1537,7 +1540,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
         ...(currentSession && person && {
           profileAgents: directory.profileAgents(person.code),
           messageReactions: true,
-          ...(!accountIdentity.browser && { agentExcerptDrafts: true }),
+          ...(!accountIdentity.browser && { agentExcerptDrafts: true, outgoingMessageReceipts: true }),
           requestActors: true,
           readPositions: true,
           friendInbox: directory.friendInbox(person.code),
@@ -1746,7 +1749,10 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           result = directory.request(code, invitation.owner, input.version, 'invite', input.token);
           break;
         }
-        case 'messages': result = directory.messages(code, peerCode(input.code), Boolean(session), Boolean(imageCodec)); break;
+        case 'messages':
+          result = directory.messages(code, peerCode(input.code), Boolean(session), Boolean(imageCodec),
+            undefined, !accountIdentity.browser && input.includeOutgoingReceipts === true);
+          break;
         case 'message-history': result = directory.messageHistory(code, input); break;
         case 'read-position': result = directory.readPosition(code, input); break;
         case 'send':
@@ -1756,7 +1762,9 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
         case 'react': result = directory.react(code, input); break;
         case 'group-create': result = directory.groups.create(code, input); break;
         case 'group-answer': result = directory.groups.answer(code, input); break;
-        case 'group-view': result = directory.groups.view(code, input.groupId, Boolean(session)); break;
+        case 'group-view':
+          result = directory.groups.view(code, input.groupId, Boolean(session), !accountIdentity.browser && input.includeOutgoingReceipts === true);
+          break;
         case 'group-send':
           result = directory.groups.send(code, input);
           mobilePush.kick();

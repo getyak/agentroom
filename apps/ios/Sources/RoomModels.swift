@@ -468,7 +468,7 @@ struct RoomFriendsMessageHistory {
 }
 
 struct RoomFriendsHistoryContext: Equatable, Sendable {
-    enum Scope: Equatable, Sendable {
+    enum Scope: Codable, Equatable, Sendable {
         case accepted(version: Int)
         case mutualContact
         case group(UUID)
@@ -795,6 +795,7 @@ struct FriendState: Decodable, Sendable {
     let managedMatrix: Bool?
     let messageReplies: Bool?
     let messageReactions: Bool?
+    let outgoingMessageReceipts: Bool?
     let agentExcerptDrafts: Bool?
     let directImageWrites: Bool?
     let mobileSourceRetirement: Bool?
@@ -897,6 +898,7 @@ struct FriendGroupMessage: Decodable, Sendable {
     let jobState: String?
     let replyTo: String?
     let reactions: [RoomFriendReaction]?
+    let outgoingClientId: String?
 }
 
 struct FriendInbox: Decodable, Sendable {
@@ -920,7 +922,9 @@ struct FriendMessage: Decodable, Sendable {
     let image: RoomFriendImageDescriptor?
     let reactions: [RoomFriendReaction]?
 
-    private enum CodingKeys: String, CodingKey { case id, from, text, createdAt, replyTo, image, reactions }
+    let outgoingClientId: String?
+
+    private enum CodingKeys: String, CodingKey { case id, from, text, createdAt, replyTo, image, reactions, outgoingClientId }
 
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -931,6 +935,7 @@ struct FriendMessage: Decodable, Sendable {
         replyTo = try values.decodeIfPresent(String.self, forKey: .replyTo)
         image = try? values.decode(RoomFriendImageDescriptor.self, forKey: .image)
         reactions = try values.decodeIfPresent([RoomFriendReaction].self, forKey: .reactions)
+        outgoingClientId = try values.decodeIfPresent(String.self, forKey: .outgoingClientId)
     }
 }
 
