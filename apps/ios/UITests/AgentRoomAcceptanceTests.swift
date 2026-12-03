@@ -660,7 +660,9 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         let restored = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", prefix), object: composer)
         await fulfillment(of: [restored], timeout: 25)
         composer.tap()
+        composer.typeKey(.downArrow, modifierFlags: .command)
         composer.typeText(String(inference.owned.prompt.suffix(1)))
+        XCTAssertEqual(composer.value as? String, inference.owned.prompt)
         let phoneDraft: Status = try await read("read-browser-draft", at: endpoint, timeout: 20)
         XCTAssertTrue(phoneDraft.ok)
 
