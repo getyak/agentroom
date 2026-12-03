@@ -79,6 +79,8 @@ friends = await openFriendsService({
   sendCode: async (email, code) => { codes.set(email, code); },
 });
 let sharedValidationGate;
+let accountStateGate;
+let advertiseSignInProviders = false;
 const activeFriendWatches = new Set();
 const watchWaiters = new Set();
 
@@ -103,9 +105,31 @@ function releaseSharedValidation() {
   gate.arrived.resolve(false);
   gate.release.resolve();
 }
+
+function releaseAccountState() {
+  const gate = accountStateGate;
+  accountStateGate = undefined;
+  if (!gate) return;
+  clearTimeout(gate.timeout);
+  gate.arrived.resolve(false);
+  gate.release.resolve();
+}
+
 const gateway = createServer(async (request, response) => {
   try {
     const body = Buffer.concat(await Array.fromAsync(request));
+    if (request.method === 'GET' && request.url === '/api/friends') {
+      const gate = accountStateGate;
+      if (gate && Boolean(request.headers.authorization) === gate.authenticated) {
+        gate.arrived.resolve(true);
+        await gate.release.promise;
+      }
+      if (response.destroyed) return;
+      if (advertiseSignInProviders && !request.headers.authorization) {
+        return responseJSON(response, { enabled: true, relationships: [],
+          auth: { required: true, available: true, signedIn: false, providers: ['apple', 'google'] } });
+      }
+    }
     if (request.method === 'POST' && request.url === '/api/friends') {
       const input = JSON.parse(body);
       const gate = sharedValidationGate;
@@ -356,6 +380,27 @@ control = createServer(async (request, response) => {
     if (command === 'code') {
       const code = codes.get(emails.phone);
       return responseJSON(response, { code: code ?? null });
+    }
+    if (command === 'hold-account-state' && !accountStateGate) {
+      advertiseSignInProviders = true;
+      accountStateGate = {
+        authenticated: url.searchParams.get('authenticated') === '1',
+        arrived: Promise.withResolvers(),
+        release: Promise.withResolvers(),
+        timeout: setTimeout(releaseAccountState, 30_000),
+      };
+      return responseJSON(response, { ok: true });
+    }
+    if (command === 'account-state-arrived' && accountStateGate) {
+      return responseJSON(response, { ok: await accountStateGate.arrived.promise });
+    }
+    if (command === 'release-account-state') {
+      releaseAccountState();
+      return responseJSON(response, { ok: true });
+    }
+    if (command === 'expire-account-sessions') {
+      timeOffset += 31 * 24 * 60 * 60_000;
+      return responseJSON(response, { ok: true });
     }
     if (command === 'alternate-code') return responseJSON(response, { code: codes.get(emails.alternate) ?? null });
     if (command === 'publish-received') {
@@ -738,6 +783,7 @@ async function close() {
   if (closing) return;
   closing = true;
   releaseSharedValidation();
+  releaseAccountState();
   for (const hold of heldRuns.values()) hold.resolve();
   try {
     await new Promise(resolve => control.close(resolve));
