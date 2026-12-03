@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { AudioLines, Download, File as FileIcon, ImageIcon, Paperclip, X } from "lucide-react";
 import { VoiceRecording } from "./VoiceRecording";
 import type { MatrixAction } from "./MatrixConversations";
@@ -50,8 +50,9 @@ function useMediaUrl(blob?: Blob) {
   return url;
 }
 
-export function MatrixMediaComposer({ scope, act, drafts, disabled, onSent }: {
+export function MatrixMediaComposer({ scope, act, drafts, disabled, onSent, children }: {
   scope: MediaScope; act: MatrixAction; drafts: MatrixMediaDrafts; disabled: boolean; onSent(snapshot: MatrixSnapshot): void;
+  children(parts: { tools: ReactNode; preview: ReactNode }): ReactNode;
 }) {
   const input = useRef<HTMLInputElement>(null);
   const draft = useSyncExternalStore(drafts.subscribe, () => drafts.read(scope.roomId));
@@ -83,8 +84,8 @@ export function MatrixMediaComposer({ scope, act, drafts, disabled, onSent }: {
     }
   }
 
-  return <div className="matrix-media-composer">
-    <div className="matrix-media-tools">
+  return children({
+    tools: <>
       <input ref={input} type="file" hidden data-testid="matrix-media-input" onChange={event => {
         const file = event.currentTarget.files?.[0];
         event.currentTarget.value = "";
@@ -94,8 +95,8 @@ export function MatrixMediaComposer({ scope, act, drafts, disabled, onSent }: {
         disabled={disabled || status !== "idle" || recording || Boolean(draft)} onClick={() => input.current?.click()}><Paperclip size={18} /></button>
       <VoiceRecording testId="matrix-record" disabled={disabled || status !== "idle" || Boolean(draft)}
         onFile={attach} onError={setError} onActivity={setRecording} />
-    </div>
-    {draft && <div className="matrix-media-draft" data-testid="matrix-media-draft">
+    </>,
+    preview: <>{draft && <div className="matrix-media-draft" data-testid="matrix-media-draft">
       {draft.kind === "image" && url ? <img src={url} alt="" /> : draft.kind === "audio" ? <AudioLines size={18} /> : <FileIcon size={18} />}
       <div className="matrix-media-label"><strong dir="auto">{draft.name}</strong>
         <small>{draft.duration === undefined ? formatSize(draft.file.size) : formatDuration(draft.duration)}</small>
@@ -106,8 +107,8 @@ export function MatrixMediaComposer({ scope, act, drafts, disabled, onSent }: {
       <button type="button" className="im-primary" data-testid="matrix-media-send" disabled={disabled || status === "sending"}
         onClick={() => void send()}>{status === "sending" ? "发送中…" : draft.failure ? "重试附件" : "发送附件"}</button>
     </div>}
-    {(error || draft?.failure) && <p className="im-error" role="alert">{error || draft?.failure}</p>}
-  </div>;
+    {(error || draft?.failure) && <p className="im-error" role="alert">{error || draft?.failure}</p>}</>,
+  });
 }
 
 export function MatrixMediaMessage({ media, eventId, scope, act }: {

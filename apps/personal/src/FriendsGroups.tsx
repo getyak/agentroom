@@ -1,7 +1,9 @@
 import { AccountDraftConflict, useAccountConversationDraft, type AccountDraftDelivery } from "./account-conversation-draft";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { ArrowLeft, Bot, Link2, Plus, Send, Users } from "lucide-react";
+import { ArrowLeft, AtSign, Bot, Link2, Plus, Users } from "lucide-react";
 import { api, key, RequestError } from "./api";
+import { ChatComposer } from "./ChatComposer";
+import { ChatSendButton } from "./ChatMessage";
 import { ComposerEmojiButton, submitComposerOnEnter } from "./ComposerEmojiButton";
 import { FriendReplyButton, FriendReplyPreview, FriendReplyQuote, jumpToFriendMessage, type FriendReplyTarget } from "./FriendReply";
 import { MessageReactionChips, MessageReactionPicker } from "./MessageReactions";
@@ -317,18 +319,25 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, li
       <AccountDraftConflict draft={draftSync} />
       <form className="friends-field" onSubmit={send}>
         {linkedAgent && <small>消息和 Agent 回复将显示在「{view.room.title}」群聊。</small>}
-        <label className="friends-field">发送给<select value={target} onChange={e => setTarget(e.target.value)} data-testid="friends-group-target">
-          <option value="">全体群友</option>{targetUnavailable && <option value={target} disabled>Agent 已不可用，请重新选择</option>}
-          {targets.map(agent => <option key={agent.id} value={agent.id}>@{agent.name} · {agentOwners.get(agent.owner)}</option>)}
-        </select></label>
         {replyTarget && <FriendReplyPreview target={replyTarget} disabled={busy} onCancel={() => {
           setReplyTarget(null);
           composerInput.current?.focus();
         }} />}
         {replyUnavailable && <small role="status">当前服务无法发送引用。可等服务恢复，或取消引用后发送。</small>}
-        <div className="friends-row"><textarea ref={composerInput} aria-label="发送好友群消息" onKeyDown={submitComposerOnEnter} data-testid="friends-group-input" value={draft} maxLength={4000} rows={2} onChange={e => setDraft(e.target.value)} />
+        <ChatComposer tools={<>
+          {(targets.length > 0 || targetUnavailable) && <label className="friends-composer-target">
+            <AtSign size={16} aria-hidden="true" />
+            <select aria-label="发送给" value={target} onChange={e => setTarget(e.target.value)} data-testid="friends-group-target">
+              <option value="">全体群友</option>
+              {targetUnavailable && <option value={target} disabled>Agent 已不可用，请重新选择</option>}
+              {targets.map(agent => <option key={agent.id} value={agent.id}>@{agent.name} · {agentOwners.get(agent.owner)}</option>)}
+            </select>
+          </label>}
           <ComposerEmojiButton input={composerInput} onChange={setDraft} />
-          <button type="submit" className="friends-button primary" data-testid="friends-group-send" disabled={busy || targetUnavailable || replyUnavailable || !draft.trim()}><Send size={16} />发送</button></div>
+        </>} send={<ChatSendButton testId="friends-group-send" sending={busy} disabled={busy || targetUnavailable || replyUnavailable || !draft.trim()} />}>
+          <textarea ref={composerInput} aria-label="发送好友群消息" onKeyDown={submitComposerOnEnter} data-testid="friends-group-input"
+            placeholder="发送消息…" value={draft} maxLength={4000} rows={1} onChange={e => setDraft(e.target.value)} />
+        </ChatComposer>
       </form>
     </>}
   </section>;

@@ -311,6 +311,22 @@ async function checkInvitationSelection(page, invitation) {
 async function verifyEmojiComposer(page, prefix = 'composer') {
   const input = page.getByTestId('matrix-composer');
   const picker = page.getByTestId('im-composer-emoji');
+  const idle = await input.evaluate(field => {
+    field.blur();
+    const box = field.closest('.chat-composer');
+    return { x: box.offsetLeft, y: box.offsetTop, height: box.offsetHeight };
+  });
+  await input.focus();
+  assert.deepEqual(await input.evaluate(field => {
+    const box = field.closest('.chat-composer');
+    return { x: box.offsetLeft, y: box.offsetTop, height: box.offsetHeight };
+  }), idle, 'Focusing the composer must not shift its layout');
+  assert.equal(await input.evaluate(field => field.closest('.chat-composer').matches(':focus-within')), true);
+  const editor = await input.boundingBox();
+  for (const id of ['matrix-attach', 'matrix-record', 'im-composer-emoji', 'matrix-send']) {
+    const tool = await page.getByTestId(id).boundingBox();
+    assert.ok(tool && tool.y >= editor.y + editor.height, `${id} must be below the editor`);
+  }
   await input.fill('确认表情');
   await input.evaluate(field => field.setSelectionRange(2, 2));
   await picker.click({ timeout: 5_000 });

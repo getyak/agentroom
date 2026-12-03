@@ -321,12 +321,6 @@
 .web-composer { width: min(100%, 746px); margin-inline: auto; padding: 8px clamp(12px, 3vw, 28px) max(14px, env(safe-area-inset-bottom)); }
 .web-composer :is(.web-action-error, .web-attempt-hint) { margin: 0 0 4px; font-size: 13px; }
 .web-attempt-hint { color: var(--web-muted); }
-.web-composer-box { display: flex; align-items: flex-end; gap: 8px; padding: 7px; border: 1px solid var(--web-line); border-radius: 12px; }
-.web-composer-box:focus-within { border-color: var(--web-accent); }
-.web-composer-box textarea { flex: 1; min-width: 0; min-height: 46px; max-height: 160px; resize: vertical; padding: 6px; background: transparent; border: 0; color: var(--web-ink); }
-.web-composer-box textarea:focus-visible { outline-offset: -2px; }
-.web-send { flex: none; min-width: 40px; min-height: 40px; padding: 4px 8px; color: #fff; background: var(--web-accent); border: 0; border-radius: 8px; }
-.web-send svg { display: block; margin-inline: auto; }
 
 @media (max-width: 680px) {
   .web-entry-grid { grid-template-columns: 1fr; }
@@ -339,7 +333,6 @@
   .web-conversations[data-detail] .web-inbox, .web-conversations:not([data-detail]) .web-conversation-detail { display: none; }
   .web-inbox { border-right: 0; }
   .web-chat-back { display: grid; }
-  .web-composer-box textarea { font-size: 16px; }
   .web-page .friends-row, .web-conversation-pane .friends-row { flex-wrap: wrap; }
   .web-conversation-pane .friends-row textarea { flex: 1 0 55%; }
 }

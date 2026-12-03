@@ -73,8 +73,6 @@
 .group-guest-conversation { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .group-guest-app .im-timeline { flex: 1; min-height: 0; overflow-y: auto; padding: 20px 24px; }
 .group-guest-app .im-composer-area { flex: none; padding: 14px 24px max(16px, env(safe-area-inset-bottom)); }
-.group-guest-composer { display: flex; align-items: flex-end; gap: 12px; padding: 12px; border: 1px solid var(--im-line); border-radius: 16px; background: var(--im-paper); }
-.group-guest-composer textarea { resize: none; flex: 1; min-width: 0; min-height: 64px; max-height: 180px; border: 0; background: none; color: var(--im-ink); padding: 4px; font: inherit; outline: none; }
 .group-composer-caption { display: block; font-size: 10px; color: var(--im-muted); margin: 8px 0 0 4px; }
 .group-guest-works { flex: 1; min-height: 0; overflow-y: auto; padding: 24px; }
 .group-guest-people { margin-left: auto; position: relative; }
