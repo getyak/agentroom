@@ -8,6 +8,7 @@ struct RoomChatView: View {
     let chat: RoomChat
     let isActiveChat: Bool
     let allowReadObservation: Bool
+    let openContact: (() -> Void)?
     let excerpt: RoomAgentExcerptRoute?
     let stageExcerpt: (RoomAgentExcerptRoute, String) -> Bool
     let isExcerptActive: (RoomAgentExcerptRoute) -> Bool
@@ -241,9 +242,14 @@ struct RoomChatView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbarVisibility(.hidden, for: .tabBar)
         .toolbar {
-            if groupDetail != nil {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Group members", systemImage: "person.2") { showsGroupRoster = true }
+            if let openContact {
+                ToolbarItem(placement: .principal) {
+                    titleDisclosure(hint: "View contact details", action: openContact)
+                        .accessibilityIdentifier("room-chat-contact")
+                }
+            } else if groupDetail != nil {
+                ToolbarItem(placement: .principal) {
+                    titleDisclosure(hint: "View group members") { showsGroupRoster = true }
                         .accessibilityIdentifier("room-group-roster-button")
                 }
             }
@@ -347,6 +353,25 @@ struct RoomChatView: View {
                 await store.loadMessages(chat: chat)
             }
         }
+    }
+
+    private func titleDisclosure(hint: LocalizedStringKey, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Text(chat.title)
+                    .font(.headline)
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
+            .foregroundStyle(.primary)
+            .frame(minHeight: 44)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint(Text(hint))
     }
 
     private func timeline(scroll: ScrollViewProxy, tailID: String?, loadingOlder: Bool) -> some View {

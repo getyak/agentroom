@@ -106,9 +106,8 @@ struct RoomRootView: View {
         TabView(selection: $tab) {
             Tab("Chats", systemImage: "bubble.left.and.bubble.right", value: RoomTab.chats) {
                 NavigationStack(path: $chatPath) {
-                    RoomChatList(store: store, matrix: matrix) {
-                        sheet = .compose
-                    }
+                    RoomChatList(store: store, matrix: matrix, compose: { sheet = .compose },
+                                 openEncryptedChats: { chatPath.append(.encryptedChats($0)) })
                     .toolbar {
                         RoomHeaderActions(compose: { sheet = .compose }, scan: { sheet = .scan }, account: { sheet = .account })
                     }
@@ -119,10 +118,9 @@ struct RoomRootView: View {
             }
             Tab("Agents", systemImage: "sparkles", value: RoomTab.agents) {
                 NavigationStack {
-                    RoomAgentList(store: store, openChat: showChat, addSource: { sheet = .source },
-                                  openLink: { sheet = .sharedCard(nil) })
+                    RoomAgentList(store: store, openChat: showChat, addSource: { sheet = .source })
                     .toolbar {
-                        RoomHeaderActions(account: { sheet = .account })
+                        RoomHeaderActions(openAgentLink: { sheet = .sharedCard(nil) }, account: { sheet = .account })
                     }
                 }
             }
@@ -144,10 +142,10 @@ struct RoomRootView: View {
             Tab("Friends", systemImage: "person.2", value: RoomTab.friends) {
                 NavigationStack(path: $friendPath) {
                     RoomFriendsList(store: store, matrix: matrix, openChat: showChat,
-                                    openContact: { friendPath.append(.contact($0)) },
-                                    addFriend: { sheet = .addFriend }, showQR: { sheet = .friendCode })
+                                    openContact: { friendPath.append(.contact($0)) })
                         .toolbar {
-                            RoomHeaderActions(scan: { sheet = .scan }, account: { sheet = .account })
+                            RoomHeaderActions(addFriend: { sheet = .addFriend }, scan: { sheet = .scan },
+                                              friendCode: { sheet = .friendCode }, account: { sheet = .account })
                         }
                         .navigationDestination(for: RoomWorkspaceDestination.self) { destination in
                             workspaceDestination(destination, in: .friends, path: $friendPath)
@@ -193,8 +191,14 @@ struct RoomRootView: View {
                 let draftAccess = excerpt == nil ? store.draftAccess(in: chat) : nil
                 let activeDraft = isActive && scenePhase == .active ? draftAccess : nil
                 let draftRefresh = DraftRefresh(access: activeDraft, revision: store.friendsTimelineGeneration)
+                let canOpenContact = chat.kind == .friend && store.contactProfile(for: contact)?.relationship.canMessage == true
                 RoomChatView(store: store, chat: chat, isActiveChat: isActive,
                              allowReadObservation: isActive && sheet == nil && store.errorMessage == nil,
+                             openContact: canOpenContact ? {
+                                 guard tab == owner, path.wrappedValue.last == destination,
+                                       store.contactProfile(for: contact)?.relationship.canMessage == true else { return }
+                                 follow(.contact(contact), in: path)
+                             } : nil,
                              excerpt: excerpt,
                              stageExcerpt: { route, text in
                                  guard tab == owner, path.wrappedValue.last == destination, sheet == nil,
@@ -216,18 +220,6 @@ struct RoomRootView: View {
                     .task(id: draftRefresh) {
                         if let activeDraft { drafts.refresh(activeDraft, store: store) }
                     }
-                    .toolbar {
-                        if chat.kind == .friend, store.contactProfile(for: contact)?.relationship.canMessage == true {
-                            ToolbarItem(placement: .topBarTrailing) {
-                                Button("Contact details", systemImage: "person.crop.circle") {
-                                    guard tab == owner, path.wrappedValue.last == destination,
-                                          store.contactProfile(for: contact)?.relationship.canMessage == true else { return }
-                                    follow(.contact(contact), in: path)
-                                }
-                                .accessibilityIdentifier("room-chat-contact")
-                            }
-                        }
-                    }
             } else {
                 ContentUnavailableView("Chat unavailable", systemImage: "bubble.left")
             }
@@ -237,6 +229,12 @@ struct RoomRootView: View {
                       store.contactProfile(for: route) != nil else { return }
                 openedChats[chat.id] = chat
                 follow(.chat(chat.id), in: path)
+            }
+        case .encryptedChats(let owner):
+            if store.matrixOwner == owner, matrix.owner == owner, matrix.account != nil {
+                RoomMatrixRoomList(matrix: matrix, owner: owner, store: store)
+            } else {
+                ContentUnavailableView("Encrypted chats unavailable", systemImage: "lock")
             }
         }
     }
@@ -320,6 +318,7 @@ struct RoomRootView: View {
 private enum RoomWorkspaceDestination: Hashable {
     case chat(String)
     case contact(RoomContactRoute)
+    case encryptedChats(RoomMatrixOwner)
 }
 
 private enum RoomTab: Hashable {
@@ -357,21 +356,38 @@ private enum RoomSheet: Identifiable {
 
 private struct RoomHeaderActions: ToolbarContent {
     var compose: (() -> Void)?
+    var addFriend: (() -> Void)?
     var scan: (() -> Void)?
+    var friendCode: (() -> Void)?
+    var openAgentLink: (() -> Void)?
     let account: () -> Void
 
     var body: some ToolbarContent {
         ToolbarItemGroup(placement: .topBarTrailing) {
-            if let scan {
-                Button("Scan", systemImage: "qrcode.viewfinder", action: scan)
-                    .accessibilityIdentifier("room-scan")
-            }
-            Button("Account", systemImage: "person.crop.circle", action: account)
-                .accessibilityIdentifier("room-account")
             if let compose {
                 Button("New chat", systemImage: "square.and.pencil", action: compose)
                     .accessibilityIdentifier("room-compose")
             }
+            if let addFriend {
+                Button("Add a friend", systemImage: "person.badge.plus", action: addFriend)
+                    .accessibilityIdentifier("room-add-friend")
+            }
+            Menu("More actions", systemImage: "ellipsis") {
+                if let scan {
+                    Button("Scan", systemImage: "qrcode.viewfinder", action: scan)
+                        .accessibilityIdentifier("room-scan")
+                }
+                if let friendCode {
+                    Button("My friend code", systemImage: "qrcode", action: friendCode)
+                        .accessibilityIdentifier("room-my-qr")
+                }
+                if let openAgentLink {
+                    Button("Open an Agent link", systemImage: "link.badge.plus", action: openAgentLink)
+                }
+                Button("Account", systemImage: "person.crop.circle", action: account)
+                    .accessibilityIdentifier("room-account")
+            }
+            .accessibilityIdentifier("room-tab-more")
         }
     }
 }
@@ -396,13 +412,15 @@ private struct RoomChatList: View {
     let store: RoomStore
     let matrix: RoomMatrixTransport
     let compose: () -> Void
+    let openEncryptedChats: (RoomMatrixOwner) -> Void
 
     @State private var search = ""
     @State private var filter: RoomChatFilter = .all
     @State private var showsArchived = false
 
-    private var hasArchivedChats: Bool {
-        store.hasArchivedConversations
+    private var matrixContactOwner: RoomMatrixOwner? {
+        guard let owner = store.matrixOwner, matrix.owner == owner, matrix.account != nil else { return nil }
+        return owner
     }
 
     private var results: [RoomChat] {
@@ -423,38 +441,6 @@ private struct RoomChatList: View {
 
     var body: some View {
         List {
-            if let owner = store.matrixOwner, matrix.owner == owner, matrix.account != nil {
-                NavigationLink {
-                    RoomMatrixRoomList(matrix: matrix, owner: owner, store: store)
-                } label: {
-                    Label("Encrypted chats", systemImage: "lock")
-                }
-                .listRowBackground(Color.clear)
-                .accessibilityIdentifier("room-matrix-chats")
-            }
-            if hasArchivedChats || showsArchived {
-                Button {
-                    showsArchived.toggle()
-                    filter = .all
-                    search = ""
-                } label: {
-                    Label(LocalizedStringKey(showsArchived ? "All chats" : "Archived chats"), systemImage: showsArchived ? "tray" : "archivebox")
-                }
-                .listRowBackground(Color.clear)
-                .accessibilityIdentifier("room-chat-archive")
-            }
-            if !store.chats.isEmpty {
-                Picker("Chat type", selection: $filter) {
-                    ForEach(RoomChatFilter.allCases) { option in
-                        Text(LocalizedStringKey(option.rawValue)).tag(option)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .padding(.vertical, 6)
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
-                .accessibilityIdentifier("room-chat-filter")
-            }
             if results.isEmpty {
                 empty
                     .listRowSeparator(.hidden)
@@ -477,10 +463,51 @@ private struct RoomChatList: View {
             }
         }
         .roomList()
-        .navigationTitle(LocalizedStringKey(showsArchived ? "Archived chats" : "Chats"))
-        .searchable(text: $search, prompt: "Search chats")
+        .navigationTitle(LocalizedStringKey(showsArchived ? "Archived chats" : ""))
+        .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $search, placement: .toolbar, prompt: "Search chats")
+        .searchToolbarBehavior(.minimize)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) { chatFilterMenu }
+        }
         .refreshable { await store.refresh() }
+        .onChange(of: store.accountSessionID) {
+            filter = .all
+            showsArchived = false
+            search = ""
+        }
         .accessibilityIdentifier("room-chat-list")
+    }
+
+    private var chatFilterMenu: some View {
+        let label = showsArchived ? "Archived chats" : filter.rawValue
+        return RoomDirectoryFilterMenu(active: showsArchived || filter != .all,
+                                       value: String(localized: String.LocalizationValue(label))) {
+            Picker("Chat type", selection: $filter) {
+                ForEach(RoomChatFilter.allCases) { option in
+                    Text(LocalizedStringKey(option.rawValue)).tag(option)
+                        .accessibilityIdentifier("room-chat-scope-\(option.rawValue.lowercased())")
+                }
+            }
+            if store.hasArchivedConversations || showsArchived {
+                Button {
+                    showsArchived.toggle()
+                    filter = .all
+                    search = ""
+                } label: {
+                    Label(LocalizedStringKey(showsArchived ? "All chats" : "Archived chats"),
+                          systemImage: showsArchived ? "tray" : "archivebox")
+                }
+                .accessibilityIdentifier("room-chat-archive")
+            }
+            if let owner = matrixContactOwner {
+                Button("Encrypted chats", systemImage: "lock") {
+                    if matrixContactOwner == owner { openEncryptedChats(owner) }
+                }
+                .accessibilityIdentifier("room-matrix-chats")
+            }
+        }
+        .accessibilityIdentifier("room-chat-filter")
     }
 
     private func chatRow(_ chat: RoomChat) -> some View {
@@ -621,7 +648,6 @@ private struct RoomAgentList: View {
     let store: RoomStore
     let openChat: (RoomChat) -> Void
     let addSource: () -> Void
-    let openLink: () -> Void
 
     @State private var search = ""
     @State private var filter = RoomAgentDirectoryFilter()
@@ -671,13 +697,11 @@ private struct RoomAgentList: View {
             }
         }
         .roomList()
-        .navigationTitle("Agents")
-        .searchable(text: $search, prompt: "Search Agents")
+        .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $search, placement: .toolbar, prompt: "Search Agents")
+        .searchToolbarBehavior(.minimize)
         .toolbar {
-            ToolbarItemGroup(placement: .topBarLeading) {
-                filterMenu
-                Button("Open an Agent link", systemImage: "link.badge.plus", action: openLink)
-            }
+            ToolbarItem(placement: .topBarLeading) { filterMenu }
         }
         .refreshable { await store.refresh() }
         .onChange(of: store.accountSessionID) {
@@ -815,7 +839,7 @@ private struct RoomApprovalList: View {
             }
         }
         .roomList()
-        .navigationTitle("Inbox")
+        .navigationBarTitleDisplayMode(.inline)
         .refreshable { await store.refresh() }
         .accessibilityIdentifier("room-approval-list")
     }
@@ -992,10 +1016,7 @@ private struct RoomFriendsList: View {
     let matrix: RoomMatrixTransport
     let openChat: (RoomChat) -> Void
     let openContact: (RoomContactRoute) -> Void
-    let addFriend: () -> Void
-    let showQR: () -> Void
 
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var search = ""
     @State private var filter = RoomContactDirectoryFilter()
 
@@ -1049,11 +1070,11 @@ private struct RoomFriendsList: View {
         let labels = Dictionary(allContacts.flatMap { $0.preference?.labels ?? [] }
             .map { (RoomContactPreference.labelKey($0), $0) }, uniquingKeysWith: { first, _ in first })
         let visible = allContacts.filter { filter.includes($0.preference) && $0.matches(query) }
+        let setupOwner = store.matrixOwner.flatMap { owner in
+            matrix.owner == owner && matrix.account == nil && !matrix.isBusy ? owner : nil
+        }
         List {
-            Section {
-                contactActions
-            }
-            if visible.isEmpty && encryptedContacts.isEmpty {
+            if visible.isEmpty && encryptedContacts.isEmpty && !(filter.scope == .encrypted && setupOwner != nil) {
                 if allContacts.isEmpty && (store.busy || store.receivedAgentInvitationLoad != nil) && filter.scope != .encrypted {
                     RoomLoadingView(title: "Loading friends")
                         .listRowBackground(Color.clear)
@@ -1100,7 +1121,7 @@ private struct RoomFriendsList: View {
                     }
                 }
             }
-            if let owner = store.matrixOwner, owner == matrix.owner, matrix.account == nil, !matrix.isBusy {
+            if filter.scope == .encrypted, let owner = setupOwner {
                 Section {
                     NavigationLink {
                         RoomMatrixAccountView(store: store, matrix: matrix, owner: owner)
@@ -1114,8 +1135,9 @@ private struct RoomFriendsList: View {
             RoomReceivedAgentListControls(store: store)
         }
         .roomList()
-        .navigationTitle("Friends")
-        .searchable(text: $search, prompt: "Search contacts or Agents")
+        .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $search, placement: .toolbar, prompt: "Search contacts or Agents")
+        .searchToolbarBehavior(.minimize)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 filterMenu(labels: labels, hasHidden: allContacts.contains { $0.preference?.hidden == true })
@@ -1136,41 +1158,6 @@ private struct RoomFriendsList: View {
             }
         }
         .accessibilityIdentifier("room-friend-list")
-    }
-
-    private var contactActions: some View {
-        Group {
-            if dynamicTypeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 0) {
-                    contactAction("Add a friend", symbol: "person.badge.plus", id: "room-add-friend", action: addFriend)
-                    contactAction("My friend code", symbol: "qrcode", id: "room-my-qr", action: showQR)
-                }
-            } else {
-                HStack {
-                    contactAction("Add a friend", symbol: "person.badge.plus", id: "room-add-friend", action: addFriend)
-                    Spacer(minLength: 12)
-                    contactAction("My friend code", symbol: "qrcode", id: "room-my-qr", action: showQR)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .font(.subheadline.weight(.semibold))
-        .foregroundStyle(RoomTheme.accent)
-        .roomDirectoryListRow()
-        .listRowSeparator(.hidden)
-    }
-
-    private func contactAction(_ title: LocalizedStringKey, symbol: String, id: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                Image(systemName: symbol).accessibilityHidden(true)
-                Text(title)
-            }
-            .frame(minHeight: 44)
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier(id)
     }
 
     private func filterMenu(labels: [String: String], hasHidden: Bool) -> some View {
