@@ -37,7 +37,7 @@ import { ConversationDetails } from "./ConversationDetails";
 import { GroupCollaboration } from "./GroupCollaboration";
 import type { GroupInviteFriend } from "./GroupInvitationMessage";
 import { FriendDraftHandoff, Friends } from "./Friends";
-import { friendDraftScope } from "./friend-draft-handoff";
+import { friendDraftScope, friendDraftSendIntent } from "./friend-draft-handoff";
 import { FriendsAccountProvider, useFriendsAccount } from "./FriendsAccount";
 import { useConversationPreferences } from "./conversation-preferences";
 import { useReceivedConversations } from "./use-received-conversations";
@@ -153,7 +153,7 @@ function Messenger() {
   const [artifactId, setArtifactId] = useState<string | null>(() => new URL(location.href).searchParams.get("artifact"));
   const [approvals, setApprovals] = useState<Approval[]>([]);
   const [collaborationApprovals, setCollaborationApprovals] = useState<CollaborationApprovals[]>([]);
-  const { state: accountState, error: friendsError, refresh: refreshFriends } = useFriendsAccount();
+  const { state: accountState, error: friendsError, refresh: refreshFriends, getSnapshot: getFriendsSnapshot } = useFriendsAccount();
   const friendsState = accountState ?? undefined;
   const conversationOrganization = useConversationPreferences(friendsState?.profile?.code);
   const receivedIndex = useReceivedConversations(
@@ -195,7 +195,8 @@ function Messenger() {
   const [contactEditorKind, setContactEditorKind] = useState<"agent" | "human">("agent");
   const [contactEditor, setContactEditor] = useState<Contact | "new" | null>(null);
   const [friendsOpen, setFriendsOpen] = useState<boolean | "add">(false);
-  const [friendDraft, setFriendDraft] = useState<{ scope: string; threadId: string; text: string }>();
+  const [friendDraft, setFriendDraft] = useState<{ scope: string; threadId: string; text: string;
+    send?: NonNullable<ReturnType<typeof friendDraftSendIntent>> & { revision: number } }>();
   const [friendsChat, setFriendsChat] = useState<{ actorCode: string; person: { code: string; name: string } }>();
   const [friendsGroup, setFriendsGroup] = useState<{ actorCode: string; id: string }>();
   useEffect(() => { if (!friendsOpen) setFriendsGroup(undefined); }, [friendsOpen]);
@@ -571,6 +572,18 @@ function Messenger() {
     const sendingView = viewEpoch.current;
     if (snapshot.recoveryError) { setError(snapshot.recoveryError); return; }
     if (!snapshot.pending && !snapshot.text.trim() && !snapshot.attachments.length) return;
+    if (thread?.id === id && !snapshot.pending && !snapshot.attachments.length && !snapshot.workspaceFiles?.length) {
+      const intent = friendDraftSendIntent(thread, snapshot.text, snapshot.replyTo);
+      if (intent) {
+        const friends = getFriendsSnapshot();
+        const scope = friends.error ? undefined : friendDraftScope(friends.state);
+        if (!scope) { setError("请连接好友账号后再发送这份草稿。"); return; }
+        cancelNotificationRouting();
+        setError("");
+        setFriendDraft({ scope, threadId: id, text: intent.text, send: { ...intent, revision: snapshot.revision } });
+        return;
+      }
+    }
     const task = id === "new" || !thread?.kind;
     const request = snapshot.pending || { body: task
       ? { text: snapshot.text, clientId: key(), attachments: snapshot.attachments.map(({ name, text }) => ({ name, text })), mode: snapshot.mode ?? (thread?.runs.at(-1)?.requestedMode || thread?.runs.at(-1)?.mode) ?? "local", connectionId: (snapshot.connectionId ?? thread?.runs.at(-1)?.connectionId) || undefined, memoryIds: data?.memories.map(m => m.id) || [] }
@@ -1265,8 +1278,13 @@ function Messenger() {
         onConnect={() => { setLocalPicker(null); setPreferences(true); }}
       />
     </Modal>}
-    {friendDraft && showFriendDraft && <Modal title="作为草稿发给好友" className="im-dialog im-friends-dialog im-friends-center" onClose={closeFriendDraft}>
-      <FriendDraftHandoff scope={friendDraft.scope} text={friendDraft.text} onClose={closeFriendDraft} />
+    {friendDraft && showFriendDraft && <Modal title={friendDraft.send ? "确认收件人并发送" : "作为草稿发给好友"} className="im-dialog im-friends-dialog im-friends-center" onClose={closeFriendDraft}>
+      <FriendDraftHandoff scope={friendDraft.scope} text={friendDraft.text} onClose={closeFriendDraft} send={friendDraft.send}
+        onDelivered={name => {
+          if (!friendDraft.send || currentId.current !== friendDraft.threadId) return;
+          if (draftRef.current.revision === friendDraft.send.revision) editDraft({ text: "", replyTo: undefined });
+          setNotificationNotice(`已发送给 ${name}。`);
+        }} />
     </Modal>}
     {friendsOpen && <Modal key={friendShare?.sequence ?? friendsContact?.person.code ?? friendsChat?.person.code ?? browsedGroup ?? "friends"} title={shareAgentId ? "分享 Agent" : browsedGroup ? "好友群" : "好友"} className="im-dialog im-friends-dialog im-friends-center"
       onClose={() => { setFriendsOpen(false); setFriendsChat(undefined); setFriendsGroup(undefined); setFriendsContact(undefined); setFriendShare(null); setShareAgentId(undefined); }}>
