@@ -167,6 +167,8 @@ final class RoomStore {
     }
     private struct SentMessage: Decodable { let message: FriendMessage }
     private struct GroupReply: Decodable { let room: FriendGroupSummary }
+    private struct GroupAgentShares: Decodable, Sendable { let shares: [RoomGroupAgentShare] }
+    private struct GroupAgentShareReceipt: Decodable, Sendable { let agentId: String }
     private struct SentGroupMessage: Decodable { let message: FriendGroupMessage }
     private struct FriendPreview: Decodable {
         let person: RoomAccount
@@ -2076,6 +2078,81 @@ final class RoomStore {
         contactState?.cardShareApproval == true && agents.first { $0.id == agent.id }?.shareApproval == true
     }
 
+    var groupShareOptions: [RoomChat] {
+        chats.filter { $0.kind == .group && groupSummaries[$0.id]?.membership == "joined" }.sorted {
+            let order = $0.title.localizedStandardCompare($1.title)
+            return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
+        }
+    }
+
+    func canManageGroupShares(_ agent: RoomAgent) -> Bool {
+        contactState?.mobileGroupAgentSharing == true && agents.first { $0.id == agent.id }?.groupSharing == true
+    }
+
+    func canShareToGroup(_ agent: RoomAgent) -> Bool {
+        canManageGroupShares(agent) && agents.first { $0.id == agent.id }?.canShareToGroup == true
+    }
+
+    func readGroupShareReview(_ groupId: String, for agent: RoomAgent,
+                              reportError: @escaping (String) -> Void) async -> (FriendGroupDetail, [RoomGroupAgentShare])? {
+        await perform(default: nil, reportError: reportError) {
+            let (route, transport) = try self.sharingSource(agent)
+            let account = transport.account
+            let service = FriendsTransport(http: self.http, origin: account.origin)
+            let detail = try await service.action(FriendGroupDetail.self, "group-view", token: account.token,
+                fields: ["groupId": groupId, "actorCode": account.profile.code])
+            guard self.isCurrentSource(transport), detail.room.id == groupId, detail.room.membership == "joined" else { return nil }
+            let list = try await transport.call(GroupAgentShares.self, "agents/\(route.value)/group-shares")
+            guard self.isCurrentSource(transport) else { return nil }
+            let prefix = "group-share/\(agent.id)/\(groupId)/"
+            let confirmed = Set(list.shares.filter { share in
+                !share.pendingRemove && detail.agents.contains(where: { $0.id == share.agentId })
+            }
+                .map(\.agentId))
+            let retiredKeys = self.receipts.filter { $0.key.hasPrefix(prefix) && confirmed.contains($0.value.requestId.lowercased()) }.map(\.key)
+            for key in retiredKeys { self.finishReceipt(key) }
+            return (detail, list.shares.filter { $0.groupId == groupId })
+        }
+    }
+
+    func shareAgentInGroup(_ agent: RoomAgent, groupId: String, audience: String,
+                           reportError: @escaping (String) -> Void) async -> Bool {
+        guard canShareToGroup(agent) else { return false }
+        let key = "group-share/\(agent.id)/\(groupId)/\(audience)"
+        return await perform(default: false, receiptKey: key, reportError: reportError) {
+            let (route, transport) = try self.sharingSource(agent)
+            let attempt = try self.receipt(key, material: audience).lowercased()
+            let reply: GroupAgentShareReceipt
+            do {
+                reply = try await transport.call(GroupAgentShareReceipt.self, "agents/\(route.value)/group-shares",
+                    body: ["groupId": groupId, "audienceVersion": audience, "clientId": attempt])
+            } catch let error as RoomServerError where error.status == 409 && error.code == "group_state_changed" {
+                if self.isCurrentSource(transport) { self.finishReceipt(key) }
+                throw error
+            }
+            guard self.isCurrentSource(transport) else { return false }
+            guard reply.agentId == attempt else {
+                throw RoomServerError(status: 0, message: String(localized: "Could not confirm group sharing. Retry the same request."))
+            }
+            self.finishReceipt(key)
+            return true
+        }
+    }
+
+    func revokeGroupAgentShare(_ item: RoomGroupAgentShare, for agent: RoomAgent,
+                               reportError: @escaping (String) -> Void) async -> Bool {
+        await perform(default: false, reportError: reportError) {
+            let (route, transport) = try self.sharingSource(agent)
+            let reply = try await transport.call(GroupAgentShareReceipt.self, "agents/\(route.value)/group-shares/\(item.agentId)/revoke",
+                body: ["groupId": item.groupId])
+            guard self.isCurrentSource(transport), reply.agentId == item.agentId else { return false }
+            let prefix = "group-share/\(agent.id)/\(item.groupId)/"
+            let revokedKeys = self.receipts.filter { $0.key.hasPrefix(prefix) && $0.value.requestId.lowercased() == item.agentId }.map(\.key)
+            for key in revokedKeys { self.finishReceipt(key) }
+            return true
+        }
+    }
+
     func isExpiredSharedChat(_ chat: RoomChat) -> Bool { sharedAccess[chat.id] == "expired" }
 
     func sharedReadOnlyNotice(_ chat: RoomChat) -> String? {
@@ -3392,7 +3469,9 @@ final class RoomStore {
                                      source: state.sourceName, status: online ? agent.status : "offline",
                                      canShare: online && agent.canShare == true,
                                      explicitShareAudience: state.explicitShareAudience == true,
-                                     shareExpiration: state.shareExpiration == true, shareApproval: state.shareApproval == true)
+                                     shareExpiration: state.shareExpiration == true, shareApproval: state.shareApproval == true,
+                                     groupSharing: online && state.groupAgentSharing == true,
+                                     canShareToGroup: online && agent.canShareToGroup == true)
                 }
                 rows += state.threads.map { thread in
                     let chat = roomChat(thread, sourceId: state.sourceId)
