@@ -100,6 +100,7 @@ function grantView(grant, time) {
 function canConsume(grant, access, time) {
   const current = grantView(grant, time);
   return current.status === 'active' && current.costUnitsRemaining >= access.costUnits
+    && (access.workspaceFilesAllowed !== false || !current.workspaceFiles?.length)
     && (current.duration !== 'long-lived' || longLivedEligible(access));
 }
 
@@ -224,6 +225,7 @@ export class AgentCallPermissions {
         return this.#updateRequest(record, time, { state: 'denied', decision });
       }
       const access = this.#currentAccess(record, 'decision');
+      if (references.length && access.workspaceFilesAllowed === false) throw accessChanged();
       if (duration === 'once') [maxUses, maxConcurrent, maxCostUnits] = [1, 1, access.costUnits];
       if (maxCostUnits < access.costUnits) throw badRequest();
       if (duration === 'long-lived' && !longLivedEligible(access)) {
@@ -298,6 +300,7 @@ export class AgentCallPermissions {
       }
       const access = this.#currentAccess(record, phase);
       if (!isDeepStrictEqual(run.workspaceFiles ?? [], grant.workspaceFiles ?? []) ||
+        (run.workspaceFiles?.length && access.workspaceFilesAllowed === false) ||
         (run.state !== 'running' && !(phase === 'publish' && run.state === 'succeeded'))
         || (grant.duration === 'long-lived' && !longLivedEligible(access))) throw accessChanged();
       return run;

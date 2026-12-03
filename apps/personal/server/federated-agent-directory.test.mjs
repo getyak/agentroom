@@ -145,6 +145,17 @@ test('unconsumed invitations cannot republish an Agent after its owner toggles p
   assert.deepEqual(confirmed.cards.map(card => card.agentId), ['writer']);
 });
 
+test('new invitations can choose callable Agents while defaulting to all visible profiles', t => {
+  const f = fixture(t);
+  const shared = f.directory.applyInvitation(alice, [invitationSelection('writer')], true);
+  assert.deepEqual(shared.cards.map(card => card.agentId), ['writer']);
+  assert.equal(f.directory.profileSelection(alice), null);
+  const legacy = f.directory.applyInvitation(cory, [invitationSelection('reader')]);
+  assert.deepEqual(f.directory.profileSelection(cory), new Set(['reader']));
+  assert.deepEqual(f.directory.applyInvitation(cory, [], true), legacy);
+  assert.deepEqual(f.directory.profileSelection(cory), new Set(['reader']));
+});
+
 test('a card projects safe appearance and only explicitly approved live skill names', t => {
   const f = fixture(t);
   assert.throws(() => f.directory.save(alice, { expectedVersion: 0, selections: [selection('writer', ['private'])] }), { code: 'federated_agent_invalid_skill' });

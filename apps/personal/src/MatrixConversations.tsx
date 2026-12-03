@@ -13,7 +13,7 @@ import { MatrixChatComposer } from "./MatrixChatComposer";
 import { MatrixAgentCard } from "./MatrixAgentCard";
 import { MessageReactionChips, MessageReactionPicker } from "./MessageReactions";
 import { matrixDraftKey, updateMatrixDraft, useMatrixDraft } from "./matrix-draft";
-import { FederatedAgentCards, FederatedAgentSelector } from "./FederatedAgentCards";
+import { FederatedAgentSelector } from "./FederatedAgentCards";
 import { defaultFederatedAgentSelections, type FederatedAgentCandidate, type FederatedAgentConversation, type FederatedAgentSelection, type FederatedApproval } from "./federated-agent-contract";
 import type { Contact } from "./types";
 import "./friends.css";
@@ -218,8 +218,6 @@ function MatrixPreviewNames({ names, open }: { names: string[]; open?(): void })
   </section>;
 }
 
-const agentDirectoryNeedsVerification = "核验加密身份后会同步好友展示的 Agent。";
-
 export function MatrixContactCard({ room, account, act, bridge, onChat, onAgents, onOpenAgent, onImported }: {
   room: MatrixRoomSummary; account?: string; act: MatrixAction; bridge?: PersonalDesktopBridge;
   onChat(): void; onAgents(): void; onOpenAgent(target: MatrixAgentTarget): void; onImported(contactId: string): void;
@@ -227,7 +225,6 @@ export function MatrixContactCard({ room, account, act, bridge, onChat, onAgents
   useEffect(() => { void act({ action: "contact-preview-view", roomId: room.id }).catch(() => {}); }, [act, room.id]);
   const contact = matrixPeer(room);
   const displayName = room.alias ? matrixRoomName(room, false) : undefined;
-  const verified = room.verification?.phase === "verified";
   const server = room.peerMxid?.slice(room.peerMxid.indexOf(":") + 1);
   const [copyStatus, setCopyStatus] = useState("");
   async function copyAccount() {
@@ -250,17 +247,12 @@ export function MatrixContactCard({ room, account, act, bridge, onChat, onAgents
       </ContactSummary>
       <button className="im-primary" type="button" data-testid="matrix-contact-send" onClick={onChat}><MessageCircle size={16} aria-hidden="true" />发送消息</button>
     </header>
-    {verified ? <MatrixAgents roomId={room.id} act={act} bridge={bridge} onImported={onImported} directoryOnly
-      onOpenAgent={card => onOpenAgent({ roomId: room.id, publicationId: card.publicationId, targetKey: card.targetKey, name: card.name, avatar: card.avatar })} /> :
-      <div className="matrix-contact-unverified-agents">
-        <FederatedAgentCards names={room.agentPreview} waiting={agentDirectoryNeedsVerification} />
-        <button className="matrix-contact-agent-link" type="button" data-testid="matrix-contact-agent-directory" onClick={onAgents}>
-          <Sparkles size={16} aria-hidden="true" />
-          <span><strong>核验加密身份</strong><small>核验后可申请与 Agent 对话</small></span>
-          <ChevronRight size={15} aria-hidden="true" />
-        </button>
-      </div>}
+    <MatrixAgents roomId={room.id} act={act} bridge={bridge} onImported={onImported} directoryOnly legacyPreviewNames={room.agentPreview}
+      onOpenAgent={card => onOpenAgent({ roomId: room.id, publicationId: card.publicationId, targetKey: card.targetKey, name: card.name, avatar: card.avatar })} />
     <div className="friends-panel matrix-contact-settings">
+      <button className="matrix-contact-agent-link" type="button" data-testid="matrix-contact-agent-directory" onClick={onAgents}>
+        <Sparkles size={15} aria-hidden="true" />Agent 共享与加密设置<ChevronRight size={15} aria-hidden="true" />
+      </button>
       <MatrixNameEditor key={JSON.stringify([account, room.peerMxid])} name={room.alias ?? ""}
         label={room.alias ? "修改备注" : "设置备注"} fieldLabel="备注名" hint="仅此设备可见。清空后恢复对方的显示名。" optional
         icon={<Pencil size={15} aria-hidden="true" />} testId="matrix-contact-alias"
@@ -352,10 +344,9 @@ export function MatrixInvitationCard({ room, contacts, pending, respond, showIde
     </span>}
     {room.invitationNote && <p>{room.invitationNote}</p>}
     {!room.encrypted && <small>等待确认加密状态</small>}
-    {candidates.length > 0 && <>
-      <FederatedAgentSelector candidates={candidates} selections={selections} onChange={setEdited} disabled={pending} />
-      <small>核验身份后展示选中的 Agent。实际调用权限需要另行确认。</small>
-    </>}
+    {room.kind === "contact" && <small>接受后，好友可以查看你已添加且设为可见的 Agent。首次对话需要你批准。</small>}
+    {candidates.length > 0 && <FederatedAgentSelector candidates={candidates} selections={selections}
+      onChange={setEdited} disabled={pending} legend="好友可以申请对话的 Agent" />}
     <div className="friends-actions">
       <button className="friends-button primary" type="button" data-testid="matrix-accept" disabled={pending || !room.encrypted}
         onClick={() => respond({ action: "accept", roomId: room.id, ...(edited ? {
@@ -496,7 +487,7 @@ export function MatrixFriends({ snapshot, act, open, localContacts, bridge }: {
             <button type="button" className="friends-text" data-testid="matrix-friend-remove" disabled={pending}
               onClick={() => void run({ action: "friend-remove", roomId: room.id })}>移除</button>
           </div>
-          {room.verification?.phase === "verified" && <MatrixFriendAgentProfile roomId={room.id} act={act} bridge={bridge} />}
+          <MatrixFriendAgentProfile roomId={room.id} act={act} bridge={bridge} legacyPreviewNames={room.agentPreview} />
           {otherChats.length > 0 && <details className="friends-card">
             <summary data-testid="matrix-contact-history-open">其他会话</summary>
             {otherChats.map(item => <button type="button" className="friends-text" key={item.id} data-testid="matrix-contact-history"
@@ -544,19 +535,12 @@ function MatrixContactDetails({ room, account, act, bridge, onClose, onOpenAgent
   const active = verification?.phase === "offer" || verification?.phase === "compare" || verification?.phase === "waiting";
   const verified = verification?.phase === "verified";
   const candidates = invitationCandidates(localAgents);
-  const beginVerification = () => {
-    setVerificationOpen(true);
-    if (verification?.phase === "offer") void verify({ action: "verify-accept", roomId, flowId: verification.flowId });
-    else if (!active) void verify({ action: "verify-start", roomId });
-  };
   return <Modal title={matrixRoomName(room)} className="im-dialog matrix-contact-sheet" onClose={onClose}>
     <div className="friends-panel matrix-chat-details" data-testid="matrix-chat-details-panel">
-      {verified && <MatrixAgents roomId={roomId} act={act} bridge={bridge} onImported={onImported}
-        onOpenAgent={card => onOpenAgent({ roomId, publicationId: card.publicationId, targetKey: card.targetKey, name: card.name, avatar: card.avatar })} />}
-      {!verified && <section className="friends-card matrix-agent-start" data-testid="matrix-agent-start">
-        <FederatedAgentCards names={room.agentPreview} waiting={agentDirectoryNeedsVerification} />
-        <button type="button" className="friends-button primary" data-testid="matrix-agent-verify-and-open" disabled={pending}
-          onClick={beginVerification}>{verification?.phase === "offer" ? "接受核验" : active ? "查看核验进度" : "开始核验"}</button>
+      <MatrixAgents roomId={roomId} act={act} bridge={bridge} onImported={onImported} legacyPreviewNames={room.agentPreview}
+        onOpenAgent={card => onOpenAgent({ roomId, publicationId: card.publicationId, targetKey: card.targetKey, name: card.name, avatar: card.avatar })} />
+      {!verified && candidates.length > 0 && <details className="friends-card matrix-agent-start" data-testid="matrix-agent-start">
+        <summary>兼容旧版 Agent 预览</summary>
         {previewSelection ? <>
           <FederatedAgentSelector candidates={candidates} selections={previewSelection} onChange={setPreviewSelection} disabled={pending} />
           <div className="friends-actions">
@@ -569,12 +553,11 @@ function MatrixContactDetails({ room, account, act, bridge, onClose, onOpenAgent
           </div>
         </> : <button type="button" className="friends-button" data-testid="matrix-preview-share-edit" disabled={pending}
           onClick={() => setPreviewSelection(room.previewSelections ?? [])}>{room.previewSelections?.length ? "管理已选 Agent" : "分享我的 Agent"}</button>}
-        <small>首次对话需要好友审批。</small>
-      </section>}
+      </details>}
       <details className="friends-card" data-testid="matrix-verification" open={active || verificationOpen}
         onToggle={event => { if (!active) setVerificationOpen(event.currentTarget.open); }}>
         <summary data-testid="matrix-verify-open">{verification?.phase === "verified" ? "加密身份已验证" :
-          verification?.phase === "offer" ? "收到核验请求" : verification?.phase === "compare" ? "核对验证码" : "核验加密身份"}</summary>
+          verification?.phase === "offer" ? "收到核验请求" : verification?.phase === "compare" ? "核对验证码" : "额外核验加密身份"}</summary>
         {verification?.phase === "compare" && <div className="friends-field">
           <strong>和对方核对验证码</strong>
           {verification.emoji && <p aria-label="表情验证码">{verification.emoji.map(([emoji]) => emoji).join(" ")}</p>}

@@ -3,6 +3,9 @@ import type { WorkspaceReference } from "./conversation-state";
 
 export type FederatedAgentCapability = "conversation" | "read-only";
 export type FederatedAgentAvailability = "ready" | "unavailable" | "unknown";
+export type FederatedAgentPresence = "available" | "busy" | "waiting" | "offline" | "setup" | "unknown";
+export type FederatedAgentRosterEntry = { id: string; name: string; avatar: AgentAvatar | null; status: FederatedAgentPresence };
+export type FederatedFriendAgentProfile = Omit<FederatedAgentRosterEntry, "id"> & { key: string; targetKey?: string };
 export type AgentIdentityPath = "IDENTITY.md" | "SOUL.md" | "AGENTS.md";
 export type SharedAgentIdentityVersion = { path: AgentIdentityPath; revision: number };
 export type SharedAgentIdentityFile = SharedAgentIdentityVersion & { text: string; shareId: string };
@@ -80,7 +83,10 @@ export type FederatedApproval = { channelRoomId: string; groupRoomId?: string; r
   | { kind: "workspace"; draft: FederatedWorkspaceEdit }
 );
 export type FederatedRoomAgents = {
+  friendshipOnly?: true;
   profileNames?: string[];
+  friendAgentProfiles?: FederatedFriendAgentProfile[];
+  showAllFriendProfiles?: boolean;
   ready: boolean; cards: FederatedRemoteAgentCard[]; candidates: FederatedAgentCandidate[];
   shared: FederatedAgentDirectorySnapshot | null; outgoing: FederatedOutgoingCall[];
   requests: FederatedOwnerRequest[]; grants: FederatedOwnerGrant[];
