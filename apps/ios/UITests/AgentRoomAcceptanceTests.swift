@@ -753,7 +753,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         tap(identified("room-chat-pin", in: app))
         let pinnedChat = identified("room-chat-pinned-" + contacts.other, in: app)
         wait(pinnedChat)
-        capture("Chats with pinned conversation", in: app)
+        capturePinned("Chats with pinned conversation", pin: pinnedChat, in: app)
         pinnedChat.press(forDuration: 1)
         tap(identified("room-chat-pin", in: app))
         wait(chat)
@@ -785,7 +785,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         tap(identified("room-contact-pin-action", in: app))
         let pinnedFriend = identified("room-contact-pinned-" + contacts.other, in: app)
         wait(pinnedFriend)
-        capture("Friends with pinned contacts", in: app)
+        capturePinned("Friends with pinned contacts", pin: pinnedFriend, in: app)
         pinnedFriend.press(forDuration: 1)
         tap(identified("room-contact-pin-action", in: app))
         wait(friend)
@@ -812,7 +812,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         tap(identified("room-agent-row-pin", in: app))
         let pinnedAgent = prefix("room-agent-pinned-", ending: "/agent_pi", in: app)
         wait(pinnedAgent)
-        capture("Agents with pinned profile", in: app)
+        capturePinned("Agents with pinned profile", pin: pinnedAgent, in: app)
         app.terminate()
         app.launch()
         tap(tab("Agents", in: app))
@@ -1849,6 +1849,40 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
+    }
+
+    @MainActor private func capturePinned(_ name: String, pin: XCUIElement, in app: XCUIApplication,
+                                          file: StaticString = #filePath, line: UInt = #line) {
+        let frame = pin.frame
+        let viewport = app.frame
+        let context = CIContext()
+
+        func sample(_ image: CGImage, x: CGFloat) -> [UInt8]? {
+            let scale = CGFloat(image.width) / viewport.width
+            let rect = CGRect(x: (x - 6) * scale, y: (frame.minY + 16) * scale, width: 12 * scale, height: 12 * scale)
+            guard let crop = image.cropping(to: rect.integral) else { return nil }
+            let average = CIFilter.areaAverage()
+            average.inputImage = CIImage(cgImage: crop)
+            guard let output = average.outputImage else { return nil }
+            var pixel = [UInt8](repeating: 0, count: 4)
+            context.render(output, toBitmap: &pixel, rowBytes: 4, bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
+                           format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
+            return Array(pixel.prefix(3))
+        }
+
+        for _ in 0..<12 {
+            let screenshot = app.screenshot()
+            guard let image = screenshot.image.cgImage, let portrait = sample(image, x: frame.midX),
+                  let background = sample(image, x: viewport.maxX - 20),
+                  zip(portrait, background).contains(where: { abs(Int($0.0) - Int($0.1)) >= 14 }) else { continue }
+            let attachment = XCTAttachment(screenshot: screenshot)
+            attachment.name = name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+            return
+        }
+        capture(name + " missing portrait", in: app)
+        XCTFail("The pinned portrait should be visible against the page background", file: file, line: line)
     }
 
     @MainActor private func reveal(_ element: XCUIElement, in app: XCUIApplication,

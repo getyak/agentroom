@@ -73,6 +73,7 @@ struct RoomPinnedStrip<Content: View>: View {
         .fixedSize(horizontal: false, vertical: true)
         .accessibilityLabel("Pinned")
         .background(RoomTheme.page)
+        .zIndex(1)
     }
 }
 
