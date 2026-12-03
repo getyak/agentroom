@@ -11,10 +11,11 @@ type ImageType = 'image/jpeg' | 'image/png';
 type ImageExtent = { type: ImageType; width: number; height: number };
 export type RoomGeneration = { creation: string; encryption: string; membership: string; powerLevels?: string | null };
 
-export type EncryptedImage = {
+export type EncryptedMedia = {
   server: string; mediaId: string; key: Uint8Array<ArrayBuffer>; iv: Uint8Array<ArrayBuffer>; digest: Uint8Array<ArrayBuffer>;
-  revision: string; size?: number; width?: number; height?: number; type?: ImageType;
+  revision: string; size?: number;
 };
+export type EncryptedImage = EncryptedMedia & { width?: number; height?: number; type?: ImageType };
 export type EncryptedEventAnchor = { roomId: string; eventId: string; from: string; ciphertext: string };
 export type ImageAnchor = EncryptedEventAnchor & { generation: RoomGeneration; attachment: EncryptedImage };
 
@@ -53,22 +54,32 @@ export function matrixMediaLocation(value: unknown) {
   } catch { return undefined; }
 }
 
-export function parseEncryptedImage(value: unknown): EncryptedImage | undefined {
+export function parseEncryptedMedia(value: unknown, maximumBytes: number): EncryptedMedia | undefined {
   const content = object(value);
   const file = object(content?.file), keyInfo = object(file?.key), hashes = object(file?.hashes);
-  if (content?.msgtype !== 'm.image' || Object.hasOwn(content, 'url') || file?.v !== 'v2' ||
+  if (!content || Object.hasOwn(content, 'url') || file?.v !== 'v2' ||
       keyInfo?.kty !== 'oct' || keyInfo.alg !== 'A256CTR' || !Array.isArray(keyInfo.key_ops) || !keyInfo.key_ops.includes('decrypt')) return undefined;
   const media = matrixMediaLocation(file.url), key = base64(keyInfo.k, 32, true), iv = base64(file.iv, 16), digest = base64(hashes?.sha256, 32);
   if (!media || !key || !iv || !digest || iv.subarray(8).some(byte => byte !== 0)) return undefined;
   const info = object(content.info);
   if (content.info !== undefined && !info) return undefined;
-  const { size, w: width, h: height, mimetype } = info || {};
-  if ((size !== undefined && !within(size, byteLimit)) || (width !== undefined && !within(width, dimensionLimit)) ||
+  const size = info?.size;
+  if (size !== undefined && !within(size, maximumBytes)) return undefined;
+  return { ...media, key, iv, digest, size, revision: JSON.stringify([media.server, media.mediaId, keyInfo.k, file.iv, hashes?.sha256, size]) };
+}
+
+export function parseEncryptedImage(value: unknown): EncryptedImage | undefined {
+  const content = object(value);
+  if (content?.msgtype !== 'm.image') return undefined;
+  const media = parseEncryptedMedia(content, byteLimit);
+  if (!media) return undefined;
+  const { w: width, h: height, mimetype } = object(content.info) || {};
+  if ((width !== undefined && !within(width, dimensionLimit)) ||
       (height !== undefined && !within(height, dimensionLimit)) || (width !== undefined && height !== undefined && !validExtent(width, height))) return undefined;
   const type = typeof mimetype === 'string' ? mimetype.toLowerCase() : undefined;
   if (mimetype !== undefined && type !== 'image/png' && type !== 'image/jpeg') return undefined;
-  const revision = JSON.stringify([media.server, media.mediaId, keyInfo.k, file.iv, hashes?.sha256, size, width, height, type]);
-  return { ...media, key, iv, digest, revision, size, width, height, type: type as ImageType | undefined };
+  const revision = JSON.stringify([media.revision, width, height, type]);
+  return { ...media, revision, width, height, type: type as ImageType | undefined };
 }
 
 function inspectPng(bytes: Uint8Array): ImageExtent | undefined {
@@ -132,9 +143,10 @@ export function inspectImage(bytes: Uint8Array) {
   return undefined;
 }
 
-export async function decryptMatrixImage(attachment: EncryptedImage, ciphertext: Uint8Array<ArrayBuffer>, signal: AbortSignal) {
+export async function decryptMatrixMedia(attachment: EncryptedMedia, ciphertext: Uint8Array<ArrayBuffer>,
+  maximumBytes: number, signal: AbortSignal) {
   signal.throwIfAborted();
-  if (!within(ciphertext.length, attachment.size ?? byteLimit) || (attachment.size !== undefined && attachment.size !== ciphertext.length)) throw unavailable();
+  if (!within(ciphertext.length, maximumBytes) || (attachment.size !== undefined && attachment.size !== ciphertext.length)) throw unavailable();
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', ciphertext));
   signal.throwIfAborted();
   if (!digest.every((byte, index) => byte === attachment.digest[index])) throw unavailable();
@@ -142,6 +154,11 @@ export async function decryptMatrixImage(attachment: EncryptedImage, ciphertext:
   signal.throwIfAborted();
   const bytes = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-CTR', counter: attachment.iv, length: 64 }, key, ciphertext));
   signal.throwIfAborted();
+  return bytes;
+}
+
+export async function decryptMatrixImage(attachment: EncryptedImage, ciphertext: Uint8Array<ArrayBuffer>, signal: AbortSignal) {
+  const bytes = await decryptMatrixMedia(attachment, ciphertext, byteLimit, signal);
   const extent = inspectImage(bytes);
   if (!extent || (attachment.type !== undefined && attachment.type !== extent.type) ||
       (attachment.width !== undefined && attachment.width !== extent.width) ||
@@ -212,8 +229,13 @@ export async function readMatrixBytes(session: Pick<Session, 'home' | 'token'>, 
 
 export function downloadMatrixImage(session: Pick<Session, 'home' | 'token'>, attachment: EncryptedImage,
   signal: AbortSignal, guard: () => void, transport = fetch) {
+  return downloadMatrixMedia(session, attachment, byteLimit, signal, guard, transport);
+}
+
+export function downloadMatrixMedia(session: Pick<Session, 'home' | 'token'>, attachment: EncryptedMedia, maximumBytes: number,
+  signal: AbortSignal, guard: () => void, transport = fetch) {
   const path = '/_matrix/client/v1/media/download/' + [attachment.server, attachment.mediaId].map(encodeURIComponent).join('/');
-  return readMatrixBytes(session, path, attachment.size ?? byteLimit, signal, guard, transport);
+  return readMatrixBytes(session, path, Math.min(attachment.size ?? maximumBytes, maximumBytes), signal, guard, transport);
 }
 
 const unredacted = (event: Record<string, unknown>) => !Object.hasOwn(object(event.unsigned) ?? {}, 'redacted_because');
@@ -263,7 +285,8 @@ export async function matrixEncryptedEventProof(session: Pick<Session, 'home' | 
   guard();
 }
 
-export async function matrixImageProof(session: Pick<Session, 'home' | 'token' | 'mxid'>, anchor: ImageAnchor,
+export async function matrixImageProof(session: Pick<Session, 'home' | 'token' | 'mxid'>,
+  anchor: EncryptedEventAnchor & { generation: RoomGeneration },
   signal: AbortSignal, guard: () => void, transport = fetch) {
   await Promise.all([
     matrixRoomProof(session, anchor.roomId, anchor.generation, signal, guard, transport),

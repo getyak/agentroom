@@ -70,6 +70,14 @@
         <p id="image-status" role="status" data-testid="matrix-web-image-status"></p>
         <img id="image-content" alt="加密图片预览" data-testid="matrix-web-image-content" draggable="false" hidden>
       </dialog>
+      <dialog id="text-file-preview" aria-labelledby="text-file-title" data-testid="matrix-web-file-preview">
+        <header>
+          <h2 id="text-file-title">加密文本文件</h2>
+          <button type="button" id="text-file-close" data-testid="matrix-web-file-close" autofocus>关闭</button>
+        </header>
+        <p id="text-file-status" role="status" data-testid="matrix-web-file-status"></p>
+        <pre id="text-file-content" tabindex="0" data-testid="matrix-web-file-content" hidden></pre>
+      </dialog>
       <dialog id="send-image-preview" class="send-image-preview" aria-labelledby="send-image-title" data-testid="matrix-web-image-draft">
         <header>
           <h2 id="send-image-title">发送加密图片</h2>
