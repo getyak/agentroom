@@ -374,6 +374,38 @@ final class AgentRoomAcceptanceTests: XCTestCase {
     }
 
     @MainActor
+    func testOwnedChatVisuals() async throws {
+        continueAfterFailure = false
+        let raw = try XCTUnwrap(Bundle(for: Self.self).object(forInfoDictionaryKey: "AgentRoomFixtureURL") as? String)
+        let endpoint = try XCTUnwrap(URL(string: raw))
+        XCTAssertEqual(endpoint.host, "127.0.0.1")
+        let fixture: Contract = try await read("contract", at: endpoint)
+        let inference = try XCTUnwrap(fixture.inference, "Set AGENTROOM_IOS_REAL_MODEL for this journey.")
+
+        let app = XCUIApplication()
+        app.launchArguments = ["-friends-origin", fixture.friendsOrigin, "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchEnvironment["AGENTROOM_UI_TEST_SCOPE"] = fixture.run
+        app.launch()
+        defer { app.terminate() }
+
+        try await signIn(fixture, at: endpoint, in: app)
+        pairWorkspace(fixture, in: app)
+        tap(prefix("room-agent-", ending: "/" + inference.agentId, in: app))
+        tap(app.buttons["room-open-agent-chat"])
+        wait(identified("room-chat-detail", in: app))
+
+        send(inference.owned.prompt, in: app)
+        wait(message(inference.owned.reply, in: app), timeout: 125)
+        let sourceReceipt: Status = try await read("read-source", at: endpoint)
+        XCTAssertTrue(sourceReceipt.ok)
+        capture("Own Agent conversation with message times", in: app)
+
+        send("Write a brief Markdown status update. Begin with a heading combining Orbit and Relay using a space. Include a bullet list, a short shell code block, and a block quote. End with the words Evidence, ready, and today, joined by spaces.", in: app)
+        wait(message("Evidence ready today", in: app), timeout: 125)
+        capture("Markdown reply and surrounding conversation", in: app)
+    }
+
+    @MainActor
     func testExactRunLiveActivity() async throws {
         continueAfterFailure = false
         let raw = try XCTUnwrap(Bundle(for: Self.self).object(forInfoDictionaryKey: "AgentRoomFixtureURL") as? String)
@@ -450,7 +482,8 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         let codeField = identified("room-login-code", in: app)
         wait(codeField)
         let verification: Code = try await read("code", at: endpoint)
-        paste(try XCTUnwrap(verification.code), into: codeField, in: app)
+        tap(codeField)
+        codeField.typeText(try XCTUnwrap(verification.code))
         tap(app.buttons["room-login-submit"])
         wait(tab("Chats", in: app))
     }
@@ -463,7 +496,9 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         let source = app.textFields["room-source-address"]
         tap(source)
         source.typeText(fixture.sourceOrigin)
-        paste(fixture.pairingCode, into: identified("room-source-code", in: app), in: app)
+        let pairingCode = identified("room-source-code", in: app)
+        tap(pairingCode)
+        pairingCode.typeText(fixture.pairingCode)
         tap(app.buttons["room-source-submit"])
         wait(identified("room-pair-workspace", in: app))
         tap(app.buttons["Done"].firstMatch)
