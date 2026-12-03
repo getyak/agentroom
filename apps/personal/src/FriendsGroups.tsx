@@ -1,3 +1,4 @@
+import { AccountDraftConflict, useAccountConversationDraft } from "./account-conversation-draft";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ArrowLeft, Bot, Link2, Plus, Send, Users } from "lucide-react";
 import { api, key, RequestError } from "./api";
@@ -117,7 +118,8 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, li
   const [shareLinkAgent, setShareLinkAgent] = useState("");
   const [copyNotice, setCopyNotice] = useState("");
   const [bindings, setBindings] = useState<{ contactId: string; agentId: string; pendingRemove: boolean }[]>([]);
-  const [draft, setDraft] = useState("");
+  const draftSync = useAccountConversationDraft(profile.code, `group/${groupId}`);
+  const { text: draft, edit: setDraft } = draftSync;
   const [replyTarget, setReplyTarget] = useState<FriendReplyTarget | null>(null);
   const [target, setTarget] = useState(requestedAgent || "");
   const [busy, setBusy] = useState(false);
@@ -203,11 +205,12 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, li
       pending.current = { text, target: destination, clientId: key(), replyTo };
     }
     const clientId = pending.current.clientId;
+    const draftGeneration = draftSync.generation();
     void run(async () => {
       await friendAction("group-send", { groupId, text, clientId,
         ...(destination && { targetAgentId: destination }), ...(replyTo && { replyTo, actorCode: profile.code }) });
       pending.current = null;
-      setDraft(current => current.trim() === text ? "" : current);
+      draftSync.clearSent(draftGeneration);
       setReplyTarget(current => current?.id === replyTo ? null : current);
       follow.current = true;
       await refresh();
@@ -312,6 +315,7 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, li
           </div>
         </div>) : <p className="friends-muted">还没有消息。</p>}
       </div>
+      <AccountDraftConflict draft={draftSync} />
       <form className="friends-field" onSubmit={send}>
         {linkedAgent && <small>消息和 Agent 回复将显示在「{view.room.title}」群聊。</small>}
         <label className="friends-field">发送给<select value={target} onChange={e => setTarget(e.target.value)} data-testid="friends-group-target">

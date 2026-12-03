@@ -2650,6 +2650,44 @@ final class RoomStore {
         return preferences[key] ?? .init(key: key, version: 0, pinned: false, archived: false, muted: nil)
     }
 
+    func draftAccess(in chat: RoomChat) -> RoomDraftAccess? {
+        guard contactState?.conversationDrafts == true, account != nil, organization(of: chat) != nil,
+              chats.contains(where: { $0.id == chat.id }) else { return nil }
+        return .init(chatID: chat.id, key: chat.preferenceKey, sessionID: accountSessionID)
+    }
+
+    func readDraft(_ access: RoomDraftAccess) async throws -> RoomAccountDraftValue {
+        try await requestDraft(access, pending: nil)
+    }
+
+    func writeDraft(_ draft: RoomAccountDraftValue, access: RoomDraftAccess) async throws -> RoomAccountDraftValue {
+        try await requestDraft(access, pending: draft)
+    }
+
+    private func requestDraft(_ access: RoomDraftAccess, pending: RoomAccountDraftValue?) async throws -> RoomAccountDraftValue {
+        struct Reply: Decodable {
+            struct Draft: Decodable {
+                let key: String
+                let version: Int
+                let text: String
+            }
+            let draft: Draft
+        }
+        guard let current = account, access.sessionID == accountSessionID,
+              let chat = chats.first(where: { $0.id == access.chatID }),
+              draftAccess(in: chat) == access, !Task.isCancelled else { throw CancellationError() }
+        let service = FriendsTransport(http: http, origin: current.origin)
+        var fields = ["actorCode": current.profile.code, "key": access.key]
+        if let pending { fields["text"] = pending.text }
+        let reply = try await service.action(Reply.self, pending == nil ? "conversation-draft" : "conversation-draft-set",
+            token: current.token, fields: fields, numbers: pending.map { ["version": $0.version] } ?? [:])
+        guard accountSessionID == access.sessionID, account?.token == current.token,
+              let currentChat = chats.first(where: { $0.id == access.chatID }),
+              draftAccess(in: currentChat) == access, reply.draft.key == access.key,
+              reply.draft.version >= 0, !Task.isCancelled else { throw CancellationError() }
+        return .init(version: reply.draft.version, text: reply.draft.text)
+    }
+
     func canMute(_ chat: RoomChat) -> Bool {
         supportsConversationMute && (chat.kind == .friend || chat.kind == .group)
     }

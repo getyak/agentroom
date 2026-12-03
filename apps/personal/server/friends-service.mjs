@@ -72,6 +72,8 @@ const actionFields = {
   react: ['code', 'actorCode', 'messageId', 'emoji', 'clientId'],
   'read-position': ['actorCode', 'code', 'groupId', 'messageId'],
   'conversation-preferences-set': ['actorCode', 'key', 'version', 'field', 'value'],
+  'conversation-draft': ['actorCode', 'key'],
+  'conversation-draft-set': ['actorCode', 'key', 'version', 'text'],
   'message-history': ['actorCode', 'code', 'groupId', 'beforeMessageId'],
   watch: ['revision'],
   follow: ['code', 'actorCode', 'following'],
@@ -296,6 +298,11 @@ class FriendDirectory {
         pinned INTEGER NOT NULL CHECK(pinned IN (0,1)),
         archived INTEGER NOT NULL CHECK(archived IN (0,1)),
         muted INTEGER NOT NULL DEFAULT 0 CHECK(muted IN (0,1)),
+        PRIMARY KEY(owner,key)
+      );
+      CREATE TABLE IF NOT EXISTS friend_conversation_drafts (
+        owner TEXT NOT NULL REFERENCES people(code) ON DELETE CASCADE,
+        key TEXT NOT NULL, version INTEGER NOT NULL, text TEXT NOT NULL,
         PRIMARY KEY(owner,key)
       );
       CREATE TABLE IF NOT EXISTS friend_message_reactions (
@@ -867,7 +874,7 @@ class FriendDirectory {
     }, messageId !== undefined);
   }
 
-  requireConversationPreferenceAccess(owner, key) {
+  requireConversationAccess(owner, key) {
     if (typeof key !== 'string' || !/^(?:(?:direct|group|shared)\/[A-Za-z0-9_-]{1,128}|workspace\/[A-Za-z0-9_-]{1,128}\/[A-Za-z0-9_-]{1,128})$/.test(key)) throw invalid();
     const [scope, id, threadId] = key.split('/');
     switch (scope) {
@@ -890,7 +897,7 @@ class FriendDirectory {
     const rows = this.db.prepare('SELECT key,version,pinned,archived,muted FROM friend_conversation_preferences WHERE owner=? ORDER BY key').all(owner);
     return rows.flatMap(({ key, version, pinned, archived, muted }) => {
       try {
-        this.requireConversationPreferenceAccess(owner, key);
+        this.requireConversationAccess(owner, key);
       } catch (error) {
         if (error instanceof APIError && [403, 404].includes(error.status)) return [];
         throw error;
@@ -907,7 +914,7 @@ class FriendDirectory {
   setConversationPreference(owner, { key, version, field, value }) {
     if (!Number.isSafeInteger(version) || version < 0 || !['pinned', 'archived', 'muted'].includes(field) || typeof value !== 'boolean') throw invalid();
     return this.transaction(() => {
-      this.requireConversationPreferenceAccess(owner, key);
+      this.requireConversationAccess(owner, key);
       const [scope, id] = key.split('/');
       if (field === 'muted' && !['direct', 'group'].includes(scope)) throw invalid();
       const current = this.db.prepare('SELECT version,pinned,archived,muted FROM friend_conversation_preferences WHERE owner=? AND key=?')
@@ -924,6 +931,29 @@ class FriendDirectory {
       if (field === 'muted' && value) this.mobilePush.discardConversation(owner, scope, id);
       this.bump(owner);
       return { preference, revision: this.revision(owner) };
+    });
+  }
+
+  conversationDraft(owner, key) {
+    this.requireConversationAccess(owner, key);
+    const draft = this.db.prepare('SELECT version,text FROM friend_conversation_drafts WHERE owner=? AND key=?').get(owner, key);
+    return { key, version: draft?.version ?? 0, text: draft?.text ?? '' };
+  }
+
+  setConversationDraft(owner, { key, version, text }) {
+    if (!Number.isSafeInteger(version) || version < 0 || typeof text !== 'string' ||
+        !text.isWellFormed() || text.includes('\0') || text.length > 10_000) throw invalid();
+    return this.transaction(() => {
+      const current = this.conversationDraft(owner, key);
+      if (current.text === text) return { draft: current };
+      if (current.version !== version) throw conflict();
+      const draft = { key, version: current.version + 1, text };
+      this.db.prepare(`
+        INSERT INTO friend_conversation_drafts(owner,key,version,text) VALUES (?,?,?,?)
+        ON CONFLICT(owner,key) DO UPDATE SET version=excluded.version,text=excluded.text
+      `).run(owner, key, draft.version, text);
+      this.bump(owner);
+      return { draft };
     });
   }
 
@@ -1470,7 +1500,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           requestActors: true,
           readPositions: true,
           friendInbox: directory.friendInbox(person.code),
-          conversationPreferences: directory.conversationPreferences(person.code), conversationMute: true,
+          conversationPreferences: directory.conversationPreferences(person.code), conversationMute: true, conversationDrafts: true,
           conversationPreferenceSources: directory.conversationPreferenceSources(person.code),
           ...(accountIdentity.browser && {
             boundSessionRevocation: true, receivedAgentResume: true, receivedAgentExcerpt: true,
@@ -1499,7 +1529,8 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       const emailDiscoveryAction = input.action === 'lookup-email' || input.action === 'set-email-discovery';
       const sessionAction = input.action === 'auth-sessions' || input.action === 'auth-revoke-session';
       const accountAction = emailDiscoveryAction || sessionAction || Object.hasOwn(diningActions, input.action) ||
-        ['contact-preferences-set', 'read-position', 'message-history', 'conversation-preferences-set', 'group-share-excerpt'].includes(input.action);
+        ['contact-preferences-set', 'read-position', 'message-history', 'conversation-preferences-set',
+          'conversation-draft', 'conversation-draft-set', 'group-share-excerpt'].includes(input.action);
       if (accountAction && !session) throw mustLogin();
       const actorPinned = accountAction ||
         (input.actorCode !== undefined && ['request', 'respond', 'group-answer', 'invite', 'auth-logout'].includes(input.action));
@@ -1610,7 +1641,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       const device = session?.device || digest(identity.token);
       if (input.action === 'group-work') checkRate(buckets, `group-worker:${code}:${device}`, 40);
       else if (input.action === 'watch') checkRate(buckets, `watch:${digest(identity.token)}`, 36);
-      else if (input.action === 'read-position' || input.action === 'message-history') {
+      else if (['read-position', 'message-history', 'conversation-draft', 'conversation-draft-set'].includes(input.action)) {
         checkRate(buckets, `${input.action}:${digest(identity.token)}`, 90);
       } else checkRate(buckets, `account:${code}`, 90);
       if (['request', 'join', 'lookup', 'invite'].includes(input.action)) checkRate(buckets, `contacts:${code}`, 20);
@@ -1618,6 +1649,8 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       switch (input.action) {
         case 'contact-preferences-set': result = directory.setContactPreferences(code, input); break;
         case 'conversation-preferences-set': result = directory.setConversationPreference(code, input); break;
+        case 'conversation-draft': result = { draft: directory.conversationDraft(code, input.key) }; break;
+        case 'conversation-draft-set': result = directory.setConversationDraft(code, input); break;
         case 'watch': {
           if (session) directory.touchProfile(code);
           const closed = new AbortController();

@@ -468,3 +468,7 @@
 "Chat access until %@" = "对话授权至 %@";
 "Visitor requests waiting: %lld" = "%lld 条访客申请待处理";
 "Jump to latest message" = "回到最新消息";
+
+"The draft changed on another device." = "另一台设备也编辑了草稿。";
+"Keep this draft" = "保留这里的草稿";
+"Use the other draft" = "使用另一台设备的草稿";

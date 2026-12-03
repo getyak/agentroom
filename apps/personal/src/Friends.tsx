@@ -1,3 +1,4 @@
+import { AccountDraftConflict, useAccountConversationDraft } from "./account-conversation-draft";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import { ArrowLeft, Check, ImagePlus, Link2, RefreshCw, Send, UserPlus } from "lucide-react";
 import { api, key, RequestError } from "./api";
@@ -71,6 +72,7 @@ export type FriendsState = {
   friendInbox?: { direct: { code: string; lastMessageAt: number; unread: boolean }[]; groupUnread: string[] };
   conversationPreferences?: ConversationPreference[];
   conversationMute?: boolean;
+  conversationDrafts?: boolean;
   conversationPreferenceSources?: string[];
   receivedConversations?: ReceivedAgentPage;
   receivedAgentResume?: true;
@@ -188,7 +190,8 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
   media?: FriendChatMedia;
   contact?: { hidden: boolean; open: () => void; buttonRef: RefObject<HTMLButtonElement | null> };
 }) {
-  const [draft, setDraft] = useState(handoff?.text ?? "");
+  const draftSync = useAccountConversationDraft(profile.code, handoff ? undefined : `direct/${friend.code}`, handoff?.text);
+  const { text: draft, edit: setDraft } = draftSync;
   const [replyTarget, setReplyTarget] = useState<FriendReplyTarget | null>(null);
   const [image, setImage] = useState<string>();
   const [imageEligible, setImageEligible] = useState(false);
@@ -296,6 +299,7 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
       pending.current = { text, clientId: handoffId ?? key(), replyTo, image };
     }
     const clientId = pending.current.clientId;
+    const draftGeneration = draftSync.generation();
     sending.current = true;
     setBusy(true);
     setError("");
@@ -321,7 +325,7 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
       follow.current = true;
       if (list.current) list.current.scrollTop = list.current.scrollHeight;
       history.append(message);
-      setDraft(current => current.trim() === text ? "" : current);
+      draftSync.clearSent(draftGeneration);
       setReplyTarget(current => current?.id === replyTo ? null : current);
       if (image) setImage(undefined);
       pending.current = null;
@@ -394,6 +398,7 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
     }} />}
     {preparingImage && <p role="status" className="friends-muted">正在准备图片…</p>}
     {imageUnavailable && media && <p role="status" className="friends-muted">当前服务暂停了图片发送。可保留图片，或移除图片后发送文字。</p>}
+    <AccountDraftConflict draft={draftSync} />
     <form ref={composerForm} className="friends-row" onSubmit={send}>
       <textarea ref={composerInput} aria-label="给好友的消息" onKeyDown={submitComposerOnEnter} data-testid="friends-message-input" placeholder="输入消息" rows={2} maxLength={4000} value={draft} onChange={event => setDraft(event.target.value)} readOnly={lockedDraft} />
       {canSendImage && <label className="friends-button friends-image-picker">

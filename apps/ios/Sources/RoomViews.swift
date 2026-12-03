@@ -11,7 +11,7 @@ struct RoomRootView: View {
     @State private var approvalPath: [RoomApproval] = []
     @State private var friendPath: [RoomWorkspaceDestination] = []
     @State private var openedChats: [String: RoomChat] = [:]
-    @State private var drafts: [String: String] = [:]
+    @State private var drafts = RoomDraftEditor()
     @State private var agentExcerptDraft: RoomAgentExcerptDraft?
     @State private var matrix = RoomMatrixTransport()
 
@@ -40,7 +40,7 @@ struct RoomRootView: View {
             approvalPath.removeAll()
             friendPath.removeAll()
             openedChats.removeAll()
-            drafts.removeAll()
+            drafts.reset()
             agentExcerptDraft = nil
             tab = .chats
         }
@@ -187,6 +187,9 @@ struct RoomRootView: View {
             if let chat = chatForDestination(id) {
                 let contact = RoomContactRoute(code: id, sessionID: store.accountSessionID)
                 let excerpt = agentExcerptDraft.flatMap { $0.route.target.chatID == id ? $0.route : nil }
+                let draftAccess = excerpt == nil ? store.draftAccess(in: chat) : nil
+                let activeDraft = isActive && scenePhase == .active ? draftAccess : nil
+                let draftRefresh = DraftRefresh(access: activeDraft, revision: store.friendsTimelineGeneration)
                 RoomChatView(store: store, chat: chat, isActiveChat: isActive,
                              allowReadObservation: isActive && sheet == nil && store.errorMessage == nil,
                              excerpt: excerpt,
@@ -196,7 +199,7 @@ struct RoomRootView: View {
                                        route.origin.chatID == id, store.isCurrentAgentExcerptRoute(route),
                                        chatForDestination(route.target.chatID) != nil,
                                        let prepared = RoomAgentExcerptDraft(route: route, excerpt: text,
-                                           previousDraft: drafts[route.target.chatID] ?? "") else { return false }
+                                           previousDraft: drafts.draft(for: route.target.chatID).text) else { return false }
                                  agentExcerptDraft = prepared
                                  path.wrappedValue.append(.chat(route.target.chatID))
                                  return true
@@ -205,7 +208,11 @@ struct RoomRootView: View {
                                  tab == owner && path.wrappedValue.last == destination && isExcerptVisible(route)
                              },
                              clearExcerpt: clearExcerptDraft,
+                             draftActions: drafts.actions(for: id, access: draftAccess, store: store),
                              draft: draftBinding(for: id, excerpt: excerpt))
+                    .task(id: draftRefresh) {
+                        if let activeDraft { drafts.refresh(activeDraft, store: store) }
+                    }
                     .toolbar {
                         if chat.kind == .friend, store.contactProfile(for: contact)?.relationship.canMessage == true {
                             ToolbarItem(placement: .topBarTrailing) {
@@ -278,18 +285,25 @@ struct RoomRootView: View {
             sheet == nil && scenePhase == .active && store.isCurrentAgentExcerptRoute(route)
     }
 
+    private struct DraftRefresh: Hashable {
+        let access: RoomDraftAccess?
+        let revision: Int
+    }
+
     private func draftBinding(for id: String, excerpt: RoomAgentExcerptRoute?) -> Binding<String> {
         Binding(
             get: {
                 guard let excerpt else {
-                    return agentExcerptDraft?.route.target.chatID == id ? "" : drafts[id] ?? ""
+                    return agentExcerptDraft?.route.target.chatID == id ? "" : drafts.draft(for: id).text
                 }
                 guard isExcerptVisible(excerpt) else { return "" }
                 return agentExcerptDraft?.text ?? ""
             },
             set: { value in
                 guard let excerpt else {
-                    if agentExcerptDraft?.route.target.chatID != id { drafts[id] = value }
+                    if agentExcerptDraft?.route.target.chatID != id {
+                        drafts.edit(value, chatID: id, access: chatForDestination(id).flatMap { store.draftAccess(in: $0) }, store: store)
+                    }
                     return
                 }
                 guard isExcerptVisible(excerpt) else { return }
