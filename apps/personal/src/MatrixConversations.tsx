@@ -39,7 +39,7 @@ export function useMatrix(bridge?: PersonalDesktopBridge) {
     const epoch = identityEpoch.current;
     const result = await bridge.matrix(command);
     if (epoch !== identityEpoch.current) throw new Error("AgentRoom 账号已变化，请重试");
-    if (command.action === "media-preview" || command.action === "media-save") return result;
+    if (command.action === "media-preview" || command.action === "media-save" || result.ownAgentSendRejection) return result;
     publish(result);
     if (!result.account) setAgentApprovals(undefined);
     else if (result.agentApprovals) setAgentApprovals({ mxid: result.account.mxid, rows: result.agentApprovals });
