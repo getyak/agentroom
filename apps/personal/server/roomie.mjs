@@ -1,5 +1,5 @@
 import { APIError, id, now, digest } from './store.mjs';
-import { resolveExecution } from './agent-profiles.mjs';
+import { configurationFromTestedExecution, resolveExecution } from './agent-profiles.mjs';
 import { agentBindingIdentity } from './agent-binding-identity.mjs';
 import { createRoomieExecutor } from './roomie-executor.mjs';
 import { RoomieContext, roomieFingerprint } from './roomie-context.mjs';
@@ -79,7 +79,7 @@ export class Roomie {
   thread.purpose='agent_onboarding';thread.roomieJobId=job.id;this.store.put('thread',thread);this.store.put('roomie_job',job);
   if(body.observation){this.save({observationJobId:job.id});return {id:job.id,threadId:job.threadId,status:job.status};}
   this.save({currentJobId:job.id,topic:goal,agentId:agent.id,guideOnly:false});
-  if(body.text&&body.recordGoal!==false)this.say(goal,'user');this.say(`我会用 ${agent.name} 的 ${executionSnapshot.model} 测试连接，再根据你这次的目标推荐伙伴。只参考你填写的目标与已有联系人、群名称。`);return {id:job.id,threadId:job.threadId,status:job.status};
+  if(body.text&&body.recordGoal!==false)this.say(goal,'user');this.say(`我会用 ${agent.name} 的 ${executionSnapshot.model || '默认模型'} 测试连接，再根据你这次的目标推荐伙伴。只参考你填写的目标与已有联系人、群名称。`);return {id:job.id,threadId:job.threadId,status:job.status};
  }
  selectBackend(body,detected) {
   this.ensure();
@@ -162,9 +162,19 @@ export class Roomie {
    const parsed=this.validate(parse(result.markdown),job);
    check();
    if(await this.identity(job.agentId)!==job.bindingFingerprint)fail('认证或传输配置已经变化，请重新测试','binding_changed',409);
-   if(this.options.discover){const latest=await this.options.discover();const selected=latest.agents.find(a=>a.id===job.agentId);if(selected?.profile?.version!==job.profileVersion||selected.auth?.status!=='configured')fail('助手配置已经变化，请重新测试','configuration_changed',409);check();}
+   if(this.options.discover){
+    const latest=await this.options.discover(), selected=latest.agents.find(a=>a.id===job.agentId);
+    if(selected?.profile?.version!==job.profileVersion||selected.auth?.status!=='configured')fail('助手配置已经变化，请重新测试','configuration_changed',409);
+    if(job.agentId==='codex'){
+     const tested=job.executionSnapshot;
+     let next;
+     try{next=resolveExecution(selected.profile,configurationFromTestedExecution(tested));}catch{/* Configured selection is no longer available. */}
+     if(!next||next.provider!==tested.provider||next.model!==tested.model||next.thinking!==tested.thinking)fail('助手配置已经变化，请重新测试','configuration_changed',409);
+    }
+    check();
+   }
    this.store.transaction(()=>{
-    const current=this.store.require('contact',this.contactId);if(!current.binding)this.store.put('contact',{...current,binding:{type:'local',localAgentId:job.agentId},configuration:{modelMode:'fixed',provider:job.executionSnapshot.provider,model:job.executionSnapshot.model,thinking:job.executionSnapshot.thinking||'follow'},version:current.version+1,availability:'ready'});
+    const current=this.store.require('contact',this.contactId);if(!current.binding)this.store.put('contact',{...current,binding:{type:'local',localAgentId:job.agentId},configuration:configurationFromTestedExecution(job.executionSnapshot),version:current.version+1,availability:'ready'});
     if(job.autoAdd){this.messenger.addLocalAgents({agentIds:[job.agentId]},{agents:[{id:job.agentId,installed:true,execution:{supported:true},auth:{status:'configured'}}]});const peer=this.store.require('contact',`agent_${job.agentId}`);this.store.put('contact',{...peer,...this.projectGrant(['self',peer.id],job),resourceLinkIds:this.settings().linkIds||[]});}
     this.update(job.id,{status:'completed',...parsed,source:'model',completedAt:now()});
     this.say(`${job.autoAdd?'助手已经添加，连接测试通过。':'连接测试通过。'}${parsed.reply}`);

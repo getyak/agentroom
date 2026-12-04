@@ -90,6 +90,7 @@ export function ContactEditor({ contact, contacts, initialKind = "agent", onClos
           <p className="im-field-hint" data-testid="im-contact-chat-backend-hint">{chatBackend ? "这位本机助手负责对话与规划，原工具连接保持不变。工具操作仍需逐项确认。" : "这是工具连接。选择聊天助手并保存后，才能发送新消息。可以先保存联系人，稍后补齐。"}</p>
         </>}
       </>}
+      {kind === "agent" && (!isToolConnection || selectedChatBackend) && <AgentOptions profile={effectiveBackend?.profile} value={configuration} onChange={setConfiguration} refreshing={refreshing} onRefresh={() => void refreshProfile()} />}
       <div className="im-identity-preview"><Avatar contact={{ name: name || "A", color, kind, icon, avatar, binding: selectedBackend?.binding || null, avatarAgent: selectedBackend?.avatarAgent, avatarService: selectedBackend?.avatarService, avatarDataUrl: selectedBackend?.avatarDataUrl }} size="large" /><span>{name || "新的联系人"}<small>@{handle}</small></span></div>
       <label>显示名称<input autoFocus required maxLength={80} value={name} onChange={e => setName(e.target.value)} data-testid="im-contact-name" /></label>
       {contact?.sourceName && <details className="im-contact-source" data-testid="im-contact-name-source"><summary>原服务名称</summary><p>{contact.sourceName}</p>{suggestedName !== name && <button type="button" className="im-text-button" data-testid="im-contact-name-suggestion" onClick={() => setName(suggestedName)}>使用建议短名：{suggestedName}</button>}</details>}
@@ -108,11 +109,10 @@ export function ContactEditor({ contact, contacts, initialKind = "agent", onClos
       {(!avatar || kind === "human") && <div className="im-avatar-picker" aria-label="联系人图标">{Object.entries(avatarIcons).map(([id, Icon]) => <button key={id} type="button" aria-label={avatarLabels[id]} title={avatarLabels[id]} aria-pressed={icon === id} data-testid={`im-avatar-icon-${id}`} onClick={() => { setIcon(id); setAvatar(null); }}>{id === "auto" ? <Avatar contact={{ name: name || "A", color, kind, binding: selectedBackend?.binding || null, avatarService: selectedBackend?.avatarService, avatarDataUrl: selectedBackend?.avatarDataUrl }} size="small" /> : <Icon size={20} />}</button>)}</div>}
       {(!avatar || kind === "human") && !(contact?.followsDeviceAvatar && icon === "auto") && <div className="im-colors" aria-label="头像颜色">{["blue", "violet", "teal", "orange", "rose"].map(c => <button className={`im-color ${c}`} type="button" key={c} aria-label={`${c}头像`} aria-pressed={color === c} onClick={() => setColor(c)}>{color === c && <Check size={15} />}</button>)}</div>}
       </div></details>
-      <details className="im-contact-disclosure" open={Boolean(contact?.configurationError) || undefined}><summary data-testid="im-contact-advanced">{kind === "agent" ? "模型与更多设置" : "更多资料"}</summary><div className="im-contact-disclosure-body">
+      <details className="im-contact-disclosure"><summary data-testid="im-contact-advanced">更多资料</summary><div className="im-contact-disclosure-body">
       <label>用户名<span className="im-field-hint">群聊中通过 @{handle} 提及</span><input required pattern="[a-z](?:[a-z0-9_]|-){1,31}" maxLength={32} value={handle} onChange={e => setHandle(e.target.value.toLowerCase())} data-testid="im-contact-handle" /></label>
       <label>简介<input maxLength={300} placeholder="一句话介绍这位联系人" value={description} onChange={e => setDescription(e.target.value)} data-testid="im-contact-description" /></label>
       {kind === "agent" && <>
-        {(!isToolConnection || selectedChatBackend) && <AgentOptions profile={effectiveBackend?.profile} value={configuration} onChange={setConfiguration} refreshing={refreshing} onRefresh={() => void refreshProfile()} />}
         {effectiveBackend?.binding?.type === "local" && effectiveBackend.binding.localAgentId === "pi" && <div className="im-identity-import"><button type="button" className="im-text-button" disabled={refreshing || Boolean(instructions.trim())} data-testid="im-extract-identity" onClick={() => void extractIdentity()}>从 Pi 提取已保存的身份</button><p className="im-field-hint">{identityNotice || "读取 Pi 的全局身份文件，填入下方供你检查。已有身份请先清空，避免覆盖。"}</p></div>}
       </>}
       </div></details>

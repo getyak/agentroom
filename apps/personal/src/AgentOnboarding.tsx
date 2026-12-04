@@ -83,7 +83,7 @@ export function AgentOnboarding({ contacts, onClose, onAdopted, onRefresh }: { c
       </>}
       {job && <section className="im-onboarding-result" data-testid="im-onboarding-result">
         <div className="im-onboarding-status" role="status" aria-live="polite">{active ? <Loader2 size={18} className="working" /> : job.probe.status === "passed" ? <Check size={18} /> : null}<strong data-testid="im-onboarding-status">{job.cancelPending ? "正在确认助手停止" : labels[job.status]}</strong></div>
-        <p className="im-field-hint">{job.executionSnapshot.model} · {job.executionSnapshot.thinking || "默认深度"}{job.probe.status === "passed" ? " · 实际运行测试已通过" : " · 安装和登录状态不代表运行测试通过"}</p>
+        <p className="im-field-hint">{job.executionSnapshot.model || "默认模型"} · {job.executionSnapshot.thinking || "默认深度"}{job.probe.status === "passed" ? " · 实际运行测试已通过" : " · 安装和登录状态不代表运行测试通过"}</p>
         {active && <button className="im-text-button" data-testid="im-onboarding-cancel" disabled={Boolean(busy) || job.cancelPending} onClick={() => { setBusy("cancel"); void api<OnboardingJob>(`/agent-onboarding/${job.id}/cancel`, { clientId: key() }).then(setJob).catch(e => setError(String(e))).finally(() => setBusy("")); }}>停止这次准备</button>}
         {job.error && <p className="im-error" role="alert">{job.error}</p>}
         {job.habits.length > 0 && <details><summary>从已有资料推测的习惯</summary>{job.habits.map((h, i) => <div key={i}><p>推断：{h.text}</p>{sourceList(h.sourceIds)}</div>)}</details>}

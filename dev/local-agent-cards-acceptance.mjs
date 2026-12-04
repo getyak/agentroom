@@ -189,8 +189,7 @@ try {
   await expect(page.getByTestId('im-contact-editor')).toBeVisible();
   await page.getByTestId('im-contact-handle').fill('synthetic-partner');
   await page.getByTestId('im-contact-description').fill('合成简介');
-  await page.getByTestId('im-model-options-toggle').click();
-  await page.getByTestId('im-model-policy').selectOption('fixed');
+  await page.getByTestId('im-model-select').selectOption('fixed');
   await page.getByTestId('im-model-name').fill('');
   await page.getByTestId('im-contact-advanced').click();
   await page.getByTestId('im-contact-save').click();

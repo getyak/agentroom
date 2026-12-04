@@ -7,7 +7,7 @@ import { agentBindingIdentity } from './agent-binding-identity.mjs';
 import { digest } from './store.mjs';
 import { executeACP } from './acp-client.mjs';
 import { StringDecoder } from 'node:string_decoder';
-import { piThinkingLevels, readAgentProfile, resolveExecution } from './agent-profiles.mjs';
+import { piThinkingLevels, readAgentProfile, resolveExecution, withCodexModelCatalog } from './agent-profiles.mjs';
 import { codexQuota, codexUsageDays } from './agent-info.mjs';
 import { spawn as nativeSpawn } from 'node:child_process';
 import { access, stat, readFile, realpath } from 'node:fs/promises';
@@ -76,6 +76,7 @@ function options(deps) {
   return { ...deps, spawn: deps.spawn || nativeSpawn, env: deps.env || process.env, home: deps.home ?? homedir(),
     now: deps.now || Date.now,
     probeTimeoutMs: limit(deps.probeTimeoutMs, 5000, 10_000),
+    modelCatalogTimeoutMs: limit(deps.probeTimeoutMs, 8_000, 10_000),
     accountProbeTimeoutMs: limit(deps.probeTimeoutMs, 12_000, 15_000),
     mcpInventoryTimeoutMs: limit(deps.mcpInventoryTimeoutMs, 10_000, 10_000),
     executionTimeoutMs: limit(deps.executionTimeoutMs, 300_000, 600_000),
@@ -332,6 +333,45 @@ export async function readLocalCodexUsage({ deps: injected = {}, runtime, expect
 
 const caches = new WeakMap();
 const quotaCaches = new WeakMap();
+const codexModelCaches = new WeakMap();
+async function codexModelProfile(profile, command, deps, credential, refresh) {
+  if (!profile.defaults.provider) return profile;
+  let cache = codexModelCaches.get(deps.spawn);
+  if (!cache) { cache = new Map(); codexModelCaches.set(deps.spawn, cache); }
+  const key = JSON.stringify([command, deps.home, deps.env.CODEX_HOME || '', credential, profile.version]);
+  const previous = cache.get(key);
+  if (previous?.pending) return previous.pending;
+  if (!refresh && previous?.expires > deps.now()) return previous.value;
+  const entry = {};
+  entry.pending = (async () => {
+    let data;
+    try {
+      const result = await run(command, ['app-server'], { ...deps, probeTimeoutMs: deps.modelCatalogTimeoutMs, maxProbeBytes: 262_144 }, { probe: true, cwd: deps.home, dialogue: {
+        initial: { id: 'agentroom-init', method: 'initialize', params: { clientInfo: { name: 'agentroom', version: '1' }, capabilities: null } },
+        receive(message, send) {
+          if (message.id === 'agentroom-init') {
+            if (!message.result) return true;
+            send({ method: 'initialized' });
+            send({ id: 'agentroom-models', method: 'model/list', params: { limit: 100, includeHidden: false, modelProvider: profile.defaults.provider } });
+          }
+          if (message.id !== 'agentroom-models') return false;
+          data = message.result?.data;
+          return true;
+        },
+      } });
+      if (result.code === 0 && Array.isArray(data) && credential === await codexCredential(deps)) return withCodexModelCatalog(profile, data);
+    } catch { /* A missing catalog leaves the CLI defaults and manual model picker available. */ }
+    if (previous?.value && credential === await codexCredential(deps)) return previous.value;
+    return profile;
+  })();
+  cache.set(key, entry);
+  entry.value = await entry.pending;
+  entry.pending = null;
+  entry.expires = deps.now() + (entry.value.models.length ? 30 * 60_000 : 60_000);
+  if (cache.size > 16) for (const [oldKey, item] of cache) if (oldKey !== key && !item.pending) { cache.delete(oldKey); break; }
+  return entry.value;
+}
+
 async function accountQuota(agent, command, profile, auth, deps, credential, force) {
   if (auth.status !== 'configured') return { status: 'unavailable', reason: 'login_required' };
   if (agent.id !== 'codex') return { status: 'unavailable', reason: 'not_supported' };
@@ -370,11 +410,12 @@ export async function discoverLocalAgents({ force = false, forceQuota = false, d
     Promise.all(CATALOG.map(agent => readAgentProfile(agent.id, deps))),
     codexCredential(deps),
   ]);
-  const key = JSON.stringify([profiles.map(profile => profile.version), credential, deps.home, deps.env.PATH || '', LOCAL_AGENT_IDS.map((id) => deps.commands?.[id] ?? null)]);
+  const key = JSON.stringify([profiles.map(profile => profile.version), credential, deps.home, deps.env.CODEX_HOME || '', deps.env.PATH || '', LOCAL_AGENT_IDS.map((id) => deps.commands?.[id] ?? null)]);
   const previous = cache.get(key);
+  // An explicit refresh should not hold up chats with a still-fresh inventory.
+  if (!force && previous?.value && previous.expires > deps.now()) return structuredClone(previous.value);
   if (!force && previous?.pending) return structuredClone(await previous.pending);
-  if (!force && previous && previous.expires > deps.now()) return structuredClone(previous.value);
-  const entry = {};
+  const entry = { value: previous?.value, expires: previous?.expires };
   cache.set(key, entry);
   const pending = (async () => {
     const agents = Array(CATALOG.length); let cursor = 0;
@@ -383,8 +424,9 @@ export async function discoverLocalAgents({ force = false, forceQuota = false, d
         const index = cursor++, agent = CATALOG[index], command = await executableFor(agent, deps);
         const version = command ? await probe(command, ['--version'], deps) : null;
         const auth = command ? await authentication(agent, command, deps) : { status: 'required' };
-        const profile = profiles[index];
+        let profile = profiles[index];
         if (agent.id === 'pi' && command) { profile.models = deps.piModels || []; profile.providers = [...new Set(profile.models.map(model => model.provider))]; }
+        if (agent.id === 'codex' && command && auth.status === 'configured') profile = await codexModelProfile(profile, command, deps, credential, forceQuota);
         const quota = command ? await accountQuota(agent, command, profile, auth, deps, credential, forceQuota) : { status: 'unavailable', reason: 'login_required' };
         agents[index] = { ...agent, profile, quota, installed: Boolean(command), version: version?.code === 0 ? versionOf(version.stdout + version.stderr) : null,
           auth,
@@ -557,6 +599,9 @@ export async function executeLocalAgent({ id, prompt, mediaFiles = [], workspace
   if (isolateUserContext && id === 'codex' && ((!toolSession && deviceAccess !== 'chat') || executionSnapshot?.provider !== 'openai' || profile.guestCompatible === false)) throw new LocalAgentError('guest_configuration_unsupported');
   if (id === 'pi') { profile.models = deps.piModels || []; profile.providers = [...new Set(profile.models.map(model => model.provider))]; }
   let selection = executionSnapshot;
+  if (id === 'codex' && !selection) {
+    try { selection = resolveExecution(profile); } catch { throw new LocalAgentError('model_unavailable'); }
+  }
   if (id === 'pi') {
     try { selection = resolveExecution(profile, selection ? { modelMode: 'fixed', provider: selection.provider, model: selection.model, thinking: selection.thinking || 'follow' } : {}); } catch { throw new LocalAgentError('model_unavailable'); }
   }

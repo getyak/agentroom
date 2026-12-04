@@ -117,11 +117,11 @@ test('local direct text receipts commit atomically and stay out of stored messag
   assert.equal((await f.api(`/threads/${archive.id}`)).body.localTextSendClientIds, undefined);
 });
 
-test('Codex presence requires a usable contact model and thinking configuration', async t => {
+test('Codex presence accepts the CLI default and requires usable provider and thinking settings', async t => {
   const codex = detected.agents[0];
   const profile = {
-    agentId: codex.id, defaults: { provider: 'openai', model: null, thinking: null },
-    models: [], providers: ['openai'], thinkingLevels: ['medium'], version: 'fixture',
+    agentId: codex.id, defaults: { provider: null, model: null, thinking: null },
+    models: [], providers: ['openai'], thinkingLevels: ['low'], version: 'fixture',
   };
   const f = await fixture(t, { ...detected, agents: [{ ...codex, profile }] });
   const modelMissing = (await f.api('/contacts/agent_codex')).body;
@@ -130,19 +130,21 @@ test('Codex presence requires a usable contact model and thinking configuration'
   assert.equal(modelMissing.presence.state, 'attention');
   assert.equal(modelMissing.presence.reason, modelMissing.configurationError);
 
-  profile.defaults.model = 'fixture-model';
+  profile.defaults.provider = 'openai';
   f.store.put('contact', { ...f.store.require('contact', 'agent_codex'), profile });
   const thinkingMissing = (await f.api('/contacts/agent_codex')).body;
   assert.equal(thinkingMissing.availability, 'configuration_required');
   assert.match(thinkingMissing.configurationError, /默认思考深度/);
   assert.equal(thinkingMissing.presence.state, 'attention');
 
-  profile.defaults.thinking = 'medium';
+  profile.defaults.thinking = 'low';
   f.store.put('contact', { ...f.store.require('contact', 'agent_codex'), profile });
   const ready = (await f.api('/contacts/agent_codex')).body;
   assert.equal(ready.availability, 'ready');
   assert.equal(ready.presence.state, 'online');
   assert.equal(ready.configurationError, '');
+  assert.equal(ready.execution.model, null);
+  assert.equal(ready.execution.thinking, 'low');
 });
 
 test('quick add adopts stable contacts once, preserving edits and adoption across restart', async t => {

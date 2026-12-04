@@ -5,13 +5,15 @@ import { createHash } from 'node:crypto';
 import { watch } from 'node:fs';
 
 export const THINKING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+const CODEX_THINKING_LEVELS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
+const CLAUDE_THINKING_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
 export const piThinkingLevels = model => !model.reasoning ? ['off'] : THINKING_LEVELS.filter(level => model.thinkingLevelMap?.[level] !== null && (!['xhigh', 'max'].includes(level) || model.thinkingLevelMap?.[level] !== undefined));
 const modelId = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:/@+-]{0,159}$/.test(value);
 const providerId = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$/.test(value);
 export function validateConfiguration(value = {}) {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !['modelMode', 'provider', 'model', 'thinking'].includes(key))) throw new Error('联系人配置包含不支持的选项');
   const modelMode = value.modelMode || 'follow', thinking = value.thinking || 'follow';
-  if (!['follow', 'fixed'].includes(modelMode) || !['follow', ...THINKING_LEVELS].includes(thinking)) throw new Error('请选择支持的模型与思考配置');
+  if (!['follow', 'fixed'].includes(modelMode) || !['follow', ...THINKING_LEVELS, 'none', 'ultra'].includes(thinking)) throw new Error('请选择支持的模型与思考配置');
   if (modelMode === 'fixed' && (!modelId(value.model) || !providerId(value.provider))) throw new Error('请填写有效的模型与提供商');
   return { modelMode, thinking, ...(modelMode === 'fixed' ? { provider: value.provider, model: value.model } : {}) };
 }
@@ -63,7 +65,7 @@ export async function readAgentProfile(agentId, { home = homedir(), env = proces
     if (authStore && authStore !== 'file') guestCompatible = false;
     const fields = body => {
       const result = {};
-      for (const match of body.matchAll(/^\s*(model|model_provider|model_reasoning_effort|profile)\s*=\s*(["'])(.*?)\2\s*(?:#.*)?$/gm)) result[match[1]] = match[3];
+      for (const match of body.matchAll(/^\s*(model|model_provider|profile)\s*=\s*(["'])(.*?)\2\s*(?:#.*)?$/gm)) result[match[1]] = match[3];
       return result;
     };
     const sections = text.split(/^\s*\[([^\]]+)\]\s*(?:#.*)?$/m);
@@ -81,16 +83,42 @@ export async function readAgentProfile(agentId, { home = homedir(), env = proces
         }
       }
     }
-    defaults = { provider: unresolvedProfile ? null : providerId(values.model_provider) ? values.model_provider : 'openai', model: unresolvedProfile ? null : safeModel(values.model), thinking: unresolvedProfile ? null : THINKING_LEVELS.includes(values.model_reasoning_effort) ? values.model_reasoning_effort : null };
+    defaults = { provider: unresolvedProfile ? null : providerId(values.model_provider) ? values.model_provider : 'openai', model: unresolvedProfile ? null : safeModel(values.model), thinking: 'low' };
     providers = [...new Set([defaults.provider || 'openai', ...[...text.matchAll(/^\s*\[model_providers\.([A-Za-z0-9_.-]+)\]/gm)].map(m => m[1])])];
-    thinkingLevels = ['minimal', 'low', 'medium', 'high', 'xhigh']; description = 'Codex 的独立聊天身份';
+    thinkingLevels = CODEX_THINKING_LEVELS; description = 'Codex 的独立聊天身份';
   } else if (agentId === 'claude') {
     const settings = json(await boundedFile(join(env.CLAUDE_CONFIG_DIR || join(home, '.claude'), 'settings.json')));
-    defaults = { provider: 'anthropic', model: safeModel(env.ANTHROPIC_MODEL || settings.env?.ANTHROPIC_MODEL || settings.model), thinking: ['low', 'medium', 'high', 'max'].includes(settings.effortLevel) ? settings.effortLevel : null };
-    thinkingLevels = ['low', 'medium', 'high', 'max']; providers = ['anthropic']; description = 'Claude Code 的独立聊天身份';
+    defaults = { provider: 'anthropic', model: safeModel(env.ANTHROPIC_MODEL || settings.env?.ANTHROPIC_MODEL || settings.model), thinking: CLAUDE_THINKING_LEVELS.includes(settings.effortLevel) ? settings.effortLevel : null };
+    models = ['Sonnet', 'Opus', 'Haiku'].map(name => ({ provider: 'anthropic', id: name.toLowerCase(), name, reasoning: true }));
+    thinkingLevels = CLAUDE_THINKING_LEVELS; providers = ['anthropic']; description = 'Claude Code 的独立聊天身份';
   }
   const profile = { agentId, defaults, models, providers, thinkingLevels, modelThinkingLevels, description, source, ...(guestCompatible === undefined ? {} : { guestCompatible }) };
   return { ...profile, version: hash(profile) };
+}
+
+// The CLI supplies the provider's model list. Keep only picker metadata.
+export function withCodexModelCatalog(profile, data) {
+  if (!Array.isArray(data) || !profile.defaults.provider) return profile;
+  const provider = profile.defaults.provider;
+  const models = [], modelThinkingLevels = {};
+  let defaultModel = profile.defaults.model;
+  const seen = new Set();
+  for (const item of data.slice(0, 100)) {
+    const id = safeModel(item?.model);
+    if (!id || item.hidden || seen.has(id)) continue;
+    seen.add(id);
+    const advertised = Array.isArray(item.supportedReasoningEfforts) ? item.supportedReasoningEfforts : [];
+    const thinkingLevels = CODEX_THINKING_LEVELS.filter(level => advertised.some(option => option?.reasoningEffort === level));
+    const name = typeof item.displayName === 'string' ? item.displayName.slice(0, 100).trim() || id : id;
+    models.push({ provider, id, name, reasoning: true, ...(thinkingLevels.length ? { thinkingLevels } : {}) });
+    if (thinkingLevels.length) modelThinkingLevels[`${provider}/${id}`] = thinkingLevels[0];
+    if (!defaultModel && item.isDefault === true) defaultModel = id;
+  }
+  if (!models.length) return profile;
+  const defaults = { ...profile.defaults, model: defaultModel, thinking: modelThinkingLevels[`${provider}/${defaultModel}`] || profile.defaults.thinking };
+  // The execution snapshot already records the chosen model and effort.
+  // Catalog updates alone must not invalidate an existing Agent binding.
+  return { ...profile, models, defaults, modelThinkingLevels };
 }
 
 export function resolveExecution(profile, input = {}) {
@@ -101,11 +129,12 @@ export function resolveExecution(profile, input = {}) {
   }
   const provider = config.modelMode === 'fixed' ? config.provider : profile.defaults.provider;
   const model = config.modelMode === 'fixed' ? config.model : profile.defaults.model;
-  if (profile.agentId === 'codex' && (!provider || !model)) throw new Error('无法确认本机默认模型，请为联系人单独选择模型后再发送');
+  if (profile.agentId === 'codex' && (!provider || (!model && provider !== 'openai'))) throw new Error('无法确认本机默认模型，请为联系人单独选择模型后再发送');
   const selected = profile.models.find(item => item.provider === provider && item.id === model);
   if (profile.agentId === 'pi' && (!provider || !model || !selected)) throw new Error('当前 Pi 模型不可用，请重新读取本机配置或选择一个可用模型');
   if (config.modelMode === 'fixed' && profile.providers.length && !profile.providers.includes(provider)) throw new Error('这个提供商不在本机模型配置中');
-  let thinking = config.thinking === 'follow' ? profile.modelThinkingLevels?.[`${provider}/${model}`] || profile.defaults.thinking : config.thinking;
+  const defaultThinking = profile.agentId === 'codex' && (model !== profile.defaults.model || provider !== profile.defaults.provider) ? 'low' : profile.defaults.thinking;
+  let thinking = config.thinking === 'follow' ? profile.modelThinkingLevels?.[`${provider}/${model}`] || defaultThinking : config.thinking;
   if (selected?.reasoning === false) {
     if (config.thinking !== 'follow' && config.thinking !== 'off') throw new Error('当前模型不支持思考等级，请选择关闭或跟随模型');
     thinking = 'off';
@@ -113,6 +142,14 @@ export function resolveExecution(profile, input = {}) {
   if (profile.agentId === 'codex' && !thinking) throw new Error('无法确认默认思考深度，请在联系人配置中选择深度后再发送');
   if (thinking && !(selected?.thinkingLevels || profile.thinkingLevels).includes(thinking)) throw new Error('这个模型不支持所选思考等级，请重新选择深度');
   return { agentId: profile.agentId, provider, model, thinking, modelPolicy: config.modelMode, thinkingPolicy: config.thinking, configurationVersion: profile.version, ...(profile.runtime ? { runtime: structuredClone(profile.runtime) } : {}) };
+}
+
+export function configurationFromTestedExecution(execution) {
+  const followModel = !execution.model || (execution.agentId === 'codex' && execution.modelPolicy === 'follow');
+  const thinking = execution.agentId === 'codex' && execution.thinkingPolicy === 'follow' ? 'follow' : execution.thinking || 'follow';
+  return followModel
+    ? { modelMode: 'follow', thinking }
+    : { modelMode: 'fixed', provider: execution.provider, model: execution.model, thinking };
 }
 
 /** Watch only metadata filenames, never sessions, authentication or transcripts. */

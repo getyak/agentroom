@@ -197,7 +197,7 @@ The existing native window and traffic lights remain. Closing hides it while wor
 | Contact profile / start / edit | `im-contact-detail`, `im-start-chat`, `im-edit-contact` |
 | Full provider name / editor source / suggested name | `im-contact-source-name`, `im-contact-name-source`, `im-contact-name-suggestion` |
 | Contact editor / fields | `im-contact-editor`, `im-contact-name`, `im-contact-handle`, `im-contact-description`, `im-contact-backend`, `im-contact-instructions`, `im-contact-save` |
-| Detected profile / model / thinking | `im-agent-options`, `im-detected-model`, `im-profile-refresh`, `im-model-options-toggle`, `im-model-policy`, `im-model-select`, `im-model-provider`, `im-model-name`, `im-model-thinking` |
+| Per-Agent model and thinking depth | `im-agent-options`, `im-model-select`, `im-model-thinking`, `im-profile-refresh`, `im-model-provider`, `im-model-name` |
 | Explicit Pi identity / avatar choices | `im-extract-identity`, `im-avatar-icon-<icon>` |
 | Live reply slot / partial | `im-response-<runId>`, `im-streaming-message` |
 | Group editor / name / members / policy | `im-group-editor`, `im-group-name`, `im-group-search`, `im-member-<contactId>`, `im-policy-<contactId>`, `im-group-save` |

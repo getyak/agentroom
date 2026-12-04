@@ -3,7 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { APIError, id, now } from './store.mjs';
-import { resolveExecution } from './agent-profiles.mjs';
+import { configurationFromTestedExecution, resolveExecution } from './agent-profiles.mjs';
 import { executeLocalAgent } from './local-agents.mjs';
 
 const active = ['queued', 'probing', 'analyzing'];
@@ -138,7 +138,7 @@ export class AgentOnboarding {
     if (suggestion.contactId) return this.messenger.publicContact(this.store.require('contact', suggestion.contactId));
     const e = job.executionSnapshot;
     const contact = this.messenger.saveContact({ kind: 'agent', name: suggestion.name, handle: suggestion.handle, description: suggestion.description, instructions: suggestion.instructions, color: suggestion.color, avatar: suggestion.avatar,
-      binding: { type: 'local', localAgentId: job.agentId }, configuration: { modelMode: 'fixed', provider: e.provider, model: e.model, thinking: e.thinking || 'follow' } });
+      binding: { type: 'local', localAgentId: job.agentId }, configuration: configurationFromTestedExecution(e) });
     suggestion.contactId = contact.id; this.store.put('agent_onboarding', { ...job, updatedAt: now() });
     return contact;
   }
