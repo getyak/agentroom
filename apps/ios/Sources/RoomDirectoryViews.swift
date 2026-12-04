@@ -116,6 +116,23 @@ struct RoomDirectoryRowLayout<Avatar: View, Details: View>: View {
     }
 }
 
+struct RoomDirectoryActionLabel: View {
+    let title: LocalizedStringKey
+    let symbol: String
+
+    var body: some View {
+        RoomDirectoryRowLayout {
+            Image(systemName: symbol)
+                .frame(width: RoomDirectoryMetrics.portraitSize)
+                .accessibilityHidden(true)
+        } details: {
+            Text(title)
+        }
+        .font(.subheadline.weight(.medium))
+        .foregroundStyle(RoomTheme.accent)
+    }
+}
+
 struct RoomPinnedStrip<Content: View>: View {
     @ViewBuilder let content: Content
 
@@ -139,7 +156,7 @@ struct RoomPinnedIdentity<Avatar: View>: View {
     var presence: RoomDirectoryPresence? = nil
     @ViewBuilder let avatar: Avatar
 
-    @ScaledMetric(relativeTo: .caption) private var width: CGFloat = 66
+    @ScaledMetric(relativeTo: .caption) private var width: CGFloat = 74
 
     var body: some View {
         VStack(spacing: 6) {

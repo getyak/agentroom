@@ -524,7 +524,7 @@ private struct RoomChatList: View {
                         Task { await store.loadMoreReceivedChats() }
                     } label: {
                         if store.loadingMoreReceivedChats { ProgressView() }
-                        else { Label("More shared chats", systemImage: "arrow.down") }
+                        else { RoomDirectoryActionLabel(title: "More shared chats", symbol: "arrow.down") }
                     }
                     .disabled(store.loadingMoreReceivedChats)
                     .roomDirectoryListRow()
@@ -1435,8 +1435,8 @@ private struct RoomFriendsList: View {
                     Button {
                         filter.showHidden.toggle()
                     } label: {
-                        Label(LocalizedStringKey(filter.showHidden ? "Hide archived contacts" : "Show archived contacts"),
-                              systemImage: "archivebox")
+                        RoomDirectoryActionLabel(title: filter.showHidden ? "Hide archived contacts" : "Show archived contacts",
+                                                 symbol: "archivebox")
                     }
                     .roomDirectoryListRow()
                     .accessibilityIdentifier("room-contacts-archive")
@@ -1446,7 +1446,7 @@ private struct RoomFriendsList: View {
                         NavigationLink {
                             RoomMatrixAccountView(store: store, matrix: matrix, owner: owner)
                         } label: {
-                            Label("Connect encrypted contacts", systemImage: "lock")
+                            RoomDirectoryActionLabel(title: "Connect encrypted contacts", symbol: "lock")
                         }
                         .roomDirectoryListRow()
                         .accessibilityIdentifier("room-friends-connect-matrix")
