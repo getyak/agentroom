@@ -78,6 +78,7 @@ const actionFields = {
   'conversation-draft-set': ['actorCode', 'key', 'version', 'text', 'editId'],
   'conversation-draft-clear': ['actorCode', 'key', 'version', 'editId'],
   'message-history': ['actorCode', 'code', 'groupId', 'beforeMessageId'],
+  'mobile-history-tail': ['actorCode', 'code', 'groupId', 'afterMessageId'],
   watch: ['revision'],
   follow: ['code', 'actorCode', 'following'],
   'profile-view': ['code', 'actorCode'],
@@ -94,7 +95,7 @@ const actionFields = {
   'mobile-source-thread-index': ['actorCode', 'sourceId', 'generation', 'previous', 'batch', 'threads', 'complete'],
   'mobile-source-photo-publish': ['sourceId', 'agentId', 'revision', 'portraitPng', 'actorCode'],
   'mobile-source-portrait': ['sourceId', 'agentId', 'actorCode'],
-  'mobile-source-list': ['knownSourceIds', 'includeDiscovered'], 'mobile-source-remove': ['sourceId'], 'mobile-inbox': [],
+  'mobile-source-list': ['knownSourceIds', 'includeDiscovered'], 'mobile-source-remove': ['sourceId'], 'mobile-inbox': ['revision'],
   'owned-agent-sources': ['actorCode'],
   'owned-agent-thread-index': ['actorCode', 'before'],
   'owned-agent-source-remove': ['actorCode', 'sourceId'],
@@ -770,21 +771,26 @@ class FriendDirectory {
     }, false);
   }
 
-  mobileInbox(code) {
-    const rows = this.db.prepare(`
-      ${directContacts}
-      SELECT contacts.peer, message.id, message.sender, substr(message.text, 1, 180) AS text, message.created_at,
-        seen.id AS read_message_id
-      FROM contacts JOIN messages message ON message.seq = (
-        SELECT max(seq) FROM messages WHERE low=min(:reader,contacts.peer) AND high=max(:reader,contacts.peer)
-      )
-      LEFT JOIN friend_read_positions position ON position.reader=:reader AND position.scope='direct'
-        AND position.conversation=contacts.peer
-      LEFT JOIN messages seen ON seen.id=position.message_id AND seen.low=message.low AND seen.high=message.high
-      ORDER BY message.seq DESC
-    `).all({ ':reader': code });
-    return { entries: rows.map(row => ({ code: row.peer, ...this.message(row),
-      ...(row.read_message_id && { readMessageId: row.read_message_id }) })) };
+  mobileInbox(code, previousRevision) {
+    if (previousRevision !== undefined && (!Number.isSafeInteger(previousRevision) || previousRevision < 0)) throw invalid();
+    return this.transaction(() => {
+      const revision = this.revision(code);
+      if (revision === previousRevision) return { revision };
+      const rows = this.db.prepare(`
+        ${directContacts}
+        SELECT contacts.peer, message.id, message.sender, substr(message.text, 1, 180) AS text, message.created_at,
+          seen.id AS read_message_id
+        FROM contacts JOIN messages message ON message.seq = (
+          SELECT max(seq) FROM messages WHERE low=min(:reader,contacts.peer) AND high=max(:reader,contacts.peer)
+        )
+        LEFT JOIN friend_read_positions position ON position.reader=:reader AND position.scope='direct'
+          AND position.conversation=contacts.peer
+        LEFT JOIN messages seen ON seen.id=position.message_id AND seen.low=message.low AND seen.high=message.high
+        ORDER BY message.seq DESC
+      `).all({ ':reader': code });
+      return { revision, groupEntries: this.groups.mobileInbox(code), entries: rows.map(row => ({ code: row.peer, ...this.message(row),
+        ...(row.read_message_id && { readMessageId: row.read_message_id }) })) };
+    }, false);
   }
 
   friendInbox(code) {
@@ -817,24 +823,45 @@ class FriendDirectory {
         SELECT * FROM messages WHERE low=? AND high=? AND seq<=? ORDER BY seq DESC LIMIT ?
       `).all(...pair, before ? before.seq - 1 : Number.MAX_SAFE_INTEGER, verified ? 101 : 100);
       const hasMore = rows.length > 100;
-      const messages = rows.slice(0, 100).reverse().map(message => ({
-        ...this.message(message),
-        ...(verified && includeOutgoingReceipts && message.sender === code && { outgoingClientId: message.client_id }),
-      }));
       const imageEligible = verified && this.directImageEligible(code, peer);
-      if (verified) {
-        this.attachReactions('direct', messages);
-        if (messages.length && imageEligible) {
-          const byId = new Map(messages.map(message => [message.id, message]));
-          const rows = this.db.prepare(`
-            SELECT message_id, width, height, byte_size FROM friend_direct_images
-            WHERE message_id IN (${messages.map(() => '?').join(',')})
-          `).all(...byId.keys());
-          for (const row of rows) byId.get(row.message_id).image = directImageDescriptor(row);
-        }
-      }
+      const messages = this.projectDirectMessages(rows.slice(0, 100).reverse(), code, verified, includeOutgoingReceipts, imageEligible);
       return { messages, ...(hasMore && { historyCursor: messages[0].id }),
         ...(imageEligible && imageWrites && { directImageEligible: true }) };
+    }, false);
+  }
+
+  projectDirectMessages(rows, code, verified, includeOutgoingReceipts, imageEligible) {
+    const messages = rows.map(message => ({
+      ...this.message(message),
+      ...(verified && includeOutgoingReceipts && message.sender === code && { outgoingClientId: message.client_id }),
+    }));
+    if (verified) this.attachReactions('direct', messages);
+    if (messages.length && imageEligible) {
+      const byId = new Map(messages.map(message => [message.id, message]));
+      const images = this.db.prepare(`
+        SELECT message_id, width, height, byte_size FROM friend_direct_images
+        WHERE message_id IN (${messages.map(() => '?').join(',')})
+      `).all(...byId.keys());
+      for (const row of images) byId.get(row.message_id).image = directImageDescriptor(row);
+    }
+    return messages;
+  }
+
+  mobileHistoryTail(code, input) {
+    const direct = Object.hasOwn(input, 'code');
+    const { afterMessageId } = input;
+    if (direct === Object.hasOwn(input, 'groupId') ||
+        typeof afterMessageId !== 'string' || !messagePattern.test(afterMessageId)) throw invalid();
+    return this.transaction(() => {
+      if (!direct) return this.groups.mobileHistoryTail(code, input.groupId, afterMessageId);
+      const peer = peerCode(input.code), pair = this.messagePair(code, peer);
+      const after = this.visibleDirectMessage(pair, afterMessageId);
+      if (!after) return { reset: true };
+      const rows = this.db.prepare(`
+        SELECT * FROM messages WHERE low=? AND high=? AND seq>? ORDER BY seq LIMIT 51
+      `).all(...pair, after.seq);
+      const messages = this.projectDirectMessages(rows.slice(0, 50), code, true, true, this.directImageEligible(code, peer));
+      return { messages, more: rows.length > 50 };
     }, false);
   }
 
@@ -1473,10 +1500,16 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
         if (input.actorCode !== session.code) throw loginChanged();
         return json(response, 200, directory.transaction(() => mobileSources.remove(session.code, input.sourceId)));
       }
+      if (input?.action === 'mobile-history-tail') {
+        if (accountIdentity.browser || !session) throw mustLogin();
+        if (input.actorCode !== session.code) throw loginChanged();
+        checkRate(buckets, `mobile-history-tail:${session.device}`, 120);
+        return json(response, 200, directory.mobileHistoryTail(session.code, input));
+      }
       if (input?.action === 'mobile-inbox') {
         if (accountIdentity.browser || !session) throw mustLogin();
         checkRate(buckets, `mobile-inbox:${session.device}`, 90);
-        return json(response, 200, directory.mobileInbox(session.code));
+        return json(response, 200, directory.mobileInbox(session.code, input.revision));
       }
       if (input && ['mobile-push-register', 'mobile-push-unregister', 'mobile-push-event'].includes(input.action)) {
         if (accountIdentity.browser || !session) throw mustLogin();
@@ -1540,7 +1573,8 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           return json(response, 200, directory.transaction(() => mobileSources.remove(session.code, input.sourceId)));
         }
         const result = mobileSources.list(session.code, { includeOrigin: true, includeDiscovered: input.includeDiscovered, knownSourceIds: input.knownSourceIds });
-        return json(response, 200, { ...result, sources: ownedWorkspaceRelay.browserSources(session.code, result.sources) });
+        return json(response, 200, { ...result, catalogRevision: mobileSources.catalogRevision(session.code),
+          sources: ownedWorkspaceRelay.browserSources(session.code, result.sources) });
       }
 
       if (input && !publicAgentCardActions.has(input.action)) {
@@ -1575,9 +1609,10 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           ownedAgentThreads: mobileSources.readThreadIndex(person.code,
             ownedWorkspaceRelay.browserSources(person.code, mobileSources.list(person.code).sources)),
           receivedConversations: agentCards.received({ scope: 'conversations' }, person, origin),
-          mobileInboxReadPositions: true,
+          mobileInboxReadPositions: true, mobileInboxRevisions: true, mobileHistoryTail: true,
           mobileSourceRetirement: true,
           mobileSourceDiscovery: true,
+          ...(!accountIdentity.browser && { mobileCatalogRevision: mobileSources.catalogRevision(person.code) }),
           accountWorkspaceAccess: true,
           mobileGroupAgentSharing: true,
           mobileCardWriteScope: true,

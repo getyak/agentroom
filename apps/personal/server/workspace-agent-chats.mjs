@@ -55,7 +55,9 @@ export function createWorkspaceAgentChats({ store, messenger, selectedAgents, ap
     }, previousInput);
     onThreadChanged(threadId, true);
     const detail = threadDetail(requireThread(threadId));
-    return attached ? { ...detail, ownedMessageId: receipt.ownedMessageId ?? ownerMessageId(receipt) } : detail;
+    const ownedMessageId = receipt.ownedMessageId ?? ownerMessageId(receipt);
+    return { ...detail, thread: { ...detail.thread, ...(ownedMessageId && { sentMessageId: ownedMessageId }) },
+      ...(attached && { ownedMessageId }) };
   }
 
   function run(request) {

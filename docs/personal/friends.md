@@ -166,6 +166,13 @@ Mac 与 Web 的好友私信和群聊在窗口有焦点且最新消息实际可�
 
 iPhone 的 Friends 私信在前台且会话底部可见时提交已读位置。好友服务用已登录状态中的 `mobileInboxReadPositions: true` 声明手机收件箱已支持同步。`mobile-inbox` 为有记录的私信返回本账号的 `readMessageId`，供同账号其他 iPhone 更新未读标记。尚未声明手机收件箱同步的服务继续使用本机已读标记。
 
+手机可用账号状态中的 `mobileInboxRevisions` 判断批量预览能力。`mobile-inbox` 在同一读事务返回账号 `revision`、私信 `entries` 和可见群聊 `groupEntries`。请求带当前已应用的 `revision` 时，相同版本只返回该版本。群聊预览遵守加入窗口以及 Agent 回复的来源可见性。旧客户端可继续读取 `entries`。
+
+`mobileHistoryTail` 声明 `mobile-history-tail {actorCode, code|groupId, afterMessageId}`。已验证的原生会话按服务端顺序读取锚点之后最多 50 条，并用 `more` 指示后续页。可访问会话的锚点失效时返回 `reset: true`，客户端重读近期窗口；未获授权的会话继续返回拒绝。群聊状态、详情和尾页中的 `historyScope` 标识同一账号的加入窗口。
+
+`mobileCatalogRevision` 与 `mobile-source-list` 的 `catalogRevision` 标识账号授权发布的 Agent 目录。目录内容变化会唤醒账号监听，单纯重复心跳沿用原版本。手机在确认版本后可以展示本机目录，在线状态继续从当前来源刷新。
+
+
 读取和推进均核对当前私聊权限或群成员身份。群消息及其来源都必须在本次加入后可见。其他成员只能读取自己的位置。读取和推进合计每个登录凭据每分钟最多 90 次，发送消息和处理申请有自己的账号额度。
 
 ## 实时投递和好友群

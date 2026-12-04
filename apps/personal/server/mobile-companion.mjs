@@ -639,9 +639,11 @@ export function createMobileCompanion({
     await refreshAgents();
     await revalidate();
     if (attachments.length && requireThread(id).sharedAgent) throw missing();
-    const { ownedMessageId } = chats.send(id, command);
+    const accepted = chats.send(id, command);
+    const { ownedMessageId } = accepted;
     const thread = requireThread(id);
     const detail = mobileThreadDetail(thread);
+    if (accepted.thread.sentMessageId) detail.thread.sentMessageId = accepted.thread.sentMessageId;
     if (!attachments.length) return detail;
     const sent = thread.messages.find(message => message.id === ownedMessageId && message.contactId === 'self');
     const textAttachments = projectTextAttachments(sent);

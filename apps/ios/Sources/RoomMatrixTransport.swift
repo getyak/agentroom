@@ -1056,11 +1056,10 @@ final class RoomMatrixTransport {
               current.snapshotVersion < version, current.room?.membership() == .joined,
               current.room?.encryptionState() == .encrypted, rooms.contains(where: { $0.id == current.roomId }) else { return }
         current.snapshotVersion = version
-        if let scope = current.contactScope {
-            messages[current.roomId] = items.filter { $0.sender == scope.initiator || $0.sender == scope.recipient }
-        } else {
-            messages[current.roomId] = items
-        }
+        let visible = current.contactScope.map { scope in
+            items.filter { $0.sender == scope.initiator || $0.sender == scope.recipient }
+        } ?? items
+        if messages[current.roomId] != visible { messages[current.roomId] = visible }
         if let preview = imagePreview,
            !items.contains(where: { $0.id == preview.messageID && $0.imageRevision == preview.revision }) {
             closeImagePreview()
@@ -1187,7 +1186,9 @@ private final class MatrixTimelineListener: TimelineListener {
     }
 
     private static func message(_ source: TimelineItem) -> RoomMatrixMessage? {
-        source.asEvent().flatMap(message)
+        guard let event = source.asEvent(), var row = message(event) else { return nil }
+        row.sdkTimelineID = source.uniqueId().id
+        return row
     }
 
     static func message(_ event: EventTimelineItem) -> RoomMatrixMessage? {
