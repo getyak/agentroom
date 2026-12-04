@@ -4,12 +4,13 @@ import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createPersonalServer} from './index.mjs';
-async function setup(t,seed) {
+async function setup(t,seed,discoverLocalAgents=async()=>({agents:[]})) {
  const dir=await mkdtemp(join(tmpdir(),'agentroom-workspace-'));
- let app=await createPersonalServer({dataDir:dir,port:0,codexCommand:'/missing-agentroom-codex',discoverLocalAgents:async()=>({agents:[]})});
- if(seed){seed(app.store);await app.close();app=await createPersonalServer({dataDir:dir,port:0,codexCommand:'/missing-agentroom-codex',discoverLocalAgents:async()=>({agents:[]})});}
+ const options={dataDir:dir,port:0,codexCommand:'/missing-agentroom-codex',discoverLocalAgents};
+ let app=await createPersonalServer(options);
+ if(seed){seed(app.store);await app.close();app=await createPersonalServer(options);}
  await app.listen();t.after(async()=>{await app.close();await rm(dir,{recursive:true,force:true});});
- const request=async(path,body)=>{const r=await fetch('http://127.0.0.1:'+app.address().port+'/api'+path,{method:body?'POST':'GET',headers:body?{'content-type':'application/json'}:{},body:body?JSON.stringify(body):undefined});return {status:r.status,body:await r.json()};};
+ const request=async(path,body,signal)=>{const r=await fetch('http://127.0.0.1:'+app.address().port+'/api'+path,{method:body?'POST':'GET',headers:body?{'content-type':'application/json'}:{},body:body?JSON.stringify(body):undefined,signal});return {status:r.status,body:await r.json()};};
  return {app,request};
 }
 test('first use persists owner name and can reopen onboarding without clearing work',async t=>{
@@ -26,6 +27,26 @@ test('first use persists owner name and can reopen onboarding without clearing w
 test('existing populated workspaces do not receive forced onboarding',async t=>{
  const {request}=await setup(t,store=>store.put('memory',{id:'existing',text:'keep'}));
  assert.equal((await request('/bootstrap')).body.workspace.onboardingCompleted,true);
+});
+test('a stalled assistant scan does not block the saved workspace snapshot', async t => {
+ const entered = Promise.withResolvers(), release = Promise.withResolvers();
+ let stall = false;
+ const {request} = await setup(t, store => store.put('setting', {id: 'workspace-onboarding', completed: true}), async () => {
+  if (stall) { entered.resolve(); await release.promise; }
+  return {agents: []};
+ });
+ stall = true;
+ const contacts = request('/contacts');
+ try {
+  await entered.promise;
+  const bootstrap = await request('/bootstrap?discover=0', undefined, AbortSignal.timeout(2000));
+  assert.equal(bootstrap.status, 200);
+  assert.equal(bootstrap.body.workspace.displayName, '你');
+  assert.equal(bootstrap.body.workspace.onboardingCompleted, true);
+ } finally {
+  release.resolve();
+  assert.equal((await contacts).status, 200);
+ }
 });
 test('onboarding validates identity and rejects unsupported fields without writes',async t=>{
  const {app,request}=await setup(t);

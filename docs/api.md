@@ -44,7 +44,7 @@ Personal bootstrap `workspace.guide` is null for existing profiles without a gui
 
 ## Workspace onboarding and native test profiles
 
-- `GET /api/bootstrap` includes `workspace: {onboardingCompleted, displayName}`. Existing populated workspaces are adopted without forced first-use UI.
+- `GET /api/bootstrap` includes `workspace: {onboardingCompleted, displayName}` and conversation summaries. `GET /api/bootstrap?discover=0` reads saved data immediately after onboarding is complete. `GET /api/contacts` refreshes assistant discovery separately. First use still prepares the workspace guide before returning.
 - `POST /api/workspace/onboarding`: `{action:"complete", name, clientId}` saves a trimmed 1–80 character owner name and completion marker atomically; `{action:"restart", clientId}` reopens onboarding without clearing other data. Unknown fields/actions are rejected.
 - `GET /api/workspace/status`: `{blockingRuns}` counts queued, active, approval-pending, unknown and unresolved runs, plus unresolved creation proposals, capability requests, collaboration work and unknown owner file operations.
 - `agentstudio:personal:test-workspace` is a trusted personal-document-only native IPC action, with exactly `enter|reset|leave`. Preload exposes readonly `testMode` and `testWorkspace(action)`. No paths or commands are accepted. No HTTP profile-reset capability is exposed. The private utility message freezes writes/scheduling and checks existing work before confirmed shutdown and relaunch.

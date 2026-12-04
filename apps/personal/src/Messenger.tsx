@@ -94,6 +94,7 @@ const savedDraft = (id: string) => {
 };
 const selectedId = () => new URL(location.href).searchParams.get("thread") || (location.hash.startsWith("#thr_") ? location.hash.slice(1) : null);
 const errorText = (e: unknown) => e instanceof Error ? /fetch|network|timeout/i.test(`${e.name} ${e.message}`) ? "连接中断，内容已保留。重试会核对同一个请求。" : e.message : "暂时无法连接，请重试。";
+const workspaceConnectionFailed = (error: unknown) => !(error instanceof RequestError) || error.code === "personal_runtime_unavailable";
 const time = (value: string) => new Date(value).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
 const date = (value: string) => new Date(value).toLocaleDateString("zh-CN", { month: "long", day: "numeric" });
 
@@ -356,7 +357,7 @@ function Messenger() {
     const sequence = ++threadFetch.current;
     const result = await api<Thread>(`/threads/${id}`);
     if (mounted.current && currentId.current === id && sequence === threadFetch.current) {
-      setThread(result); write(`thread.${id}`, result); setConnected(true);
+      setThread(result); write(`thread.${id}`, result);
       setData(current => current ? { ...current, threads: current.threads.map(item => item.id === id ? { ...item, status: result.status, updatedAt: result.updatedAt, attentionKind: result.attentionKind, pendingApprovals: result.decisions.filter(decision => decision.state === "pending").length, unreadCount: result.unreadCount ?? item.unreadCount, lastMessage: result.messages.at(-1) ? { text: result.messages.at(-1)!.text, contactId: result.messages.at(-1)!.contactId } : null } : item) } : current);
     }
     return result;
@@ -368,32 +369,56 @@ function Messenger() {
   const refresh = useCallback(async () => {
     lastFullRefresh.current = Date.now();
     const sequence = ++syncing.current;
+    const current = () => mounted.current && sequence === syncing.current;
+    const reportRefreshError = (error: unknown) => {
+      if (current() && !workspaceConnectionFailed(error)) setError(errorText(error));
+    };
     // Decorative provider identity must never hold up conversations or approvals.
     void desktop?.nativeIntegration?.({ kind: "services" }).then(catalog => {
-      if (!mounted.current || sequence !== syncing.current || catalog.state !== "catalog") return;
+      if (!current() || catalog.state !== "catalog") return;
       setServiceAvatars(Object.fromEntries((catalog.instances || []).flatMap(instance => instance.connectionId && instance.service ? [[instance.connectionId, instance.service]] : [])));
       setServiceImages(Object.fromEntries((catalog.instances || []).flatMap(instance => instance.connectionId && instance.avatarDataUrl ? [[instance.connectionId, instance.avatarDataUrl]] : [])));
       setServiceOpeners(Object.fromEntries((catalog.instances || []).flatMap(instance => instance.connectionId && (instance.id || instance.instanceId) && instance.canOpen ? [[instance.connectionId, (instance.id || instance.instanceId)!]] : [])));
     }).catch(() => { /* Keep the last known icons; core refresh works independently. */ });
-    const results = await Promise.allSettled([api<Bootstrap>("/bootstrap"), api<{ contacts: Contact[] }>("/contacts"), api<{ approvals: Approval[]; collaboration?: CollaborationApprovals[] }>("/approvals"), api<{ artifacts: WorkspaceArtifact[] }>("/library/artifacts")]);
-    if (!mounted.current || sequence !== syncing.current) return;
-    if (results[0].status === "fulfilled") { setData(results[0].value); write("bootstrap", results[0].value); setConnected(true); }
-    else { setConnected(false); setError(errorText(results[0].reason)); }
-    if (results[1].status === "fulfilled") { setContacts(results[1].value.contacts); write("contacts", results[1].value.contacts); setContactsObserved(true); }
-    else { setContactsObserved(false); setError(errorText(results[1].reason)); }
-    if (results[2].status === "fulfilled") {
-      setApprovals(results[2].value.approvals);
-      setCollaborationApprovals(results[2].value.collaboration ?? []);
-    }
-    else setError(errorText(results[2].reason));
-    if (results[3].status === "fulfilled") setLibrary(results[3].value.artifacts);
-    setLoading(false);
-    if (currentId.current && currentId.current !== "new") await loadThread(currentId.current);
+    const workspace = api<Bootstrap>("/bootstrap?discover=0").then(async value => {
+      if (!current()) return;
+      setData(value);
+      write("bootstrap", value);
+      setConnected(true);
+      setLoading(false);
+      const id = currentId.current;
+      if (id && id !== "new") await loadThread(id).catch(error => {
+        if (currentId.current === id) reportRefreshError(error);
+      });
+    }, error => {
+      if (!current()) return;
+      setConnected(!workspaceConnectionFailed(error));
+      setLoading(false);
+      reportRefreshError(error);
+    });
+    const directories = Promise.allSettled([
+      api<{ contacts: Contact[] }>("/contacts"),
+      api<{ approvals: Approval[]; collaboration?: CollaborationApprovals[] }>("/approvals"),
+      api<{ artifacts: WorkspaceArtifact[] }>("/library/artifacts"),
+    ]).then(([contacts, approvals, artifacts]) => {
+      if (!current()) return;
+      setContactsObserved(contacts.status === "fulfilled");
+      if (contacts.status === "fulfilled") {
+        setContacts(contacts.value.contacts);
+        write("contacts", contacts.value.contacts);
+      } else reportRefreshError(contacts.reason);
+      if (approvals.status === "fulfilled") {
+        setApprovals(approvals.value.approvals);
+        setCollaborationApprovals(approvals.value.collaboration ?? []);
+      } else reportRefreshError(approvals.reason);
+      if (artifacts.status === "fulfilled") setLibrary(artifacts.value.artifacts);
+    });
+    await Promise.all([workspace, directories]);
   }, [desktop, loadThread]);
   const refreshRelationshipApprovals = async () => {
     await Promise.allSettled([refresh(), refreshFriends(), matrix.enabled ? matrix.act({ action: "status" }) : undefined]);
   };
-  const refreshSafely = useCallback(() => void refresh().catch(e => { if (mounted.current) { setConnected(false); setError(errorText(e)); } }), [refresh]);
+  const refreshSafely = useCallback(() => void refresh().catch(e => { if (mounted.current) setError(errorText(e)); }), [refresh]);
   const openThread = useCallback((id: string, push = true, fromNotification = false) => {
     setAgentActivity(undefined);
     setMatrixRoomId(null);
@@ -574,7 +599,8 @@ function Messenger() {
     const interval = desktop ? setInterval(invalidate, 10000) : undefined;
     const visible = () => { if (!document.hidden) invalidate(); };
     document.addEventListener("visibilitychange", visible); window.addEventListener("online", invalidate);
-    const offline = () => setConnected(false); window.addEventListener("offline", offline);
+    const offline = () => setConnected(false);
+    if (!desktop) window.addEventListener("offline", offline);
     return () => { mounted.current = false; clearTimeout(timer); clearTimeout(fullTimer); clearInterval(interval); events?.close(); unsubscribe?.(); document.removeEventListener("visibilitychange", visible); window.removeEventListener("online", invalidate); window.removeEventListener("offline", offline); };
   }, [desktop, refreshSafely, loadThread]);
   useEffect(() => {
@@ -819,7 +845,21 @@ function Messenger() {
   }), [desktop, switchScreen]);
   const refreshContacts = async () => { try { await api("/integrations/refresh", {}); await refresh(); } catch (e) { setError(errorText(e)); } };
   const startNotes = () => { setNewChat(false); openThread("new"); requestAnimationFrame(() => input.current?.focus()); };
-  const reconnect = async () => { setBusy("reconnect"); setError(""); try { if (desktop) await desktop.restart(); await refresh(); } catch (e) { setError(errorText(e)); } finally { setBusy(""); } };
+  const reconnect = async () => {
+    setBusy("reconnect");
+    setError("");
+    try {
+      if (desktop) {
+        try {
+          await api("/health");
+        } catch (error) {
+          if (workspaceConnectionFailed(error)) await desktop.restart();
+        }
+      }
+      await refresh();
+    } catch (error) { setError(errorText(error)); }
+    finally { setBusy(""); }
+  };
   const chatTitle = (chat: ThreadSummary) => chat.kind === "direct" ? contacts.find(c => c.id !== "self" && chat.memberIds?.includes(c.id))?.name || chat.title : chat.title;
   const runningAgents = thread?.runs.filter(run => run.status === "running" || run.status === "verifying").length ?? 0;
   const hasQueuedAgents = thread?.runs.some(run => run.status === "queued");
@@ -1258,8 +1298,8 @@ function Messenger() {
       {(screen === "chats" || screen === "contacts") && <button className="im-onboarding-entry" data-testid="roomie-open" onClick={() => void openRoo()}><img className="roomie-entry-icon" src={agentroomIcon} alt=""/><span>阿屋 Roo<small>配置助手、整理项目与组织群聊</small></span><ChevronRight size={16}/></button>}
     </aside>
     <main className="im-main" id="im-main" data-testid="im-main" tabIndex={screen === "approvals" ? -1 : undefined}>
-      {(!connected && !loading) && <div className="im-connection-warning" role="status"><WifiOff size={16} />连接中断，草稿和已加载的消息仍保留。<button disabled={busy === "reconnect"} onClick={() => void reconnect()}>{busy === "reconnect" ? "正在恢复…" : "重新连接"}</button></div>}
-      {error && <div className="im-error-banner" role="alert" data-testid="im-error">{error}<IconButton label="关闭提示" onClick={() => setError("")}><X size={16} /></IconButton></div>}
+      {(!connected && !loading) && <div className="im-connection-warning" role="status" data-testid="im-connection-warning"><WifiOff size={16} aria-hidden="true" /><span>{desktop ? "本机工作区暂时无法连接，草稿和已加载的消息仍保留。" : "连接中断，草稿和已加载的消息仍保留。"}</span><button data-testid="im-reconnect" disabled={busy === "reconnect"} onClick={() => void reconnect()}>{busy === "reconnect" ? "正在恢复…" : "重新连接"}</button></div>}
+      {error && <div className="im-error-banner" role="alert" data-testid="im-error">{error}<IconButton label="关闭提示" testId="im-dismiss-error" onClick={() => setError("")}><X size={16} /></IconButton></div>}
       {screen === "approvals" && approvalNotice && <div className="im-approval-receipt">
         <span role="status" data-testid="im-approval-receipt">{approvalNotice.message}</span>
         {approvalMode !== "history" && receiptItem?.mode === "history" && <button type="button" className="im-text-button" data-testid="im-approval-receipt-history" onClick={openApprovalHistory}>查看历史<ChevronRight size={15} /></button>}
