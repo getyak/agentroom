@@ -64,7 +64,16 @@ try {
     asar: false, prune: false, overwrite: false,
     darwinDarkModeSupport: true,
     protocols: [{ name: "Pile In invitation", schemes: ["agentroom"] }],
-    extendInfo: { CFBundleDisplayName: "Pile In", AgentRoomUpdateArchitecture: process.arch, NSMicrophoneUsageDescription: "录制要发送到聊天会话的语音消息。" },
+    extendInfo: { AgentRoomUpdateArchitecture: process.arch, NSMicrophoneUsageDescription: "录制要发送到聊天会话的语音消息。" },
+    extraResource: [resolve(directory, "../../LICENSE")],
+    afterCopyExtraResources: [async ({ buildPath }) => {
+      // Packager derives the display name from the legacy executable. Apply
+      // product metadata after it writes the plist, before signing seals it.
+      const info = join(buildPath, "AgentRoom.app", "Contents", "Info.plist");
+      for (const key of ["CFBundleDisplayName", "CFBundleName"]) {
+        execFileSync("/usr/libexec/PlistBuddy", ["-c", `Set :${key} Pile In`, info]);
+      }
+    }],
     osxSign: { ...macSigningOptions(signing, Boolean(notaryProfile)), ...(releaseKeychain ? { keychain: releaseKeychain } : {}) },
     ...(notaryProfile ? {
       osxNotarize: { keychainProfile: notaryProfile, ...(releaseKeychain ? { keychain: releaseKeychain } : {}) },
@@ -72,6 +81,12 @@ try {
   });
   if (paths.length !== 1) throw new Error("Expected exactly one local application bundle.");
   const bundle = join(paths[0], "AgentRoom.app");
+  const info = join(bundle, "Contents", "Info.plist");
+  for (const key of ["CFBundleDisplayName", "CFBundleName"]) {
+    if (execFileSync("/usr/libexec/PlistBuddy", ["-c", `Print :${key}`, info], { encoding: "utf8" }).trim() !== "Pile In") {
+      throw new Error(`Unexpected Mac display name in ${key}.`);
+    }
+  }
   const signatureReceipt = await inspectMacSigning(bundle, signing, Boolean(notaryProfile));
   if (notaryProfile) execFileSync("/usr/bin/xcrun", ["stapler", "validate", bundle], { stdio: "pipe" });
   const ui = await readFile(join(bundle, "Contents/Resources/app/out/renderer/personal/index.html"));
