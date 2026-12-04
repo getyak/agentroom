@@ -820,7 +820,7 @@ test('a new Friends group message notifies each joined recipient device once wit
   assert.notEqual(notices[0].collapseId, notices[1].collapseId);
   for (const { payload } of notices) {
     assert.deepEqual(payload, {
-      aps: { alert: { title: 'AgentRoom', body: '收到一条好友群消息' }, sound: 'default', 'thread-id': `group-${groupId}` },
+      aps: { alert: { title: 'Pile In', body: '收到一条好友群消息' }, sound: 'default', 'thread-id': `group-${groupId}` },
       kind: 'group', noticeId: groupId, recipientCode: recipient.code, recipientService: digest(origin()),
     });
   }
