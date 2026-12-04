@@ -874,11 +874,28 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         wait(identified("room-compose", in: app))
         capture("Chats with a compact toolbar", in: app)
         let chatFilter = identified("room-chat-filter", in: app)
+        let agentChat = prefix("room-chat-", ending: "/" + fixture.agentThreadID, in: app)
+        let personChat = identified("room-chat-" + contacts.other, in: app)
+        wait(agentChat)
+        wait(personChat)
+
         tap(chatFilter)
         tap(identified("room-chat-scope-agents", in: app))
+        XCTAssertTrue(personChat.waitForNonExistence(timeout: 10))
+        wait(agentChat)
         XCTAssertEqual(chatFilter.value as? String, "Agents")
+
+        tap(chatFilter)
+        tap(identified("room-chat-scope-people", in: app))
+        XCTAssertTrue(agentChat.waitForNonExistence(timeout: 10))
+        wait(personChat)
+        XCTAssertEqual(chatFilter.value as? String, "People")
+
         tap(chatFilter)
         tap(identified("room-chat-scope-all", in: app))
+        wait(agentChat)
+        wait(personChat)
+        XCTAssertEqual(chatFilter.value as? String, "All")
 
         tap(tab("Friends", in: app))
         let favorite = identified("room-friend-" + contacts.favorite, in: app)
