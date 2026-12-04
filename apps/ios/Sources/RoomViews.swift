@@ -115,7 +115,8 @@ struct RoomRootView: View {
         return TabView(selection: $tab) {
             Tab("Chats", systemImage: "bubble.left.and.bubble.right", value: RoomTab.chats) {
                 NavigationStack(path: $chatPath) {
-                    RoomChatList(store: store, matrix: matrix, compose: { sheet = .compose },
+                    RoomChatList(store: store, matrix: matrix, isActive: tab == .chats && chatPath.isEmpty,
+                                 compose: { sheet = .compose },
                                  openEncryptedChats: { chatPath.append(.encryptedChats($0)) })
                     .toolbar {
                         RoomHeaderActions(compose: { sheet = .compose }, scan: { sheet = .scan }, account: { sheet = .account })
@@ -444,6 +445,7 @@ private enum RoomChatFilter: String, CaseIterable, Identifiable {
 private struct RoomChatList: View {
     let store: RoomStore
     let matrix: RoomMatrixTransport
+    let isActive: Bool
     let compose: () -> Void
     let openEncryptedChats: (RoomMatrixOwner) -> Void
 
@@ -594,6 +596,7 @@ private struct RoomChatList: View {
 
     private func chatRow(_ chat: RoomChat) -> some View {
         let preference = store.organization(of: chat)
+        let previewRequest = isActive ? store.chatPreviewRequest(for: chat) : nil
         return NavigationLink(value: RoomWorkspaceDestination.chat(chat.id)) {
             RoomChatRow(chat: chat, store: store, pinned: preference?.pinned == true, muted: preference?.muted == true)
         }
@@ -601,6 +604,9 @@ private struct RoomChatList: View {
         .accessibilityValue(chat.directoryPresence?.label ?? "")
         .accessibilityIdentifier("room-chat-\(chat.id)")
         .roomRowActions(chatActions(chat))
+        .task(id: previewRequest) {
+            if let previewRequest { await store.loadChatPreview(previewRequest) }
+        }
     }
 
     private func chatActions(_ chat: RoomChat) -> [RoomRowAction] {
@@ -673,6 +679,7 @@ private struct RoomChatRow: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
+        let preview = chat.listPreview
         let accessibilitySize = dynamicTypeSize.isAccessibilitySize
         let layout = accessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
@@ -688,11 +695,12 @@ private struct RoomChatRow: View {
                         .font(.body.weight(chat.unreadCount > 0 ? .bold : .semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(accessibilitySize ? nil : 1)
-                    if !chat.summary.isEmpty {
-                        Text(chat.summary)
+                    if !preview.isEmpty {
+                        Text(preview)
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
-                            .lineLimit(accessibilitySize ? 2 : 1)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

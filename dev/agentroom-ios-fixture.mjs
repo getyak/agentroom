@@ -505,6 +505,13 @@ control = createServer(async (request, response) => {
           await friend({ action: 'contact-preferences-set', actorCode: phone.profile.code, code, version: 0, labels: ['Design team'],
             labelsSet: true, favorite, hidden, alias: '', note: '' }, auth);
         }
+        if (index === 2 && url.searchParams.get('preview') === '1') {
+          await friend({ action: 'send', code: phone.profile.code, text: 'This earlier message should not be in the preview.',
+            clientId: randomUUID() }, { bearer: contact.sessionToken });
+          await friend({ action: 'send', code: phone.profile.code,
+            text: 'Latest message\nwith a second line and enough text to truncate at the trailing edge of the chat list without covering its timestamp.',
+            clientId: randomUUID() }, { bearer: contact.sessionToken });
+        }
         contacts.push(code);
       }
       return responseJSON(response, { favorite: contacts[0], hidden: contacts[1], other: contacts[2] });

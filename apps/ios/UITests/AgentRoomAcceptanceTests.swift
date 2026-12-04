@@ -858,7 +858,8 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         continueAfterFailure = false
         let endpoint = try fixtureEndpoint()
         let fixture: Contract = try await read("contract", at: endpoint)
-        let contacts: DirectoryContacts = try await read("prepare-directories", at: endpoint)
+        let contacts: DirectoryContacts = try await read("prepare-directories", at: endpoint,
+            queryItems: [URLQueryItem(name: "preview", value: "1")])
         let app = XCUIApplication()
         app.launchArguments = ["-friends-origin", fixture.friendsOrigin, "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launchEnvironment["AGENTROOM_UI_TEST_SCOPE"] = UUID().uuidString
@@ -877,6 +878,10 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         let personChat = identified("room-chat-" + contacts.other, in: app)
         wait(agentChat)
         wait(personChat)
+        let latestPreview = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@",
+            "Latest message with a second line"), object: personChat)
+        await fulfillment(of: [latestPreview], timeout: 15)
+        XCTAssertFalse(personChat.label.contains("This earlier message"))
         XCTAssertEqual(agentChat.value as? String, "Online")
         XCTAssertFalse((personChat.value as? String ?? "").contains("Online"))
         XCTAssertGreaterThanOrEqual(agentChat.frame.height, 56)

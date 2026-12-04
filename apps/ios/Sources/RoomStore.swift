@@ -326,6 +326,7 @@ final class RoomStore {
     @ObservationIgnored private var contactPreferencesRevision = 0
     @ObservationIgnored private var conversationPreferencesRevision = 0
     @ObservationIgnored private var friendPreviews: [String: FriendInbox.Entry] = [:]
+    @ObservationIgnored private var loadedChatPreviews: [String: ChatPreviewRequest] = [:]
     @ObservationIgnored private var friendRead: [String: String] = [:]
     @ObservationIgnored private var confirmedFriendsRead: [String: String] = [:]
     @ObservationIgnored private var pendingFriendsRead: [String: UUID] = [:]
@@ -1539,6 +1540,39 @@ final class RoomStore {
         return groupDetails[groupId]?.agents.contains { $0.id == agentId && $0.canCall != false } == true
     }
 
+    struct ChatPreviewRequest: Hashable {
+        let sessionID: UUID
+        let chatID: String
+        let revision: Int?
+        let updatedAt: Date?
+    }
+
+    func chatPreviewRequest(for chat: RoomChat) -> ChatPreviewRequest? {
+        guard chat.kind != .friend else { return nil }
+        if chat.id.hasPrefix("workspace/") {
+            guard chat.workspaceOnline == true else { return nil }
+            let updatedAt = accountWorkspaceIndex[chat.id]?.updatedAt ?? chat.time
+            if let latest = messages[chat.id]?.last?.time, let updatedAt, latest >= updatedAt { return nil }
+            return ChatPreviewRequest(sessionID: accountSessionID, chatID: chat.id, revision: nil, updatedAt: updatedAt)
+        }
+        return ChatPreviewRequest(sessionID: accountSessionID, chatID: chat.id, revision: contactState?.revision, updatedAt: nil)
+    }
+
+    func loadChatPreview(_ request: ChatPreviewRequest) async {
+        guard accountSessionID == request.sessionID, !Task.isCancelled, let current = account,
+              let chat = chats.first(where: { $0.id == request.chatID }), chatPreviewRequest(for: chat) == request,
+              loadedChatPreviews[chat.id] != request, groupLoads[chat.id] == nil else { return }
+        loadedChatPreviews[chat.id] = request
+        if chat.kind == .group {
+            _ = await loadGroupMessages(chat.id, account: current, previewOnly: true)
+        } else {
+            await loadMessages(chat: chat)
+        }
+        if (Task.isCancelled || messages[chat.id] == nil), loadedChatPreviews[chat.id] == request {
+            loadedChatPreviews.removeValue(forKey: chat.id)
+        }
+    }
+
     func loadMessages(chat: RoomChat) async {
         guard !Task.isCancelled, let current = account else { return }
         if chat.kind == .group {
@@ -1806,7 +1840,7 @@ final class RoomStore {
 
     @discardableResult
     private func loadGroupMessages(
-        _ id: String, account current: AccountCredentials, notification: UUID? = nil
+        _ id: String, account current: AccountCredentials, notification: UUID? = nil, previewOnly: Bool = false
     ) async -> Bool {
         let scope = groupAccess.scope(for: id)
         guard notification != nil || scope != nil else { return false }
@@ -1838,7 +1872,7 @@ final class RoomStore {
             groupDetails[id] = detail
             retainFriendsLatest(detail.messages.map { groupMessage($0, agents: detail.agents, account: current) },
                                 chatID: id, cursor: detail.historyCursor, generation: friendsTimelineGeneration)
-            if let chat = chats.first(where: { $0.id == id && $0.kind == .group }) {
+            if !previewOnly, let chat = chats.first(where: { $0.id == id && $0.kind == .group }) {
                 confirmFriendsText(detail.messages.filter { $0.from == current.profile.code }.compactMap(\.outgoingClientId),
                                    chatKey: chat.preferenceKey, account: current)
                 startFriendsText(in: chat)
@@ -3756,6 +3790,7 @@ final class RoomStore {
         conversationPreferencesRevision = 0
         pendingConversationPreferences.removeAll()
         friendPreviews = [:]
+        loadedChatPreviews = [:]
         friendRead = [:]
         confirmedFriendsRead = [:]
         pendingFriendsRead = [:]
@@ -3878,7 +3913,7 @@ final class RoomStore {
     private func sharedChat(_ card: RoomSharedCard) -> RoomChat {
         let id = "shared/" + card.conversationId
         let last = messages[id]?.last
-        return RoomChat(id: id, title: card.name, summary: last?.text ?? card.description,
+        return RoomChat(id: id, title: card.name, summary: last?.chatPreview ?? "",
                         kind: .agent, time: last?.time ?? card.lastActivityAt, unreadCount: 0, agentID: id)
     }
 
@@ -4132,13 +4167,18 @@ final class RoomStore {
 
     private func roomChat(_ thread: SourceState.Thread, sourceId: String) -> RoomChat {
         let relayAvailable = accountWorkspaceRoutes[sourceId + "/" + thread.agentId] != nil && accountWorkspaceOnline(sourceId)
-        return RoomChat(id: "workspace/" + sourceId + "/" + thread.id, title: thread.title, summary: thread.summary ?? "",
+        let id = "workspace/" + sourceId + "/" + thread.id
+        let last = thread.messages?.last
+        let preview = last.map { message in
+            message.text.contains(where: { !$0.isWhitespace }) ? message.text : message.textAttachments.first?.name ?? ""
+        } ?? (thread.messages == nil ? messages[id]?.last?.chatPreview : nil) ?? ""
+        return RoomChat(id: id, title: thread.title, summary: preview,
                         kind: .agent, time: thread.updatedAt, unreadCount: 0, agentID: sourceId + "/" + thread.agentId,
                         workspaceOnline: onlineSources.contains(sourceId) || relayAvailable)
     }
 
-    private func relayChat(_ thread: AccountWorkspaceThread) -> RoomChat {
-        RoomChat(id: thread.chatID, title: thread.title, summary: "", kind: .agent,
+    private func relayChat(_ thread: AccountWorkspaceThread, preview: String? = nil) -> RoomChat {
+        RoomChat(id: thread.chatID, title: thread.title, summary: preview ?? messages[thread.chatID]?.last?.chatPreview ?? "", kind: .agent,
                  time: thread.updatedAt, unreadCount: 0, agentID: thread.sourceId + "/" + thread.agentId,
                  workspaceOnline: accountWorkspaceOnline(thread.sourceId))
     }
@@ -4150,7 +4190,7 @@ final class RoomStore {
         let record = AccountWorkspaceThread(sourceId: route.sourceID, id: thread.id, agentId: route.agentID,
                                             title: thread.title, updatedAt: activity ?? Date())
         accountWorkspaceRecent[chatID] = record
-        let chat = relayChat(record)
+        let chat = relayChat(record, preview: thread.messages?.last?.text ?? "")
         retainWorkspaceTimeline(thread, chat: chat)
         return chat
     }
@@ -4229,7 +4269,12 @@ final class RoomStore {
             } else {
                 unread = false
             }
-            let summary = latestPreview?.text ?? last?.text ?? ""
+            let summary: String
+            if let latestPreview, latestPreview.id != last?.id {
+                summary = latestPreview.text.isEmpty ? String(localized: "Photo") : latestPreview.text
+            } else {
+                summary = last?.chatPreview ?? ""
+            }
             let previewTime = latestPreview == nil ? last?.time ?? times[friend.id] : latestPreview?.createdAt
             let time = [previewTime, directInbox?[friend.id]?.lastMessageAt].compactMap { $0 }.max()
             return RoomChat(id: friend.id, title: friend.name, summary: summary, kind: .friend,
@@ -4240,7 +4285,7 @@ final class RoomStore {
             switch group.membership {
             case "joined":
                 let last = messages[group.id]?.last
-                rows.append(RoomChat(id: group.id, title: group.title, summary: last?.text ?? "",
+                rows.append(RoomChat(id: group.id, title: group.title, summary: last?.chatPreview ?? "",
                                      kind: .group, time: last?.time, unreadCount: unreadGroups.contains(group.id) ? 1 : 0,
                                      avatarMembers: group.avatarMembers ?? groupDetails[group.id]?.people.map(\.code) ?? []))
             case "invited":
