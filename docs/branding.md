@@ -15,7 +15,7 @@ A group chat for you, your friends, and the AI you already use.
 3. 用同一个仓库 ID 验证新版能找到发布后，再将主仓库改为 `getyak/pile-in`。检查旧 Git 地址、查看 PR、下载归档和新版内更新。GitHub Pages、发布的 GitHub Action、外部部署 webhook 或其他绑定了旧名称的服务需要各自读回。
 4. 向跳过桥接版本的用户提供 Pile In 签名包手动升级说明。改名前发行的更新器只接受旧 GitHub 地址且禁止 API 跳转，因此旧 GitHub 跳转本身不足以恢复它们的自动更新。
 
-`kubbot/agentstudio` 是独立的旧 fork 更名候选。外部上游及仅具读取权限的 fork 由各自管理员处理，历史归属与第三方署名保留。桥接版更新器识别 `AgentRoom.app` 和 `Pile In.app` 两种 ZIP 路径，后续发行仍须验证由原应用就地替换。
+历史 fork 已更名为 [cubxxw/pile-in](https://github.com/cubxxw/pile-in) 和 [kubbot/pile-in](https://github.com/kubbot/pile-in)。原 Git 地址已验证可读，两个地址分别指向各自的同一份 HEAD。第三方上游及原项目署名依照历史归属保留。桥接版更新器识别 `AgentRoom.app` 和 `Pile In.app` 两种 ZIP 路径，后续发行仍须验证由原应用就地替换。
 
 ## 已安装身份
 

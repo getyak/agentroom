@@ -2,7 +2,7 @@
 <h1 align="center">Pile In</h1>
 <p align="center">Bring your friends. Invite your AI.</p>
 <p align="center">A group chat for you, your friends, and the AI you already use.</p>
-<p align="center"><a href="https://github.com/getyak/agentroom/releases">下载 Mac 版</a> · <a href="README.md">English</a> · <a href="docs/README.md">文档</a></p>
+<p align="center"><a href="https://getyak.github.io/agentroom/">官网</a> · <a href="https://github.com/getyak/agentroom/releases">下载 Mac 版</a> · <a href="README.md">English</a> · <a href="docs/README.md">文档</a></p>
 
 Pile In 是一款以本机资料为中心的 Mac 应用。先认识向导 **Kit**，找到电脑上已经配置的助手，为它们设置不同角色，再私聊或拉进群里一起做事。需要你决定的请求和做出的作品，都能回到对应对话里查看。
 
@@ -10,7 +10,7 @@ Pile In 是一款以本机资料为中心的 Mac 应用。先认识向导 **Kit*
 
 ## 从 Kit 开始
 
-Kit 使用 Pile In 图标，从本机符合条件的 Codex、Claude Code 或 Pi 中选择后端，说明选择依据，再带你完成接入。读到登录配置不代表模型已经运行成功；打开应用不会调用模型。暂时没有可用助手，也能先使用引导卡。
+Kit 使用独立的黄绿色头像，从本机符合条件的 Codex、Claude Code 或 Pi 中选择后端，说明选择依据，再带你完成接入。读到登录配置不代表模型已经运行成功；打开应用不会调用模型。暂时没有可用助手，也能先使用引导卡。
 
 1. 从 [Releases](https://github.com/getyak/agentroom/releases) 下载 Apple Silicon 压缩包，解压后将应用放进 Applications。
 2. 打开 Kit 的首段会话，查看这台电脑，添加本机助手，或连接已有账号和设备。
