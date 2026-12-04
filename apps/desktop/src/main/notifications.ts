@@ -79,7 +79,7 @@ export class DesktopNotifier {
       kind: "hello",
       priority: "normal",
       title: "Notifications are on",
-      body: "AgentRoom will let you know when an agent needs you.",
+      body: "Pile In will let you know when an agent needs you.",
       open: { view: "inbox" },
     });
   }

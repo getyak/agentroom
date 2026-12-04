@@ -3,9 +3,35 @@ import { resolveExecution } from './agent-profiles.mjs';
 import { id, now } from './store.mjs';
 
 const GUIDE = 'agentroom_guide';
-const NAME = '阿屋 Roo';
+export const GUIDE_NAME = 'Kit';
+const legacyNames = new Set(['阿屋 Roo', '阿屋', 'Roo', '小伴', 'Roomie', 'Roomie 小伴']);
 const clean = (value, max = 100) => typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f]/g, '').slice(0, max) : '';
-const instructions = '你是阿屋 Roo，AgentRoom 的向导，也是用户的第一位伙伴。用自然、简短的中文陪用户认识这台电脑、已有助手和联系人。根据提供的 guide 事实解释配置与下一步，未知就直说。引导卡提供发现环境、添加本机助手、连接账号、角色建议和其他设备入口。只有用户明确采用才创建联系人；只有产品回执才能证明申请已发送或连接已完成。检测到配置不等于实际运行成功。不索取密码，不读取凭据、无关文件或其他私聊。';
+const guideInstructions = introduction => `${introduction}用自然、简短的中文陪用户认识这台电脑、已有助手和联系人。根据提供的 guide 事实解释配置与下一步，未知就直说。引导卡提供发现环境、添加本机助手、连接账号、角色建议和其他设备入口。只有用户明确采用才创建联系人；只有产品回执才能证明申请已发送或连接已完成。检测到配置不等于实际运行成功。不索取密码，不读取凭据、无关文件或其他私聊。`;
+const oldInstructions = guideInstructions('你是阿屋 Roo，AgentRoom 的向导，也是用户的第一位伙伴。');
+const instructions = guideInstructions('你是 Kit，Pile In 的向导，也是用户的第一位伙伴。');
+
+export function availableGuideHandle(store) {
+  const handles = new Set(store.list('contact').map(contact => contact.handle));
+  let handle = 'kit';
+  for (let suffix = 2; handles.has(handle); suffix++) handle = `kit-${suffix}`;
+  return handle;
+}
+
+export function updateGuideBrand(store, contact) {
+  if (!contact || !['guide', 'roomie'].includes(contact.systemRole) || contact.nameSource === 'custom' || !legacyNames.has(contact.name)) return contact;
+  return store.transaction(() => {
+    // Existing handles are used by mentions. Keep historical messages and execution snapshots intact.
+    const updated = store.put('contact', { ...contact, name: GUIDE_NAME,
+      instructions: contact.instructions === oldInstructions ? instructions : contact.instructions,
+      availabilityReason: contact.availabilityReason === '先连接一位本机助手，阿屋就能和你聊天。' ? '先连接一位本机助手，Kit 就能和你聊天。' : contact.availabilityReason });
+    for (const thread of store.list('thread')) {
+      if (thread.kind === 'direct' && thread.title === contact.name && thread.memberIds?.includes(contact.id)) {
+        store.put('thread', { ...thread, title: GUIDE_NAME });
+      }
+    }
+    return updated;
+  });
+}
 
 /** Bounded projection for an accepted guide DM; never raw files, URLs or transcripts. */
 export function guideContext(store) {
@@ -56,17 +82,14 @@ export class WorkspaceGuide {
     if (legacy?.systemRole === 'guide') this.bindLocal(legacy, detected);
     let contact = (state?.contactId ? this.store.get('contact', state.contactId) : null)
       || this.store.get('contact', GUIDE) || (legacy?.systemRole === 'guide' ? this.store.get('contact', legacy.id) : null);
-    if (contact) contact = this.bindLocal(contact, detected);
+    if (contact) contact = this.bindLocal(updateGuideBrand(this.store, contact), detected);
     // Completing onboarding must not prevent an existing companion's first binding.
     if (!state && this.store.get('setting', 'workspace-onboarding')?.completed) return null;
     if (!contact) {
-      const handles = new Set(this.store.list('contact').map(c => c.handle));
-      let handle = 'roo';
-      for (let suffix = 2; handles.has(handle); suffix++) handle = `roo-${suffix}`;
-      contact = this.store.put('contact', { id: GUIDE, kind: 'agent', systemRole: 'guide', name: NAME, handle,
+      contact = this.store.put('contact', { id: GUIDE, kind: 'agent', systemRole: 'guide', name: GUIDE_NAME, handle: availableGuideHandle(this.store),
         description: '你的房间向导，陪你认识这台电脑上的伙伴。', instructions, color: 'teal', icon: 'auto', avatar: null,
         binding: null, configuration: { modelMode: 'follow', thinking: 'follow' }, added: true, version: 1, createdAt: now(),
-        availability: 'disconnected', availabilityReason: '先连接一位本机助手，阿屋就能和你聊天。' });
+        availability: 'disconnected', availabilityReason: '先连接一位本机助手，Kit 就能和你聊天。' });
     }
     contact = this.bindLocal(contact, detected);
     const agentId = contact.binding?.localAgentId || null;
@@ -74,13 +97,13 @@ export class WorkspaceGuide {
     const reason = agentId ? `已选择 ${providerName}：本机已安装、已检测到登录配置，模型设置有效。首次发送时会核对实际运行；后续不会自动更换助手。`
       : '还没有找到可用的本机聊天助手。先连接并登录 Codex、Claude Code、Gemini CLI 或 Pi；你现在也可以查看环境和添加联系人。';
     if (!state) {
-      // Save the onboarding flag so a restart does not mistake Roo for an old workspace.
+      // Save the onboarding flag so a restart does not mistake Kit for an old workspace.
       if (!this.store.get('setting', 'workspace-onboarding')) this.store.put('setting', { id: 'workspace-onboarding', completed: false });
       const thread = this.messenger.createChat({ kind: 'direct', memberIds: [contact.id] });
       if (!thread.messages.length) {
         thread.messages.push({ id: id('msg'), role: 'assistant', contactId: contact.id,
           contactSnapshot: { id: contact.id, kind: 'agent', systemRole: 'guide', name: contact.name, color: contact.color, avatar: contact.avatar },
-          text: '嗨，我是阿屋 Roo，先陪你把这个房间安顿好。\n\n你想先认识这台电脑上的助手，还是连接一位已有的伙伴？下面的引导卡可以带你开始。',
+          text: '嗨，我是 Kit。你想先找到这台电脑上的助手，还是已经有个点子想拉个群？我可以帮你把人和 AI 叫到一起。',
           attachments: [], createdAt: now(), recipientIds: ['self', contact.id] });
         thread.summary = '认识环境，找到你的第一位伙伴';
         this.store.put('thread', thread);

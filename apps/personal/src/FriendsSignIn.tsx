@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, Mail } from "lucide-react";
-import mark from "@agentstudio/brand/assets/agentroom-favicon.png";
+import mark from "@agentstudio/brand/assets/pile-in-favicon.png";
 import apple from "@agentstudio/brand/assets/sign-in-apple.png";
 import google from "@agentstudio/brand/assets/sign-in-google.png";
 import { authenticateFriends, friendsProviderLabels, type FriendsProvider, type ProviderProof } from "./friends-provider";
@@ -158,7 +158,7 @@ export function FriendsSignIn<T>({ available, providers, origin, focusOnMount, o
     setLinkConflict(false);
     setShowEmail(true);
   };
-  const title = challenge ? "输入验证码" : emailVisible && linkProof ? "验证邮箱" : emailVisible && showEmail ? "邮箱登录" : "登录 AgentRoom";
+  const title = challenge ? "输入验证码" : emailVisible && linkProof ? "验证邮箱" : emailVisible && showEmail ? "邮箱登录" : "登录 Pile In";
   return <form className="friends-card friends-sign-in" data-testid="friends-account-login" onSubmit={event => {
     event.preventDefault();
     if (emailVisible && !linkConflict) void (challenge ? verify() : send());

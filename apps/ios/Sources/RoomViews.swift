@@ -92,7 +92,7 @@ struct RoomRootView: View {
         .onChange(of: store.noticeFocus, initial: true) { _, notice in
             if let notice, store.claimNoticeFocus(notice) { showNotice(notice) }
         }
-        .alert("AgentRoom", isPresented: Binding(
+        .alert("Pile In", isPresented: Binding(
             get: { store.errorMessage != nil },
             set: { if !$0 { store.errorMessage = nil } }
         )) {
@@ -858,7 +858,7 @@ private struct RoomAgentList: View {
                         RoomEmptyView(
                             title: "Your Agents",
                             symbol: "sparkles",
-                            detail: store.sources.isEmpty ? "Sign in to AgentRoom on your Mac with the same account to see your Agents here." : "Agents available to this device will appear here.",
+                            detail: store.sources.isEmpty ? "Sign in to Pile In on your Mac with the same account to see your Agents here." : "Agents available to this device will appear here.",
                             actionTitle: store.sources.isEmpty ? "Pair a workspace" : nil,
                             action: addSource
                         )
@@ -2001,15 +2001,15 @@ struct RoomPrimaryButton: View {
 }
 
 enum RoomTheme {
-    static let page = adaptive(light: 0xF7F8F5, dark: 0x111613)
-    static let surface = adaptive(light: 0xFFFFFF, dark: 0x1B241E)
-    static let secondarySurface = adaptive(light: 0xEBEFEA, dark: 0x253029)
-    static let avatarSurface = adaptive(light: 0xE3EDE4, dark: 0x22352A)
-    static let accent = adaptive(light: 0x236644, dark: 0xA7D8B7)
-    static let primaryButtonTint = adaptive(light: 0x236644, dark: 0x2D6749)
-    static let actionFill = adaptive(light: 0x216043, dark: 0xA5D3B0)
-    static let onAccent = adaptive(light: 0xFFFFFF, dark: 0x14251B)
-    static let outgoing = adaptive(light: 0xDCEBDF, dark: 0x284638)
+    static let page = adaptive(light: 0xF7F5EB, dark: 0x161620)
+    static let surface = adaptive(light: 0xFFFFFF, dark: 0x212130)
+    static let secondarySurface = adaptive(light: 0xEEECF6, dark: 0x2B2B42)
+    static let avatarSurface = adaptive(light: 0xE9E7FF, dark: 0x343350)
+    static let accent = adaptive(light: 0x3B44EC, dark: 0xB9B9FF)
+    static let primaryButtonTint = adaptive(light: 0x3B44EC, dark: 0x595BC7)
+    static let actionFill = adaptive(light: 0x3B44EC, dark: 0xB9B9FF)
+    static let onAccent = adaptive(light: 0xFFFFFF, dark: 0x191935)
+    static let outgoing = adaptive(light: 0xE9E7FF, dark: 0x383868)
 
     private static func adaptive(light: UInt32, dark: UInt32) -> Color {
         Color(uiColor: UIColor { traits in

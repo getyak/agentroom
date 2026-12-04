@@ -50,14 +50,14 @@ export function MyProfile({ owner, agents, pending, matrix, matrixPending, start
             <button className="im-text-button" type="button" data-testid="im-me-add-agent" onClick={onAddAgent}><Plus size={16} />添加 Agent</button>
           </div>
           {matrix && <div className="im-my-agent-source">
-            <span>{matrixProfile ? "加密好友" : "AgentRoom 好友"}</span>
+            <span>{matrixProfile ? "加密好友" : "Pile In 好友"}</span>
             <button type="button" className="im-text-button" data-testid="im-me-switch-profile-source" onClick={() => setShowAgentRoom(current => !current)}>
-              {matrixProfile ? "管理 AgentRoom 好友名片" : "返回加密好友名片"}
+              {matrixProfile ? "管理 Pile In 好友名片" : "返回加密好友名片"}
             </button>
           </div>}
           {agents.length || otherAgents?.length ? <>
             <p className="im-my-visibility-label">{matrixProfile ? "已核验的好友可见。首次对话申请由你审批。" :
-              publishedAgents ? "展示名称给已互加的好友。访客看到的代表 Agent 在「编辑名片」里选择。" : "登录 AgentRoom 后可设置好友可见性。"}</p>
+              publishedAgents ? "展示名称给已互加的好友。访客看到的代表 Agent 在「编辑名片」里选择。" : "登录 Pile In 后可设置好友可见性。"}</p>
             {orderedAgents.map(agent => {
               const published = publishedAgents?.find(item => item.id === agent.id);
               const canShow = !matrixProfile || (agent.added !== false && agent.federatedVisibility !== "private" && !agent.externalGuest && !agent.groupLegacy);

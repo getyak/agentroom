@@ -52,7 +52,7 @@ export function SignInScreen({ notice, openFriends }: { notice: string | null; o
         <View style={s.mark}>
           <Text style={s.markText}>P</Text>
         </View>
-        <Text style={s.title}>AgentRoom</Text>
+        <Text style={s.title}>Pile In</Text>
         <Text style={s.lead}>Your chats and your AI agents, in one inbox.</Text>
 
         <View style={s.form}>
@@ -108,7 +108,7 @@ export function SignInScreen({ notice, openFriends }: { notice: string | null; o
           )}
           <ErrorText testID="signin-error" text={error} />
         </View>
-        {openFriends && <Button title="使用 AgentRoom 账号" variant="link" testID="signin-open-friends" onPress={openFriends} />}
+        {openFriends && <Button title="使用 Pile In 账号" variant="link" testID="signin-open-friends" onPress={openFriends} />}
         <Text style={s.server}>Server: {serverUrl}</Text>
       </ScrollView>
     </KeyboardAvoidingView>

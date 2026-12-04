@@ -67,7 +67,7 @@ export class PersonalNotifications {
     const keys = Object.keys(input);
     if (kind === "state" && keys.length === 1) return this.prefs;
     if (kind === "test" && keys.length === 1 && this.enabled) {
-      this.present({ title: "AgentRoom", body: "这是一条测试通知。", silent: true });
+      this.present({ title: "Pile In", body: "这是一条测试通知。", silent: true });
       return this.prefs;
     }
     if (kind === "system-settings" && keys.length === 1 && process.platform === "darwin") {
@@ -94,7 +94,7 @@ export class PersonalNotifications {
     }
     this.prefs = next;
     if (old.enabled && !next.enabled) this.clearLive();
-    if (next.enabled && !old.enabled) this.present({ title: "AgentRoom", body: "桌面通知已开启。", silent: true });
+    if (next.enabled && !old.enabled) this.present({ title: "Pile In", body: "桌面通知已开启。", silent: true });
     return next;
   }
 

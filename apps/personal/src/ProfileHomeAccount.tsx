@@ -69,7 +69,7 @@ export function ProfileHomeAccount({ owner, state, offline, startSignIn, hasMatr
     </section> : current === "preview" && preview ? <section className="friends-card" data-testid="im-me-preview">
       <div className="friends-actions" aria-label="名片预览视角">
         <button type="button" className="friends-button" aria-pressed={audience === "visitor"} data-testid="im-me-preview-visitor" onClick={() => setAudience("visitor")}>受邀访客</button>
-        <button type="button" className="friends-button" aria-pressed={audience === "friend"} data-testid="im-me-preview-friend" onClick={() => setAudience("friend")}>AgentRoom 好友</button>
+        <button type="button" className="friends-button" aria-pressed={audience === "friend"} data-testid="im-me-preview-friend" onClick={() => setAudience("friend")}>Pile In 好友</button>
       </div>
       <SocialProfileCard profile={preview} origin={origin} preview actions={<button type="button" className="friends-button primary" disabled>
         {audience === "visitor" ? "发送好友申请" : "发消息"}</button>} />
@@ -93,9 +93,9 @@ export function ProfileHomeAccount({ owner, state, offline, startSignIn, hasMatr
       </section>
       <section className="friends-card im-my-account-status" data-testid={signedIn ? "friends-account-signed-in" : undefined}>
         <div className="im-my-account-heading">
-          <div><h3>AgentRoom 账号</h3><span className="im-my-account-state" role="status">{label}</span></div>
+          <div><h3>Pile In 账号</h3><span className="im-my-account-state" role="status">{label}</span></div>
           {signedIn && <button type="button" className="im-text-button" data-testid="im-me-account-settings" onClick={() => setSection("account")}><Settings2 size={15} />管理账号</button>}
-          {canSignIn && <button type="button" className="friends-button primary" data-testid="im-me-sign-in" onClick={() => setSection("login")}>{status === "expired" ? "重新登录" : "登录 AgentRoom"}</button>}
+          {canSignIn && <button type="button" className="friends-button primary" data-testid="im-me-sign-in" onClick={() => setSection("login")}>{status === "expired" ? "重新登录" : "登录 Pile In"}</button>}
           {status === "offline" && <button type="button" className="friends-button" data-testid="im-me-account-retry" onClick={onRetry}>重试</button>}
         </div>
         {description && <p className="im-my-description">{description}</p>}

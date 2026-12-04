@@ -8,9 +8,9 @@ import { createInterface } from 'node:readline/promises';
 import { parseArgs } from 'node:util';
 import { createPairedRunnerClient, pairedRunnerOrigin, pairedRunnerPlatform, runPairedRunner } from './paired-runner-worker.mjs';
 
-const usage = `AgentRoom 后台运行器（Linux / WSL 2 / macOS，Node.js 22.13+）
+const usage = `Pile In 后台运行器（Linux / WSL 2 / macOS，Node.js 22.13+）
   node runner.mjs doctor
-  node runner.mjs pair --origin https://<AgentRoom 域名> --harness codex
+  node runner.mjs pair --origin https://<Pile In 域名> --harness codex
   node runner.mjs run
 
 选项
@@ -150,7 +150,7 @@ async function doctor(path, configPath, platform, values) {
   process.stdout.write(`${platformNames[platform]} · Node.js ${process.versions.node}\n`);
   for (const harness of harnesses) process.stdout.write(`${harnessNames[harness.id]} ${harness.requiredVersion}  ${harness.message || '本机配置可用'}\n`);
   const labels = { unpaired: '尚未配对', paired: '源站已验证配对凭据', configuration_changed: '本机配置已变化，请重新配对',
-    revoked: '配对已撤销', service_unreachable: '暂时无法验证 AgentRoom 源站' };
+    revoked: '配对已撤销', service_unreachable: '暂时无法验证 Pile In 源站' };
   const statuses = { waiting: '等待首次启动', ready: '运行器在线且就绪', offline: '运行器离线', stopped: '运行器已停止',
     configuration_changed: '运行器配置待检查', stop_unconfirmed: '本机进程停止未确认' };
   process.stdout.write([labels[pairing.status], statuses[pairing.runnerStatus]].filter(Boolean).join(' · ') + '\n');
@@ -175,7 +175,7 @@ async function writeConfig(path, configPath, config) {
 async function pair(path, configPath, values, platform) {
   let origin;
   try { origin = pairedRunnerOrigin(values.origin); }
-  catch { throw new RunnerSetupError('请用 --origin 指定 AgentRoom 的 HTTPS 源站地址'); }
+  catch { throw new RunnerSetupError('请用 --origin 指定 Pile In 的 HTTPS 源站地址'); }
   const { fingerprint } = await prepareHarness(values.harness);
   try {
     await ownerPath(configPath, false);
@@ -249,7 +249,7 @@ async function run(path, configPath) {
     await runPairedRunner({
       client, signal: stop.signal,
       beforePoll: assertBinding,
-      onConnectionState: online => process.stdout.write(online ? 'AgentRoom 运行器已连接。\n' : '连接中断，等待重连。\n'),
+      onConnectionState: online => process.stdout.write(online ? 'Pile In 运行器已连接。\n' : '连接中断，等待重连。\n'),
       execute: async ({ id, messages }, signal) => {
         await assertBinding();
         if (!messages.length || messages.length > 17 || messages.some(message =>
@@ -282,7 +282,7 @@ async function run(path, configPath) {
     });
     if (bindingChanged) throw new RunnerSetupError('本机助手的认证或配置已变化，请重新配对');
     await report('stopped');
-    process.stdout.write('AgentRoom 运行器已停止。\n');
+    process.stdout.write('Pile In 运行器已停止。\n');
   } catch (error) {
     if (error?.code === 'stop_unconfirmed') await report('stop_unconfirmed');
     else if (bindingChanged) await report('configuration_changed');

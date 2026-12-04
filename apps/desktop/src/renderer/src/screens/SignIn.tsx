@@ -1,4 +1,4 @@
-import appIcon from "@agentstudio/brand/assets/agentstudio.png";
+import appIcon from "@agentstudio/brand/assets/pile-in.png";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { desktop } from "../lib/desktop";
 import { errorText } from "../lib/errors";
@@ -95,7 +95,7 @@ export function SignIn({
       <div className="drag-strip" />
       <div className="signin-card">
         <img className="brand-mark" src={appIcon} alt="" aria-hidden draggable={false} />
-        <h1 className="display">AgentRoom</h1>
+        <h1 className="display">Pile In</h1>
         <p className="muted">
           Your people and your agents, in one inbox. We'll leave the light on.
         </p>

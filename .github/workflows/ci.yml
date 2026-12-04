@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       compile_ios:
-        description: Compile the AgentRoom iOS Simulator target
+        description: Compile the Pile In iOS Simulator target
         type: boolean
         default: false
   push:

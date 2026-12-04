@@ -46,7 +46,7 @@ export async function authenticateFriends(provider: FriendsProvider, signal: Abo
       if (desktop) result = await desktop.openFriendsSignIn?.(state);
       else if (popup && tokenPattern.test(state) && url === `${location.origin}/auth/friends/start/${state}`) {
         result = await browserReturn(state, popup, url, signal);
-      } else throw new Error("无法打开 AgentRoom 登录页面。");
+      } else throw new Error("无法打开 Pile In 登录页面。");
     } finally {
       signal.removeEventListener("abort", cancel);
     }

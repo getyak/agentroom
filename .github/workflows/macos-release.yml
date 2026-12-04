@@ -58,12 +58,12 @@ jobs:
 
   validate-tag:
     if: >-
-      github.repository == 'getyak/agentroom' && github.ref == 'refs/heads/main' &&
+      github.repository_id == '1454990006' && github.ref == 'refs/heads/main' &&
       (github.event_name == 'workflow_dispatch' ||
         (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' &&
         github.event.workflow_run.conclusion == 'success' &&
         github.event.workflow_run.path == '.github/workflows/macos-release-tag.yml' &&
-        github.event.workflow_run.head_repository.full_name == github.repository))
+        github.event.workflow_run.head_repository.id == github.event.repository.id))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -117,7 +117,7 @@ jobs:
       - run: pnpm install --frozen-lockfile --filter '@agentstudio/desktop...'
       - run: pnpm --filter @agentstudio/core build
       - run: pnpm --filter @agentstudio/desktop build
-      - name: Sign and notarize AgentRoom
+      - name: Sign and notarize Pile In
         env:
           AGENTSTUDIO_MAC_OUTPUT: ${{ runner.temp }}/agentroom-mac
           AGENTSTUDIO_MAC_SIGN_IDENTITY: ${{ vars.MAC_SIGN_IDENTITY }}

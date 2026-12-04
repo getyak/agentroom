@@ -54,5 +54,5 @@ test('never opens a same-build web server started by an agent task', async t => 
 });
 
 test('does not choose between two application instances or start a replacement', async () => {
-  await assert.rejects(findWorkspace({ executable, revision, processes: `10 1 ${executable}\n11 1 ${executable}`, listeners: () => { throw new Error('must not inspect ambiguous instances'); } }), /多个 AgentRoom 实例/);
+  await assert.rejects(findWorkspace({ executable, revision, processes: `10 1 ${executable}\n11 1 ${executable}`, listeners: () => { throw new Error('must not inspect ambiguous instances'); } }), /多个 Pile In 实例/);
 });

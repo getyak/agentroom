@@ -159,7 +159,7 @@ export class Messenger {
 
   saveContact(body, contactId) {
     const previous = contactId ? this.store.require('contact', contactId) : null;
-    if (previous?.systemRole === 'roomie') fail('请在小伴对话中更换配置，系统身份不能通过普通联系人编辑');
+    if (previous?.systemRole === 'roomie') fail('请在 Kit 对话中更换配置，系统身份不能通过普通联系人编辑');
     if (contactId === SELF) fail('本机本人身份不能通过联系人编辑');
     if (previous && body.version !== previous.version) fail('联系人已更新，请重新打开后编辑', 409, 'version_conflict');
     const kind = body.kind ?? previous?.kind;
@@ -458,7 +458,7 @@ export class Messenger {
 
   appendAcceptedMessage(thread, body, validateInput, actorId, { workspaceTrigger, goalSchedule, taskPlan }) {
     if (thread.taskTeam?.finishedAt) fail('这次任务已经结束', 409, 'task_team_finished');
-    if (thread.purpose === 'roomie') fail('请使用小伴的配置对话入口', 409, 'roomie_route');
+    if (thread.purpose === 'roomie') fail('请使用 Kit 的配置对话入口', 409, 'roomie_route');
     if (!thread.memberIds.includes(actorId)) fail('你已不在这个群聊中', 403, 'membership_required');
     const publication = this.options.groupSharing?.prepareMessage(thread, body, actorId);
     const basic = validateInput({ ...body, mode: 'local', localAgentId: 'codex', action: undefined });

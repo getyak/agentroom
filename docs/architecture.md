@@ -1,10 +1,10 @@
-# AgentRoom 架构
+# Pile In 架构
 
 状态基线：`v0.2.0-alpha.1`。本文说明当前实现；标为「后续设计」的内容进入[实施方案](plans/architecture-evolution.md)，不代表已经上线。主仓库为 [getyak/agentroom](https://github.com/getyak/agentroom)。
 
 ## 产品与运行范围
 
-AgentRoom 围绕同一份个人工作区组织联系人、对话、运行、决定与作品。阿屋 Roo 是首次进入的向导，复用现有联系人和执行系统。工作区由一台 Mac 上的 Electron 应用持有；外部模型、个人服务和其他设备按明确连接参与。
+Pile In 围绕同一份个人工作区组织联系人、对话、运行、决定与作品。Kit 是首次进入的向导，复用现有联系人和执行系统。工作区由一台 Mac 上的 Electron 应用持有；外部模型、个人服务和其他设备按明确连接参与。
 
 默认模式使用 Electron、React 与 Node/SQLite。桌面个人模式可以连接 Matrix 账号，在现有 Messenger 中收发加密的远程会话。独立的旧 Matrix 收件箱和 Go/PostgreSQL/Synapse 栈仍作为兼容入口。辅助 Web 便于开发和验收，其数据目录与桌面分开。 [个人模式的 Matrix 会话](matrix-events.md#个人模式的联邦会话) · [兼容入口](legacy-matrix.md)
 
@@ -40,7 +40,7 @@ flowchart TB
 | Renderer | React 视图、草稿、导航与当前选择 | 生产 CSP 禁止直接 API 网络请求；不暴露通用文件系统或任意 shell 能力。 |
 | Preload / main | 固定 IPC、原生保存、窗口与菜单、服务登录、预览协议 | 校验可信顶层文档及请求形状；凭据不返回普通界面响应。 |
 | Utility | 一个工作区的领域记录、队列、执行和恢复 | 使用自有随机回环端口；校验工作区/进程身份，不附着旧 Web 服务。 |
-| CLI / 远端 | 实际模型执行或外部服务状态 | 沿用对应账号和权限。AgentRoom 的提示词不构成完整 OS 沙箱。 |
+| CLI / 远端 | 实际模型执行或外部服务状态 | 沿用对应账号和权限。Pile In 的提示词不构成完整 OS 沙箱。 |
 
 实现入口：[personal-host.ts](../apps/desktop/src/main/personal-host.ts)、[worker.mjs](../apps/desktop/src/main/worker.mjs)、[IPC 路由白名单](../apps/desktop/src/shared/personal-api.ts)、[后端组装](../apps/personal/server/index.mjs)。
 
@@ -117,7 +117,7 @@ sequenceDiagram
 | 服务器 Agent 节点 | 默认回环 `18749`，另配 Tailscale Serve HTTPS | 已授权节点的发现与 A2A；不公开桌面数据库。 |
 | Mac 设备共享 | 本机实际拥有的 Tailscale IPv4，`18750` | 显式选定的联系人目录与受认证 A2A；不开放个人 API。 |
 | Friends 与 Web 工作区 | 独立的 `127.0.0.1:18753`，由部署者提供 HTTPS | 独立浏览器入口、好友账号和会话、已授权 A2A、运行器下载与配对。桌面好友模块通过固定 IPC 接入。 |
-| 个人模式 Matrix 客户端 | AgentRoom 托管或用户指定的 homeserver | 独立的沙盒窗口持有持久加密存储。主进程通过固定 IPC 提供加密会话操作和视图。 |
+| 个人模式 Matrix 客户端 | Pile In 托管或用户指定的 homeserver | 独立的沙盒窗口持有持久加密存储。主进程通过固定 IPC 提供加密会话操作和视图。 |
 | Matrix 栈 | 独立固定端口集合 | 见 [Matrix 兼容说明](legacy-matrix.md#进程与端口)。 |
 
 Mac-to-Mac 目录共享和服务器执行已经存在。两者都不等于桌面数据库同步、全局用户身份或完整好友关系。令牌授予对应接口的访问，不能被写成通用账号归属证明。详见[设备共享](personal/peer-devices.md)与[服务器节点](personal/remote-nodes.md)。
@@ -142,17 +142,17 @@ Mac-to-Mac 目录共享和服务器执行已经存在。两者都不等于桌面
 
 The [merged-feature audit](migrations/agentstudio-merged-features.md) reconciles all old merged PRs with this architecture. `GroupSharing` projects reviewed public scope onto the existing Messenger thread; it creates no separate conversation ledger or general executor. Its separate guest listener cannot route owner APIs. Published Codex/Pi turns use isolated user context and a group-only tool catalog. `GroupArtifacts` reuses immutable ArtifactStore revisions for notes and games, retaining source permissions across later reads. `ProjectResources` provides bounded read-only selected-directory tools with audience/binding/authentication checks.
 
-Roo's sidebar, direct chat and inline setup share one persistent conversation and ordinary message queue; setup has no separate chat composer. Automatic first binding checks the saved default, Codex, Claude, Gemini ACP and Pi, without starting a model on discovery. Explicit role preparation remains a separate verified background job. Roo's setup panel reuses the restored `Roomie` job storage/API for compatibility, without inserting another default assistant or replacing the newer first-use flow. Modern ChatTools/Decisions still own model-initiated membership and cross-chat mutations. Group invitation preparation only creates a reviewable draft; publication remains an owner action. Project/group/chat provenance and publication epochs are checked at use and dispatch, including deferred MCP children.
+Kit's sidebar, direct chat and inline setup share one persistent conversation and ordinary message queue; setup has no separate chat composer. Automatic first binding checks the saved default, Codex, Claude, Gemini ACP and Pi, without starting a model on discovery. Explicit role preparation remains a separate verified background job. Kit's setup panel reuses the restored `Roomie` job storage/API for compatibility, without inserting another default assistant or replacing the newer first-use flow. Modern ChatTools/Decisions still own model-initiated membership and cross-chat mutations. Group invitation preparation only creates a reviewable draft; publication remains an owner action. Project/group/chat provenance and publication epochs are checked at use and dispatch, including deferred MCP children.
 
 ## Assistant discovery and ACP (GET-552)
 
 The personal utility owns an AssistantManager alongside native discovery. It reads fixed upstream metadata, caches validated directories, owns versioned install jobs/manifests and resolves launch coordinates. Assistant inventory enriches existing native profiles and adds installed ACP adapters without adopting contacts. Accepted execution snapshots retain server-owned coordinates. The retained ACP client owns one process and session per run. Managed private ACP chats use the same worker and existing session ledger, with an exact provider resume path and verified groups for owned subprocesses. The renderer requests only fixed catalog/install actions over existing personal IPC. [Lifecycle, compatibility and acceptance boundaries](personal/assistant-management.md).
 
-The personal worker owns a private contact-session ledger (`conversation-sessions.mjs`). Its first verified adapter (`conversation-pi.mjs`, Pi 0.85.1) resumes an exact profile-owned JSONL file in a stable per-session working directory, using explicit provider/model and a trusted receipt extension. No CLI stays resident between turns. Incremental transport removes already acknowledged message/material bodies from AgentRoom's next prompt; it does not promise lower provider-side history tokens. Sessions are isolated by chat, contact, membership epochs, persona/model and a private credential/configuration/environment fingerprint. Dynamic credential commands cannot establish a stable fingerprint and retain stateless compatibility. Session files are private application data and are never imported from global CLI history. Acknowledgement/publication share one SQLite transaction (nested store operations use savepoints); possible backend dispatch is tracked separately and reconciled against original receipts before any later turn. Other adapters and project/shared/goal/coauthor/legacy paths retain existing execution.
+The personal worker owns a private contact-session ledger (`conversation-sessions.mjs`). Its first verified adapter (`conversation-pi.mjs`, Pi 0.85.1) resumes an exact profile-owned JSONL file in a stable per-session working directory, using explicit provider/model and a trusted receipt extension. No CLI stays resident between turns. Incremental transport removes already acknowledged message/material bodies from Pile In's next prompt; it does not promise lower provider-side history tokens. Sessions are isolated by chat, contact, membership epochs, persona/model and a private credential/configuration/environment fingerprint. Dynamic credential commands cannot establish a stable fingerprint and retain stateless compatibility. Session files are private application data and are never imported from global CLI history. Acknowledgement/publication share one SQLite transaction (nested store operations use savepoints); possible backend dispatch is tracked separately and reconciled against original receipts before any later turn. Other adapters and project/shared/goal/coauthor/legacy paths retain existing execution.
 
 Roo optionally observes changed group/environment context through the existing Roomie job queue and restricted Codex/Pi harness (`roomie-context.mjs`). This is a separate opt-in from configuration monitoring. Read-only tools reuse ChatTools membership and provenance; evidence-backed advice lands in Roo’s original DM with source dependencies and sampling time. No additional model pool or automatic group/contact mutations are introduced. See [Roomie](personal/roomie.md).
 
 
 ## 标准协议依赖
 
-Electron utility 从其私有 ESM 包加载 ACPX、A2A JS 和 MCP TypeScript 客户端，桌面 UI 继续使用现有固定 IPC。个人 ACP 私聊复用会话台账和 Decisions。A2A 标准卡片连接记录已确认的协议与租户，私有节点继续使用原任务回执。MCP SDK 管理传输，工具的权限、调用意图和核查仍由 AgentRoom 的运行记录持有。详见 [API](api.md#标准-a2amcp-和本机-acp)。
+Electron utility 从其私有 ESM 包加载 ACPX、A2A JS 和 MCP TypeScript 客户端，桌面 UI 继续使用现有固定 IPC。个人 ACP 私聊复用会话台账和 Decisions。A2A 标准卡片连接记录已确认的协议与租户，私有节点继续使用原任务回执。MCP SDK 管理传输，工具的权限、调用意图和核查仍由 Pile In 的运行记录持有。详见 [API](api.md#标准-a2amcp-和本机-acp)。

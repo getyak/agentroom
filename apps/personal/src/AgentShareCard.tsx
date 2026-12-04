@@ -172,7 +172,7 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
             if (errorCode(error) !== "card_handoff_invalid") throw error;
             // An existing cookie may belong to a different visitor on this card.
             setUnavailable(true);
-            setProblem("连接码已失效。请从原网页重新打开 AgentRoom 以继续原对话。");
+            setProblem("连接码已失效。请从原网页重新打开 Pile In 以继续原对话。");
           }
         } else if (next?.canResume) {
           const conversation = await cardAction<CardConversation>("card-open", { token }, signal);
@@ -235,7 +235,7 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
     const name = preview?.card.name;
     if (!name) return;
     const previous = document.title;
-    document.title = `${name} · AgentRoom`;
+    document.title = `${name} · Pile In`;
     return () => { document.title = previous; };
   }, [preview?.card.name]);
 
@@ -367,7 +367,7 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
   const locked = view?.access === "pending" || view?.access === "denied";
   const status = view ? syncProblem || statusText(view) : "";
   const desktopActions = !appWindow && <>
-    {mac && <button type="button" className="friends-text" disabled={busy} data-testid="agent-share-open-mac" onClick={openDesktop}><ArrowUpRight size={15} aria-hidden="true" /><span>在 AgentRoom 中打开</span></button>}
+    {mac && <button type="button" className="friends-text" disabled={busy} data-testid="agent-share-open-mac" onClick={openDesktop}><ArrowUpRight size={15} aria-hidden="true" /><span>在 Pile In 中打开</span></button>}
     {mac && desktopLink && <a href={desktopLink} className="friends-text" data-testid="agent-share-retry-mac"><ArrowUpRight size={15} aria-hidden="true" /><span>重新打开 App</span></a>}
     <a href={preview.macDownloadUrl || releaseUrl} target="_blank" rel="noopener noreferrer" className="friends-text" data-testid="agent-share-download"><ArrowDownToLine size={15} aria-hidden="true" /><span>下载 Mac 版</span></a>
   </>;
@@ -376,7 +376,7 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
 
   if (view) return <section className="im-app agent-share-shell" data-testid="agent-share-card">
     <aside className="im-list-panel agent-share-inbox" data-testid="agent-share-inbox" aria-label="会话列表">
-      <div className="agent-share-inbox-title"><MessageCircle size={17} aria-hidden="true" />AgentRoom</div>
+      <div className="agent-share-inbox-title"><MessageCircle size={17} aria-hidden="true" />Pile In</div>
       <div className="im-chat-row selected" aria-current="true">
         {avatar}
         <span className="im-row-copy"><strong>{card.name}</strong><small>{view.access === "pending" ? "等待审批" : card.ownerName + " 分享的 Agent"}</small></span>

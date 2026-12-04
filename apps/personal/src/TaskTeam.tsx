@@ -155,7 +155,7 @@ export function TaskTeamProgress({ thread, onUpdated }: { thread: Thread; onUpda
     {unconfirmedStop && !team.finishedAt && <button type="button" className="im-text-button" disabled={busy}
       data-testid="im-task-team-check-stop" onClick={() => setConfirmStop(unconfirmedStop.id)}>原任务停止确认</button>}
     {confirmStop && <Modal title="确认原任务已停止" className="im-dialog" onClose={() => { if (!busy) setConfirmStop(""); }}>
-      <p>先尝试核查原任务。若仍无法读回，请在原服务检查。确认它已停止或不存在后，AgentRoom 将结束该步骤并阻塞依赖它的后续步骤。</p>
+      <p>先尝试核查原任务。若仍无法读回，请在原服务检查。确认它已停止或不存在后，Pile In 将结束该步骤并阻塞依赖它的后续步骤。</p>
       <button type="button" className="im-primary" data-testid="im-task-team-confirm-stop" disabled={busy}
         onClick={() => void update("acknowledge-task-team-stop", confirmStop)}>已核对，任务已停止或不存在</button>
     </Modal>}

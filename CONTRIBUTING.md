@@ -1,4 +1,4 @@
-# Contributing to AgentRoom
+# Contributing to Pile In
 
 Development now happens at **[getyak/agentroom](https://github.com/getyak/agentroom)**. Open new issues and PRs here, targeting `main`. The [repository guide](docs/repository.md) explains existing checkouts and the internal AgentStudio identifiers that remain compatible.
 

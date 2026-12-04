@@ -3,8 +3,11 @@ import { createWriteStream } from "node:fs";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
-export const releasesPage = "https://github.com/getyak/agentroom/releases";
-export const releasesAPI = "https://api.github.com/repos/getyak/agentroom/releases?per_page=20";
+export const releaseRepositoryId = "1454990006";
+export const releasesPage = "https://github.com/getyak/pile-in/releases";
+export const legacyReleasesPage = "https://github.com/getyak/agentroom/releases";
+// GitHub's numeric repository endpoint keeps the feed on the same project through a rename.
+export const releasesAPI = `https://api.github.com/repositories/${releaseRepositoryId}/releases?per_page=20`;
 const maxArchiveBytes = 512 * 1024 * 1024;
 const versionPattern = /^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})(?:-(alpha|beta|rc)\.(0|[1-9]\d{0,8}))?$/;
 const channels = ["alpha", "beta", "rc", "stable"];
@@ -22,10 +25,13 @@ export type UpdateRelease = {
 
 type ReleaseAsset = { name?: unknown; state?: unknown; digest?: unknown; browser_download_url?: unknown; size?: unknown };
 
-function verifiedArchive(assets: ReleaseAsset[], version: string, name: string): UpdateRelease["archive"] | undefined {
-  const url = `${releasesPage}/download/v${version}/${name}`;
+function verifiedArchive(assets: ReleaseAsset[], version: string, arch: string, signed: boolean): UpdateRelease["archive"] | undefined {
+  const suffix = `-${version}-macOS-${arch}${signed ? "-update" : ""}.zip`;
   for (const asset of assets) {
-    if (asset?.state !== "uploaded" || asset.name !== name || asset.browser_download_url !== url) continue;
+    if (asset?.state !== "uploaded" || (asset.name !== "Pile-In" + suffix && asset.name !== "AgentRoom" + suffix)) continue;
+    const assetPath = `/download/v${version}/${asset.name}`;
+    const url = asset.browser_download_url;
+    if (url !== releasesPage + assetPath && url !== legacyReleasesPage + assetPath) continue;
     const digest = typeof asset.digest === "string" && /^sha256:([a-f0-9]{64})$/.exec(asset.digest);
     if (digest && typeof asset.size === "number" && Number.isSafeInteger(asset.size) && asset.size > 0 && asset.size <= maxArchiveBytes) {
       return { url, size: asset.size, sha256: digest[1]! };
@@ -48,9 +54,8 @@ export function selectUpdate(value: unknown, current: string, arch: string, canI
     const firstDifference = parts.findIndex((part, index) => part !== highest[index]);
     if (firstDifference < 0 || parts[firstDifference]! < highest[firstDifference]!) continue;
 
-    const base = `AgentRoom-${version}-macOS-${arch}`;
-    const signed = verifiedArchive(release.assets, version, base + "-update.zip");
-    const archive = signed ?? (!canInstall ? verifiedArchive(release.assets, version, base + ".zip") : undefined);
+    const signed = verifiedArchive(release.assets, version, arch, true);
+    const archive = signed ?? (!canInstall ? verifiedArchive(release.assets, version, arch, false) : undefined);
     if (!archive) continue;
     highest = parts;
     chosen = { version, manual: !canInstall, archive };
@@ -60,7 +65,7 @@ export function selectUpdate(value: unknown, current: string, arch: string, canI
 
 export async function findUpdate(current: string, arch: string, canInstall: boolean) {
   const response = await fetch(releasesAPI, {
-    headers: { Accept: "application/vnd.github+json", "User-Agent": "AgentRoom-Desktop" },
+    headers: { Accept: "application/vnd.github+json", "User-Agent": "Pile-In-Desktop" },
     redirect: "error", signal: AbortSignal.timeout(15_000),
   });
   if (!response.ok || !response.body) throw new Error("Could not check releases");
@@ -82,6 +87,11 @@ export async function downloadUpdate(archive: UpdateRelease["archive"], path: st
   const idle = setTimeout(() => stalled.abort(new Error("Update download stalled")), 2 * 60_000);
   idle.unref();
   try {
+    // Release metadata cached across cutover can still carry the former download URL.
+    const legacyDownload = legacyReleasesPage + "/download/";
+    const renamedAsset = archive.url.startsWith(legacyDownload)
+      ? releasesPage + "/download/" + archive.url.slice(legacyDownload.length)
+      : undefined;
     let url = new URL(archive.url);
     let response = await fetch(url, { redirect: "manual", signal });
     for (let hops = 0; response.status >= 300 && response.status < 400; hops++) {
@@ -89,7 +99,8 @@ export async function downloadUpdate(archive: UpdateRelease["archive"], path: st
       const location = response.headers.get("location");
       if (!location || hops >= 2) throw new Error("Could not resolve update asset");
       url = new URL(location, url);
-      if (url.protocol !== "https:" || url.host !== "release-assets.githubusercontent.com" || url.username || url.password) {
+      const signedAsset = url.protocol === "https:" && url.host === "release-assets.githubusercontent.com" && !url.username && !url.password;
+      if (!signedAsset && !(hops === 0 && url.href === renamedAsset)) {
         throw new Error("Unexpected update download origin");
       }
       idle.refresh();

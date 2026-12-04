@@ -19,7 +19,7 @@ export function eligibleRoom(room: Room) {
   const encryption = room.currentState.getStateEvents('m.room.encryption', '');
   if (!creation?.getId() || creation.isRedacted() || !encryption?.getId() || encryption.isRedacted()) return false;
   const content = creation.getOriginalContent();
-  // AgentRoom and other custom room types have separate membership protocols.
+  // Pile In and other custom room types have separate membership protocols.
   return content.type === undefined && typeof content.room_version === 'string' && Boolean(content.room_version) &&
     encryption.getOriginalContent().algorithm === megolm;
 }

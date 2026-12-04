@@ -121,7 +121,7 @@ export async function loginMatrix(policy: Policy, binding: FriendsBinding, input
   const response = await matrixFetch(home, signal)(`${home}/_matrix/client/v3/login`, {
     method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(15000),
     body: JSON.stringify({ type: 'm.login.password', identifier: { type: 'm.id.user', user: mxid }, password,
-      device_id: device, initial_device_display_name: 'AgentRoom Web' }),
+      device_id: device, initial_device_display_name: 'Pile In Web' }),
   });
   if (!response.ok) throw new AuthorityFailure('Matrix 登录失败。请核对账号、密码及服务器。', false);
   const data = await readObject(response);

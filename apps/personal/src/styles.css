@@ -7,14 +7,14 @@
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
-  --canvas: #f7f9f9;
+  --canvas: #f7f5eb;
   --paper: #fff;
   --ink: #202932;
   --secondary: #58656d;
   --quiet: #6b767d;
   --line: #e9edee;
-  --accent: #296557;
-  --accent-soft: #eaf2ee;
+  --accent: #3b44ec;
+  --accent-soft: #e9e7ff;
   --attention: #895c19;
   --attention-soft: #faf5e9;
   --danger: #a13f3a;
@@ -60,7 +60,7 @@ select {
   outline-offset: 4px;
 }
 :focus-visible {
-  outline: 2px solid #347966;
+  outline: 2px solid var(--accent);
 }
 input,
 textarea {
@@ -74,7 +74,7 @@ svg {
   vertical-align: middle;
 }
 ::selection {
-  background: #d8ebe1;
+  background: var(--accent-soft);
 }
 .sr-only {
   position: absolute;

@@ -317,7 +317,7 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, li
           <div className="friends-share-preview">
             <SharedAgentIdentity name={linkPreview.name} owner={agentOwners.get(linkPreview.owner)} portrait={<SyncedAgentAvatar name={linkPreview.name} appearance={linkPreview.appearance} actorCode={profile.code} groupId={groupId} agentId={linkPreview.id} size="large" />} />
             <ShareField label="Agent 分享链接" value={friendShareUrl(origin, { kind: "agent", groupId, agentId: linkPreview.id })} testId="friends-agent-share-url" onCopied={setCopyNotice} />
-            <small>发给刚才授权的好友。他们可用网页版或 AgentRoom Mac 客户端打开。</small>
+            <small>发给刚才授权的好友。他们可用网页版或 Pile In Mac 客户端打开。</small>
             {copyNotice && <small role="status">{copyNotice}</small>}
           </div>}
         {!browser && <><label className="friends-field">共享我的 Agent

@@ -1,30 +1,47 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DesktopUpdate } from "@agentstudio/personal/desktop-contract";
 import { DesktopUpdater } from "../src/main/desktop-updater";
-import { saveMacUpdate } from "../src/main/macos-update";
-import { downloadUpdate, releasesPage, selectUpdate } from "../src/main/update-release";
+import { fetchMacUpdate, saveMacUpdate } from "../src/main/macos-update";
+import { downloadUpdate, findUpdate, legacyReleasesPage, releasesAPI, releasesPage, selectUpdate } from "../src/main/update-release";
 
 vi.mock("electron", () => ({ autoUpdater: {} }));
 
-function published(version: string, options: { arch?: string; signed?: boolean; draft?: boolean; url?: string } = {}) {
-  const { arch = "arm64", signed = true, draft = false, url } = options;
-  const name = `AgentRoom-${version}-macOS-${arch}${signed ? "-update" : ""}.zip`;
+function published(version: string, options: { arch?: string; signed?: boolean; draft?: boolean; url?: string; page?: string; prefix?: string } = {}) {
+  const { arch = "arm64", signed = true, draft = false, url, page = releasesPage, prefix = "AgentRoom" } = options;
+  const name = `${prefix}-${version}-macOS-${arch}${signed ? "-update" : ""}.zip`;
   return {
     tag_name: "v" + version, draft, prerelease: version.includes("-"),
     assets: [{
       name, state: "uploaded",
-      browser_download_url: url ?? `${releasesPage}/download/v${version}/${name}`,
+      browser_download_url: url ?? `${page}/download/v${version}/${name}`,
       size: 123, digest: "sha256:" + "a".repeat(64),
     }],
   };
 }
 
-describe("AgentRoom release selection", () => {
+describe("Pile In release selection", () => {
+  it("reads the same repository by ID and accepts both verified release paths", async () => {
+    const oldRelease = published("0.2.1", { page: legacyReleasesPage });
+    const newRelease = published("0.2.2", { prefix: "Pile-In" });
+    const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify([oldRelease, newRelease])));
+    vi.stubGlobal("fetch", fetch);
+    try {
+      await expect(findUpdate("0.2.0", "arm64", true)).resolves.toMatchObject({
+        archive: { url: newRelease.assets[0]!.browser_download_url },
+      });
+      expect(fetch).toHaveBeenCalledWith(releasesAPI, expect.objectContaining({ redirect: "error" }));
+      expect(releasesAPI).toMatch(/https:\/\/api\.github\.com\/repositories\/1454990006\/releases/);
+      expect(selectUpdate([oldRelease], "0.2.0", "arm64", true)?.archive.url).toBe(oldRelease.assets[0]!.browser_download_url);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("selects the newest compatible published build and compares alpha numbers numerically", () => {
     const versions = [published("0.2.0-alpha.9"), published("0.2.0-alpha.11", { arch: "x64" }),
       published("0.2.0-alpha.12", { draft: true }), published("0.2.0-alpha.10"), published("0.2.0-alpha.4")];
@@ -194,10 +211,51 @@ it.runIf(process.platform === "darwin")("publishes only verified ZIPs to Downloa
     expect((await readdir(downloads)).sort()).toEqual([original, saved].sort());
     expect(await readFile(join(downloads, original), "utf8")).toBe("existing update");
     expect(await readFile(join(downloads, saved))).toEqual(content);
-    expect(execFileSync("/usr/bin/xattr", ["-p", "com.apple.quarantine", join(downloads, saved)], { encoding: "utf8" })).toContain(";AgentRoom;");
+    expect(execFileSync("/usr/bin/xattr", ["-p", "com.apple.quarantine", join(downloads, saved)], { encoding: "utf8" })).toContain(";Pile In;");
   } finally {
     vi.unstubAllGlobals();
     await rm(downloads, { recursive: true, force: true });
+  }
+});
+
+it.runIf(process.platform === "darwin")("validates an update containing exactly one legacy or branded app bundle", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "pile-in-update-layout-"));
+  const bundleNames = ["AgentRoom.app", "Pile In.app"];
+  const previous = Object.getOwnPropertyDescriptor(process, "getSystemVersion");
+  Object.defineProperty(process, "getSystemVersion", { configurable: true, value: () => "99.0" });
+  const plist = `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>
+    <key>CFBundleIdentifier</key><string>com.cubxxw.agentstudio</string>
+    <key>CFBundleShortVersionString</key><string>${candidate.version}</string>
+    <key>AgentRoomUpdateArchitecture</key><string>${process.arch}</string>
+    <key>LSMinimumSystemVersion</key><string>15.0</string>
+    </dict></plist>`;
+  const prepareDownload = async (index: number, bundles: string[]) => {
+    const filename = join(folder, `fixture-${index}.zip`);
+    execFileSync("/usr/bin/zip", ["-qr", filename, ...bundles], { cwd: folder });
+    const bytes = await readFile(filename);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(new Uint8Array(bytes))));
+    return { ...candidate, archive: { ...candidate.archive, size: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") } };
+  };
+  try {
+    for (const name of bundleNames) {
+      const contents = join(folder, name, "Contents");
+      await mkdir(contents, { recursive: true });
+      await writeFile(join(contents, "Info.plist"), plist);
+    }
+    const { signal } = new AbortController();
+    for (const [index, name] of bundleNames.entries()) {
+      const release = await prepareDownload(index, [name]);
+      const result = await fetchMacUpdate(release, folder, signal);
+      expect((await stat(result.path)).size).toBe(release.archive.size);
+      result.discard();
+    }
+    const ambiguous = await prepareDownload(2, bundleNames);
+    await expect(fetchMacUpdate(ambiguous, folder, signal)).rejects.toThrow("Incompatible update bundle layout");
+  } finally {
+    vi.unstubAllGlobals();
+    if (previous) Object.defineProperty(process, "getSystemVersion", previous);
+    else Reflect.deleteProperty(process, "getSystemVersion");
+    await rm(folder, { recursive: true, force: true });
   }
 });
 

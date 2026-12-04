@@ -25,7 +25,7 @@ try {
   const state = () => app.evaluate(({ BrowserWindow }) => { const win = BrowserWindow.getAllWindows()[0]; return { visible: win.isVisible(), focused: win.isFocused(), focusable: win.isFocusable(), title: win.getTitle() }; });
   const initial = await state();
   expect(initial).toMatchObject({ visible: false, focused: false, focusable: false });
-  expect(initial.title).toContain('自动化验收');
+  expect(initial.title).toContain('Pile In · 自动化验收');
   await app.evaluate(({ app }) => { app.emit('activate'); app.emit('second-instance'); });
   await page.getByTestId('im-nav-contacts').click();
   await page.getByTestId('im-nav-chats').click();

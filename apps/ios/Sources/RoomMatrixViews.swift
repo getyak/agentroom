@@ -49,13 +49,13 @@ struct RoomMatrixAccountView: View {
             } else {
                 if store.canConnectManagedMatrix, store.matrixOwner == owner, !matrix.hasSavedAccount {
                     Section {
-                        Button("Connect AgentRoom Matrix", systemImage: "lock") {
+                        Button("Connect Pile In Matrix", systemImage: "lock") {
                             Task { await store.connectManagedMatrix(matrix, owner: owner) }
                         }
                         .disabled(matrix.isBusy)
                         .accessibilityIdentifier("room-matrix-connect-managed")
                     } header: {
-                        Text("AgentRoom account")
+                        Text("Pile In account")
                     } footer: {
                         Text("Add this iPhone as its own device on the Matrix account provided by your Friends service.")
                     }

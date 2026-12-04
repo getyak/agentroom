@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { macRelease, verifyReleaseFiles, verifyGitHubAssets, waitForCreatedRelease } from './publish-mac.mjs';
+import { downloadUpdate, legacyReleasesPage, releasesPage } from '../apps/desktop/src/main/update-release.ts';
 
 const revision = 'a'.repeat(40);
 const version = '0.2.0-alpha.7';
@@ -49,15 +50,45 @@ test('GitHub must report all uploaded assets and the public update must be selec
   const target = macRelease(tag, version);
   const files = [asset, 'release.json', 'SHA256SUMS.txt'].map(name => ({ name, size: 123, sha256: 'a'.repeat(64) }));
   const assets = files.map(file => ({ name: file.name, size: file.size, digest: `sha256:${file.sha256}`, state: 'uploaded',
-    browser_download_url: `https://github.com/getyak/agentroom/releases/download/${tag}/${file.name}` }));
+    browser_download_url: `${legacyReleasesPage}/download/${tag}/${file.name}` }));
   const release = { tag_name: tag, prerelease: true, draft: false, assets };
   assert.doesNotThrow(() => verifyGitHubAssets(release, target, files, false));
+  const renamedAssets = assets.map(item => ({
+    ...item, browser_download_url: `${releasesPage}/download/${tag}/${item.name}`,
+  }));
+  assert.doesNotThrow(() => verifyGitHubAssets({ ...release, assets: renamedAssets }, target, files, false));
   assert.doesNotThrow(() => verifyGitHubAssets({ ...release, draft: true }, target, files, true));
   assert.throws(() => verifyGitHubAssets({ ...release, assets: assets.slice(1) }, target, files, false), /assets/);
   assert.throws(() => verifyGitHubAssets({ ...release, draft: true }, target, files, false), /metadata/);
   for (const change of [{ size: 124 }, { digest: null }, { browser_download_url: 'https://example.invalid/file' }, { state: 'new' }]) {
     assert.throws(() => verifyGitHubAssets({ ...release, assets: [{ ...assets[0], ...change }, ...assets.slice(1)] }, target, files, false), /assets/);
   }
+});
+
+test('cached download metadata can follow the same tagged asset through the repository rename', async t => {
+  const folder = await mkdtemp(join(tmpdir(), 'pile-in-archive-test-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const payload = 'verified archive bytes';
+  const resource = `/download/${tag}/${asset}`;
+  const oldURL = legacyReleasesPage + resource;
+  const newURL = releasesPage + resource;
+  const signedURL = 'https://release-assets.githubusercontent.com/archive';
+  let redirectURL = newURL;
+  const fetch = t.mock.method(globalThis, 'fetch', async url => {
+    if (String(url) === oldURL) return new Response(null, { status: 301, headers: { Location: redirectURL } });
+    if (String(url) === newURL) return new Response(null, { status: 302, headers: { Location: signedURL } });
+    assert.equal(String(url), signedURL);
+    return new Response(payload);
+  });
+  const archive = { url: oldURL, size: Buffer.byteLength(payload), sha256: sha256(payload) };
+  const { signal } = new AbortController();
+  const destination = join(folder, 'archive.zip');
+  await downloadUpdate(archive, destination, signal);
+  assert.equal(await readFile(destination, 'utf8'), payload);
+  assert.deepEqual(fetch.mock.calls.map(call => String(call.arguments[0])), [oldURL, newURL, signedURL]);
+
+  redirectURL = newURL + '.different';
+  await assert.rejects(downloadUpdate(archive, join(folder, 'unexpected.zip'), signal), /Unexpected update download origin/);
 });
 
 test('waits for the authenticated release listing to expose a just-created draft', async () => {

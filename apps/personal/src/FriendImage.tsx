@@ -118,7 +118,7 @@ export function FriendMessageImage({ image, messageId, actorCode, code, isCurren
     {base64 ? <>
       <img className="friends-image-preview" data-testid="friends-image-preview" src={friendImagePreviewSource(base64)} alt="好友私信图片" />
       <div className="friends-actions">
-        <a ref={download} className="friends-button" data-testid="friends-image-download" href={friendImagePreviewSource(base64)} download={`AgentRoom-${messageId}.jpg`}>
+        <a ref={download} className="friends-button" data-testid="friends-image-download" href={friendImagePreviewSource(base64)} download={`Pile In-${messageId}.jpg`}>
           <Download size={14} />保存图片
         </a>
         <button type="button" className="friends-text" onClick={() => { focusOnChange.current = true; setBase64(undefined); }}>收起</button>

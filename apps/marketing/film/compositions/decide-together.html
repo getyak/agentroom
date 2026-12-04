@@ -1,0 +1,80 @@
+<template>
+  <style>
+    #root { grid-template-columns: 555px 1118px; column-gap: 38px; padding: 0 100px; background: var(--paper); }
+    .decide-copy .scene-title { font-size: 126px; }
+    .decide-copy .scene-title span { color: var(--cobalt); }
+    .decide-ui { position: relative; }
+    .decide-ui-content { display: grid; grid-template-columns: 236px 1fr; min-height: 694px; }
+    .decide-sidebar { display: grid; align-content: start; gap: 20px; padding: 37px 24px; border-right: 2px solid #e7e3eb; background: #fbfaf5; font-size: 29px; font-weight: 700; }
+    .decide-sidebar-topic { padding: 15px 13px; margin-left: -10px; border-radius: 17px; background: var(--lilac); }
+    .decide-sidebar-people { display: flex; margin-top: 9px; padding-left: 6px; }
+    .decide-sidebar-people .avatar { width: 57px; height: 57px; flex-basis: 57px; margin-left: -6px; border: 3px solid #fbfaf5; font-size: 29px; }
+    .decide-chat { display: grid; gap: 19px; align-content: start; padding: 37px 39px; background: #fff; }
+    .decide-chat h2 { font-size: 49px; letter-spacing: -.07em; line-height: 1; }
+    .decide-message { display: flex; gap: 13px; align-items: start; font-size: 31px; }
+    .decide-name { display: block; margin: 2px 0 3px; font-size: 29px; font-weight: 700; }
+    .decide-poll { margin-left: 79px; display: grid; gap: 11px; padding: 24px; border: 2px solid #bcb8fe; border-radius: 21px; background: #f6f4ff; }
+    .decide-poll h3 { margin-bottom: 4px; font-size: 36px; letter-spacing: -.045em; }
+    .decide-choice { position: relative; display: flex; justify-content: space-between; border: 2px solid #c0bbf0; border-radius: 13px; isolation: isolate; overflow: hidden; padding: 11px 17px; font-size: 33px; font-weight: 700; }
+    .decide-choice b { font-weight: 700; }
+    .decide-choice-fill { position: absolute; inset: 0; z-index: -1; background: var(--lilac); transform: scaleX(0); transform-origin: left center; }
+    .decide-check { margin-left: 15px; color: var(--cobalt); }
+    .decide-composer { margin-top: 8px; padding: 15px 22px; border: 2px solid #d4d0da; border-radius: 17px; color: var(--muted-ink); font-size: 29px; }
+    .decide-note { display: grid; gap: 17px; align-content: center; position: absolute; z-index: 7; right: 8px; top: 325px; width: 745px; min-height: 477px; padding: 64px; border: 2px solid var(--ink); border-radius: 33px; box-shadow: 0 17px 0 #17171625; background: var(--lime); }
+    .decide-note .decide-note-label { font-size: 30px; font-weight: 700; }
+    .decide-note h2 { font-size: 77px; line-height: 1; letter-spacing: -.075em; }
+    .decide-note p { font-size: 38px; line-height: 1.23; }
+    .decide-note .decide-note-saved { margin-top: 12px; font-size: 29px; font-weight: 700; }
+  </style>
+  <section data-hf-id="hf-l6c9" id="root" data-composition-id="decide-together" data-width="1920" data-height="1080" class="scene">
+    <div data-hf-id="hf-9dyq" class="decide-copy">
+      <h1 data-hf-id="hf-0d4v" class="scene-title">Make<br data-hf-id="hf-x5px">it a <span data-hf-id="hf-my00">plan.</span></h1>
+    </div>
+    <div data-hf-id="hf-sz99" id="decide-ui" class="ui-window decide-ui">
+      <div data-hf-id="hf-y03a" class="ui-bar"><i data-hf-id="hf-wt6k"></i><i data-hf-id="hf-zeb8"></i><i data-hf-id="hf-y7e5"></i><strong data-hf-id="hf-e76p">Pile In</strong></div>
+      <div data-hf-id="hf-ukzb" class="decide-ui-content">
+        <aside data-hf-id="hf-6rdk" class="decide-sidebar">
+          <span data-hf-id="hf-7stg">Chats</span>
+          <span data-hf-id="hf-zn4x" class="decide-sidebar-topic">Weekend plans</span>
+          <div data-hf-id="hf-lp65" class="decide-sidebar-people"><span data-hf-id="hf-4ipx" class="avatar">M</span><span data-hf-id="hf-a0tt" class="avatar agent">✦</span></div>
+        </aside>
+        <div data-hf-id="hf-4r8j" id="decide-chat" class="decide-chat">
+          <h2 data-hf-id="hf-3bk4">Weekend plans</h2>
+          <div data-hf-id="hf-vhw2" class="decide-message"><span data-hf-id="hf-hhqx" class="avatar">M</span><div data-hf-id="hf-d8vs"><span data-hf-id="hf-t2ef" class="decide-name">Maya</span>Free after 10 on Saturday!</div></div>
+          <div data-hf-id="hf-vg0r" id="decide-reply" class="decide-message"><span data-hf-id="hf-j3qd" class="avatar agent">✦</span><div data-hf-id="hf-s2mg"><span data-hf-id="hf-6d6p" class="decide-name">Planner AI</span>Let’s vote on a plan.</div></div>
+          <div data-hf-id="hf-lfnm" id="decide-poll" class="decide-poll">
+            <h3 data-hf-id="hf-4tgh">What should we do?</h3>
+            <div data-hf-id="hf-nkay" id="decide-choice" class="decide-choice"><i data-hf-id="hf-m7t2" id="decide-choice-fill" class="decide-choice-fill"></i><span data-hf-id="hf-ffba">Coast walk<span data-hf-id="hf-deso" id="decide-check" class="decide-check">✓</span></span><b data-hf-id="hf-926a" id="decide-count">2</b></div>
+            <div data-hf-id="hf-sino" class="decide-choice"><span data-hf-id="hf-su3j">Picnic</span><b data-hf-id="hf-sqbz">0</b></div>
+          </div>
+          <div data-hf-id="hf-yhyz" class="decide-composer">Message Weekend plans</div>
+        </div>
+      </div>
+    </div>
+    <div data-hf-id="hf-bc10" id="decide-cursor" class="cursor" aria-hidden="true"></div>
+    <article data-hf-id="hf-zchl" id="decide-note" class="decide-note" data-layout-allow-overlap>
+      <div data-hf-id="hf-6ssj" class="decide-note-label">Shared note</div>
+      <h2 data-hf-id="hf-1cog">Coast walk</h2>
+      <p data-hf-id="hf-x4zt">Saturday · 10:30<br data-hf-id="hf-rsrt">Meet at Harbor Station.</p>
+      <div data-hf-id="hf-1hrx" id="decide-saved" class="decide-note-saved">✓ Saved to Weekend plans</div>
+    </article>
+    <div data-hf-id="hf-fm6t" id="decide-transition" class="scene-transition" aria-hidden="true"></div>
+  </section>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    tl.fromTo("#decide-ui", { y: -30, opacity: 0 }, { y: 0, opacity: 1, duration: .43, ease: "power4.out" }, .05);
+    tl.fromTo("#decide-reply", { clipPath: "inset(0 85% 0 0)" }, { clipPath: "inset(0 0% 0 0)", duration: .43, ease: "power3.out" }, .43);
+    tl.fromTo("#decide-poll", { clipPath: "inset(0 0 100% 0)" }, { clipPath: "inset(0 0 0% 0)", duration: .45, ease: "power4.out" }, .81);
+    tl.fromTo("#decide-cursor", { x: 1849, y: 888, opacity: 0 }, { x: 1237, y: 633, opacity: 1, duration: .72, ease: "power2.inOut" }, 1.4);
+    tl.to("#decide-choice", { scale: .985, duration: .08, repeat: 1, yoyo: true }, 2.18);
+    tl.fromTo("#decide-choice-fill", { scaleX: 0 }, { scaleX: 1, duration: .53, ease: "power3.out" }, 2.25);
+    tl.fromTo("#decide-check", { opacity: 0 }, { opacity: 1, duration: .13 }, 2.26);
+    tl.fromTo("#decide-count", { textContent: 1 }, { textContent: 2, snap: { textContent: 1 }, duration: .32 }, 2.26);
+    tl.to("#decide-cursor", { x: 1468, y: 888, opacity: 0, duration: .32, ease: "power2.in" }, 2.81);
+    tl.to("#decide-chat", { opacity: 0, duration: .19, ease: "power2.in" }, 2.82);
+    tl.fromTo("#decide-note", { y: 68, scale: .93, opacity: 0 }, { y: 0, scale: 1, opacity: 1, duration: .62, ease: "power4.out" }, 3.01);
+    tl.fromTo("#decide-saved", { opacity: 0 }, { opacity: 1, duration: .22 }, 3.77);
+    tl.fromTo("#decide-transition", { clipPath: "circle(0% at 86% 77%)" }, { clipPath: "circle(125% at 86% 77%)", duration: .41, ease: "power3.inOut" }, 4.98);
+    window.__timelines["decide-together"] = tl;
+  </script>
+</template>

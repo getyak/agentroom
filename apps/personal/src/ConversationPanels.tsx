@@ -424,7 +424,7 @@ export function Preferences({
         )}
         {tab === "about" && (
           <div className="about-copy">
-            <h3>AgentRoom</h3>
+            <h3>Pile In</h3>
             <h3>对话可以关闭，事情会留下。</h3>
             <p>
               浏览器关闭后，正在运行的本地服务会继续工作。电脑休眠、离线或服务停止期间，不能保证执行继续；回来后会读取真实状态。
@@ -545,7 +545,7 @@ export function DecisionView({
       <h3>{decision.title}</h3>
       <p>{decision.summary}</p>
       {decision.kind === "chat_action" && decision.result && <p data-testid="personal-chat-action-result">已完成：{decision.result.title}。{onOpenChat && <button className="im-text-button" data-testid="personal-chat-action-open" onClick={() => onOpenChat(decision.result!.threadId)}>打开聊天</button>}</p>}
-      {decision.kind === "provider_approval" && decision.providerSource && <p>{decision.providerSource === "original" ? "已在 Grok Bot 处理，状态已同步" : "从 AgentRoom 回传给 Grok Bot"}</p>}
+      {decision.kind === "provider_approval" && decision.providerSource && <p>{decision.providerSource === "original" ? "已在 Grok Bot 处理，状态已同步" : "从 Pile In 回传给 Grok Bot"}</p>}
       {readable && (
         <dl className="decision-scope">
           {decision.identity && (

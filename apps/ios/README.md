@@ -1,6 +1,6 @@
-# AgentRoom for iPhone
+# Pile In for iPhone
 
-The native SwiftUI client uses system Liquid Glass navigation and controls. Build with Xcode 27.2 or a compatible newer SDK. The deployment target is iOS 26.0.
+The native SwiftUI client uses system Liquid Glass navigation and controls with the Pile In palette and app icon. Build with Xcode 27.2 or a compatible newer SDK. The deployment target is iOS 26.0. Existing installs keep their bundle ID, pairing records and Keychain entries.
 
 Open `AgentRoom.xcodeproj` and choose the AgentRoom scheme. After adding or removing source files, regenerate the checked-in project with `xcodegen generate --spec apps/ios/project.yml` from the repository root.
 

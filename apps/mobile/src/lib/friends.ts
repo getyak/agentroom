@@ -106,7 +106,7 @@ export class FriendsMobileClient {
       { encoding: Crypto.CryptoEncoding.BASE64 }));
     const { state, url } = await this.request<{ state: string; url: string }>("auth-provider-start", { provider, client: "ios", verifierHash });
     if (!tokenPattern.test(state) || url !== `${this.origin}/auth/friends/start/${state}` || !url.startsWith("https:")) {
-      throw new Error("无法打开 AgentRoom 登录页面。");
+      throw new Error("无法打开 Pile In 登录页面。");
     }
     const result = await openAuthSessionAsync(url, callbackURL);
     if (result.type !== "success") return null;

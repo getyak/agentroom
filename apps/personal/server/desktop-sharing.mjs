@@ -327,7 +327,7 @@ export class DesktopSharing {
       const grant = !legacy && this.store.list('device_share_grant').find(value => value.recipientAddress === address && matchesToken(tokenHash, value.tokenHash));
       if (!config?.enabled || !token || (!legacy && !grant)) fail(401, 'unauthorized', '设备访问令牌无效');
       if (this.closed || this.suspended) fail(503, 'sharing_paused', '工作区正在关闭或切换');
-      if (request.headers.origin || request.headers['sec-fetch-site'] === 'cross-site') fail(403, 'browser_forbidden', '请通过 AgentRoom 连接设备');
+      if (request.headers.origin || request.headers['sec-fetch-site'] === 'cross-site') fail(403, 'browser_forbidden', '请通过 Pile In 连接设备');
       if (!isTailnetIP(address) && !(config.host === '127.0.0.1' && address === '127.0.0.1')) fail(403, 'tailnet_required', '设备共享仅允许 Tailscale 网络');
       const publicURL = this.url(config);
       if (!publicURL || request.headers.host !== new URL(publicURL).host) fail(403, 'host_forbidden', '设备地址不匹配');

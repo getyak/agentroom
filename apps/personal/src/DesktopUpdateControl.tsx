@@ -45,7 +45,7 @@ export function DesktopUpdateControl({ desktop, canApply }: { desktop: PersonalD
   const downloaded = phase === "downloaded";
   const label = phase === "downloading" ? "正在下载更新…" : busy ? "正在准备重启…" : waiting ? "任务结束后自动更新" :
     downloaded ? "下载完成" : phase === "error" ? "更新未完成" : "发现新版本";
-  const hint = phase === "downloading" ? "下载期间可以继续使用" : busy ? "即将重新打开 AgentRoom" :
+  const hint = phase === "downloading" ? "下载期间可以继续使用" : busy ? "即将重新打开 Pile In" :
     waiting ? "仍有 Agent 任务或操作待处理" : downloaded ? "已保存到「下载」，解压后安装" :
     state.detail || (state.manual ? "点击直接下载更新" : "点击下载并自动重启");
   const command = (kind: "apply" | "postpone") => {

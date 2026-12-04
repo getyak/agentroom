@@ -7,7 +7,7 @@ export const managedMatrixPath = '/api/friends/matrix-session';
 export const isManagedDeviceId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{16,64}$/.test(value);
 const loginPath = '/_matrix/client/v3/login';
 const jwtHeader = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
-const matrixUnavailable = () => new APIError(502, 'managed_matrix_unavailable', 'AgentRoom 消息暂时无法连接，请稍后重试');
+const matrixUnavailable = () => new APIError(502, 'managed_matrix_unavailable', 'Pile In 消息暂时无法连接，请稍后重试');
 
 export function readManagedMatrixOrigin(value) {
   if (typeof value !== 'string' || value.length > 2048 || value !== value.trim()) throw new Error('Invalid managed Matrix URL');
@@ -141,7 +141,7 @@ export class FriendsManagedMatrix {
       const response = await fetch(this.homeserver + loginPath, {
         method: 'POST', redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(6000)]),
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ type: 'org.matrix.login.jwt', token, device_id: deviceId, initial_device_display_name: 'AgentRoom' }),
+        body: JSON.stringify({ type: 'org.matrix.login.jwt', token, device_id: deviceId, initial_device_display_name: 'Pile In' }),
       });
       if (!response.ok) {
         await response.body?.cancel();

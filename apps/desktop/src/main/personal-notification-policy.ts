@@ -26,7 +26,7 @@ const allowed = (prefs: PersonalNotificationPreferences, target: PersonalNotific
 
 function notice(thread: NotificationThread, target: PersonalNotificationTarget, prefs: PersonalNotificationPreferences, count = 1): PersonalNotice {
   return {
-    title: (prefs.showName && thread.title.replace(/\s+/g, " ").trim().slice(0, 64)) || "AgentRoom",
+    title: (prefs.showName && thread.title.replace(/\s+/g, " ").trim().slice(0, 64)) || "Pile In",
     body: count > 1 ? `有 ${count} 个新结果。` : inboxCopy[target.kind],
     silent: target.kind === "result",
     target: { kind: target.kind, id: target.id, threadId: target.threadId },

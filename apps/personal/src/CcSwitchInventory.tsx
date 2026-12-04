@@ -14,7 +14,7 @@ export function CcSwitchInventory({ inventory }: { inventory?: Inventory }) {
   const amount = (value: number | null | undefined) => value == null ? "未识别" : String(value);
   return <details className="integration-details cc-switch-inventory" data-testid="personal-cc-switch">
     <summary>CC Switch 中的扩展配置</summary>
-    <p className="integration-note">查看各助手已配置的工具与技能。这里显示配置来源；在 AgentRoom 中使用工具，需要另行连接。技能与提示词尚未导入联系人。</p>
+    <p className="integration-note">查看各助手已配置的工具与技能。这里显示配置来源；在 Pile In 中使用工具，需要另行连接。技能与提示词尚未导入联系人。</p>
     {inventory.clients.map(client => <div className="integration-copy" key={client.id} data-testid={`personal-cc-switch-${client.id}`}>
       <strong>{client.name}</strong>
       <p>供应商 {amount(client.providers?.total)} · 已选 {amount(client.providers?.selected)} · MCP {amount(client.mcp?.enabled)} · Skills {amount(client.skills?.enabled)} · 提示词 {amount(client.prompts)}</p>

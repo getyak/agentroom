@@ -8,8 +8,8 @@ import { pathToFileURL } from 'node:url';
 const inventory = () => execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,comm='], { encoding: 'utf8' });
 export function readBrowserBuild(bundle) {
   const info = JSON.parse(readFileSync(join(bundle, 'Contents/Resources/app/out/main/build-info.json'), 'utf8'));
-  if (info.browserWorkspace !== 1) throw new Error('当前安装包还不支持浏览器工作区，请先更新 AgentRoom。');
-  if (typeof info.revision !== 'string' || !info.revision) throw new Error('安装包缺少构建提交，请先更新 AgentRoom。');
+  if (info.browserWorkspace !== 1) throw new Error('当前安装包还不支持浏览器工作区，请先更新 Pile In。');
+  if (typeof info.revision !== 'string' || !info.revision) throw new Error('安装包缺少构建提交，请先更新 Pile In。');
   return info;
 }
 function listeningPorts(pid) {
@@ -24,8 +24,8 @@ export async function findWorkspace({ executable, revision, processes = inventor
     return match ? [{ pid: Number(match[1]), parent: Number(match[2]), executable: match[3] }] : [];
   });
   const roots = rows.filter(row => row.executable === executable);
-  if (roots.length > 1) throw new Error('发现多个 AgentRoom 实例，请先结束隔离验收，再打开所需工作区。');
-  if (!roots.length) throw new Error('未发现这份安装包的运行实例，请先打开 AgentRoom。');
+  if (roots.length > 1) throw new Error('发现多个 Pile In 实例，请先结束隔离验收，再打开所需工作区。');
+  if (!roots.length) throw new Error('未发现这份安装包的运行实例，请先打开 Pile In。');
   // utilityProcess.fork creates a direct child. Its descendants may be agent
   // tasks running unrelated same-build development servers with other data.
   const owned = new Set(rows.filter(row => row.parent === roots[0].pid).map(row => row.pid));
@@ -41,7 +41,7 @@ export async function findWorkspace({ executable, revision, processes = inventor
       } catch { /* A different owned helper may listen without serving the personal API. */ }
     }
   }
-  throw new Error('当前桌面后台尚未就绪或构建不匹配，请在 AgentRoom 中检查后台状态后重试。');
+  throw new Error('当前桌面后台尚未就绪或构建不匹配，请在 Pile In 中检查后台状态后重试。');
 }
 
 async function main(args) {
@@ -62,7 +62,7 @@ async function main(args) {
     const info = readBrowserBuild(candidate);
     matches.push(await findWorkspace({ executable, revision: info.revision, processes }));
   }
-  if (matches.length !== 1) throw new Error(matches.length ? '发现多个安装位置，请用 --app 明确选择。' : '请先打开已安装的 AgentRoom，再运行此入口。');
+  if (matches.length !== 1) throw new Error(matches.length ? '发现多个安装位置，请用 --app 明确选择。' : '请先打开已安装的 Pile In，再运行此入口。');
   if (!printOnly) execFileSync('/usr/bin/open', [matches[0]], { stdio: 'ignore' });
   console.log(matches[0]);
 }

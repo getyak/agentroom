@@ -51,10 +51,10 @@
 "HTTPS homeserver address" = "主服务器 HTTPS 地址";
 "Matrix password" = "Matrix 密码";
 "Connect Matrix" = "连接 Matrix";
-"AgentRoom account" = "AgentRoom 账号";
-"Connect AgentRoom Matrix" = "连接 AgentRoom Matrix";
+"Pile In account" = "Pile In 账号";
+"Connect Pile In Matrix" = "连接 Pile In Matrix";
 "Add this iPhone as its own device on the Matrix account provided by your Friends service." = "在好友服务提供的 Matrix 账号中，将这台 iPhone 添加为独立设备。";
-"Couldn’t connect AgentRoom Matrix. Refresh your Friends account and try again." = "无法连接 AgentRoom Matrix。请刷新好友账号后重试。";
+"Couldn’t connect Pile In Matrix. Refresh your Friends account and try again." = "无法连接 Pile In Matrix。请刷新好友账号后重试。";
 "Disconnect Matrix" = "断开 Matrix";
 "Disconnect this Matrix device?" = "断开这台设备的 Matrix 连接？";
 "Use the Matrix account from your Mac to add this iPhone as a new device." = "使用 Mac 上的 Matrix 账号，把这台 iPhone 添加为新设备。";
@@ -188,7 +188,7 @@
 "Response delivery failed" = "送达失败";
 "Response delivery unconfirmed" = "送达尚未确认";
 "Request changed before the response was sent" = "发送前原请求已变化";
-"No response sent from AgentRoom" = "未通过 AgentRoom 发送答复";
+"No response sent from Pile In" = "未通过 Pile In 发送答复";
 "Execution" = "执行状态";
 "Execution not started" = "尚未开始";
 "Waiting to run" = "等待执行";
@@ -221,7 +221,7 @@
 "Search friends" = "搜索好友";
 "No accepted friends" = "暂无已确认的好友";
 "You can share with a verified email before you add friends." = "暂无好友时，可以通过指定邮箱分享。";
-"Update the source Mac to share by email." = "更新来源 Mac 上的 AgentRoom 后即可通过邮箱分享。";
+"Update the source Mac to share by email." = "更新来源 Mac 上的 Pile In 后即可通过邮箱分享。";
 "Recipient email address" = "收件人邮箱";
 "Enter a valid email address." = "请输入有效的邮箱地址。";
 "Card details" = "名片资料";
@@ -245,7 +245,7 @@
 "Revoke this share?" = "撤销这条分享链接？";
 "The link stops granting access to this Agent." = "撤销后，收件人将无法通过此链接访问 Agent。";
 "Try again" = "重试";
-"AgentRoom is busy. Try again." = "AgentRoom 正在处理其他操作，请重试。";
+"Pile In is busy. Try again." = "Pile In 正在处理其他操作，请重试。";
 "Manage access" = "管理访问";
 "Add friend" = "添加好友";
 "Scan QR code" = "扫一扫";
@@ -257,7 +257,7 @@
 "My friend code" = "我的好友二维码";
 "Sign-in devices" = "登录设备";
 "Current device" = "当前设备";
-"Unknown AgentRoom device" = "未知的 AgentRoom 设备";
+"Unknown Pile In device" = "未知的 Pile In 设备";
 "Session %@" = "会话 %@";
 "Browser" = "浏览器";
 "Other device" = "其他设备";
@@ -294,9 +294,9 @@
 "Request connection" = "请求连接";
 "Requesting connection…" = "正在请求连接…";
 "Request new code" = "请求新配对码";
-"Enter the six-digit code shown in AgentRoom on your Mac." = "输入 Mac 上 AgentRoom 显示的六位配对码。";
+"Enter the six-digit code shown in Pile In on your Mac." = "输入 Mac 上 Pile In 显示的六位配对码。";
 "This code expired. Request a new one from your Mac." = "配对码已过期，请重新请求。";
-"Turn on Tailscale and open AgentRoom on your Mac to see the code." = "打开 Tailscale，并在 Mac 的 AgentRoom 中查看配对码。";
+"Turn on Tailscale and open Pile In on your Mac to see the code." = "打开 Tailscale，并在 Mac 的 Pile In 中查看配对码。";
 "This workspace has changed. Refresh and try again." = "工作区已变化，请刷新后再试。";
 "Approvals" = "审批";
 "Workspace unavailable" = "工作区暂不可用";
@@ -326,7 +326,7 @@
 "Couldn’t load sign-in options." = "暂时无法加载登录方式。";
 "No sign-in methods are available." = "当前服务没有可用的登录方式。";
 "Continue with Google" = "通过 Google 继续";
-"Sign in to AgentRoom" = "登录 AgentRoom";
+"Sign in to Pile In" = "登录 Pile In";
 "Sign in with email" = "邮箱登录";
 "Enter your code" = "输入验证码";
 "Use the same email to find your friends and profile on any device." = "使用同一邮箱，在各设备上找回好友和名片。";
@@ -549,15 +549,15 @@
 "Use the other draft" = "使用另一台设备的草稿";
 "Connect encrypted contacts" = "连接加密联系人";
 "Matrix accounts from your Macs" = "Mac 上的 Matrix 账号";
-"Set up iPhone access in AgentRoom on this Mac to message its Agents." = "在这台 Mac 的 AgentRoom 中设置 iPhone 访问权限，即可与其 Agent 对话。";
-"Enter the one-time pairing code from AgentRoom on your Mac." = "输入 Mac 上 AgentRoom 的一次性配对码。";
+"Set up iPhone access in Pile In on this Mac to message its Agents." = "在这台 Mac 的 Pile In 中设置 iPhone 访问权限，即可与其 Agent 对话。";
+"Enter the one-time pairing code from Pile In on your Mac." = "输入 Mac 上 Pile In 的一次性配对码。";
 "setup required on Mac" = "需要在 Mac 上设置";
 "Loading encrypted history" = "正在读取加密历史";
 "Encrypted history is unavailable." = "暂时无法读取加密历史。";
 "Use Matrix settings to restore your encrypted history." = "可在 Matrix 设置中恢复加密历史。";
 
 "Available with your account" = "当前账号可直接使用";
-"Sign in to AgentRoom on your Mac with the same account to see your Agents here." = "在 Mac 上用同一账号登录 AgentRoom，即可在这里使用你的 Agent。";
+"Sign in to Pile In on your Mac with the same account to see your Agents here." = "在 Mac 上用同一账号登录 Pile In，即可在这里使用你的 Agent。";
 "The Mac is offline. Try again when it reconnects." = "Mac 已离线，重新连接后即可使用。";
 "This workspace conversation is unavailable." = "此工作区会话暂不可用。";
 "This workspace is unavailable. Refresh Agents to check its connection." = "此工作区暂不可用，请刷新 Agents 查看连接状态。";

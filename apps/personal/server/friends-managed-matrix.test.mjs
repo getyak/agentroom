@@ -26,7 +26,7 @@ async function fixture(t, configured = true) {
       for await (const chunk of request) chunks.push(chunk);
       const { type, token, device_id, initial_device_display_name } = JSON.parse(Buffer.concat(chunks).toString());
       assert.equal(type, 'org.matrix.login.jwt');
-      assert.equal(initial_device_display_name, 'AgentRoom');
+      assert.equal(initial_device_display_name, 'Pile In');
       const [header, payload, signature] = token.split('.');
       assert.equal(JSON.parse(Buffer.from(header, 'base64url')).alg, 'HS256');
       assert.equal(signature, createHmac('sha256', secret).update(`${header}.${payload}`).digest('base64url'));

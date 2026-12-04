@@ -1,4 +1,4 @@
-# AgentRoom 文档
+# Pile In 文档
 
 主仓库为 [getyak/agentroom](https://github.com/getyak/agentroom)。当前说明、接口契约和历史研究分别阅读。
 
@@ -10,7 +10,7 @@
 | --- | --- |
 | 下载与首次体验 | [中文 README](../README.zh-CN.md)、[发布说明](releases/0.2.0-alpha.1.md) |
 | 桌面与对话 | [使用说明](personal/README.md)、[联系人和会话](personal/messenger.md) |
-| 阿屋与测试 | [重新引导与独立资料](personal/testing.md) |
+| Kit与测试 | [重新引导与独立资料](personal/testing.md) |
 | 接入助手 | [连接设计](personal/connection-design.md)、[连接器](connectors.md) |
 | 网页、好友与邀请 | [独立 Web 工作区](personal/web-workspace.md)、[使用和部署好友服务](personal/friends.md) |
 | 自己的设备 | [两台 Mac](personal/peer-devices.md)、[服务器节点](personal/remote-nodes.md) |
@@ -24,7 +24,7 @@
 | 发送、决定、恢复和作品版本怎样工作？ | [详细设计](detailed-design.md) |
 | 审批如何显示、处理和保留？ | [审批中心](personal/approval-center.md) · [审批领域架构提案](superpowers/specs/2026-11-13-approval-architecture-design.md) |
 | 好友、群、Agent 和工作区如何走向联邦？ | [联邦 IM 架构设计](superpowers/specs/2026-11-29-federated-im-design.md)（设计提案） |
-| 界面和状态怎样呈现？ | [交互设计](design.md)、[视觉语言](personal/visual-language.md) |
+| 界面和状态怎样呈现？ | [品牌与迁移](branding.md)、[交互设计](design.md)、[视觉语言](personal/visual-language.md) |
 | 已交付什么，后续做什么？ | [路线图](roadmap.md)、[实施方案](plans/architecture-evolution.md) |
 | 去哪里开发和提交？ | [仓库迁移](repository.md)、[贡献说明](../CONTRIBUTING.md) |
 

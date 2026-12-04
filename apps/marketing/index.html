@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f7f5eb">
+    <meta name="description" content="A group chat for you, your friends, and the AI you already use.">
+    <meta property="og:type" content="website">
+    <meta property="og:title" content="Pile In — Bring your friends. Invite your AI.">
+    <meta property="og:description" content="A group chat for you, your friends, and the AI you already use.">
+    <link rel="icon" href="./pile-in.png" type="image/png">
+    <title>Pile In — Bring your friends. Invite your AI.</title>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="top shell">
+      <a class="wordmark" href="./" aria-label="Pile In home"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>Pile In</a>
+      <nav aria-label="Main navigation">
+        <a class="top-demo" href="#demo">Try the demo</a>
+        <a class="github-link" href="https://github.com/getyak/agentroom">GitHub ↗</a>
+        <a class="button ink" href="#download">Download <span aria-hidden="true">↘</span></a>
+      </nav>
+    </header>
+    <main id="main">
+      <section class="hero shell" aria-labelledby="tagline">
+        <div class="hero-copy">
+          <h1 id="tagline">Bring <br class="hero-break">your<br>friends.<br><span>Invite your AI.</span></h1>
+          <p>A group chat for you, your friends, and the AI you already use.</p>
+          <div class="hero-actions">
+            <a class="button ink" href="#demo">Try it live <span aria-hidden="true">↘</span></a>
+            <a class="button outline" href="#film" aria-haspopup="dialog" data-film data-testid="marketing-film-open">Watch the film <span aria-hidden="true">▷</span></a>
+          </div>
+        </div>
+
+        <figure class="set" aria-label="A 3D meeting table with four seats">
+          <div class="table-art" data-table data-testid="marketing-table" aria-hidden="true">
+            <div class="paper-table"><i></i><i></i><i></i><i></i><b></b></div>
+          </div>
+          <button class="motion button" type="button" aria-pressed="false" data-motion data-testid="marketing-motion" aria-label="Pause table animation"><span aria-hidden="true">Ⅱ</span></button>
+          <div class="peek" aria-hidden="true">
+            <div class="peek-title"><span class="mini-pile"><i></i><i></i><i></i></span> Weekend plans</div>
+            <div class="peek-message"><i>A</i><div><b>Ava</b><span>Somewhere by the water?</span></div></div>
+            <div class="peek-message"><i>✦</i><div><b>Kit</b><span>I saved two ideas. Want to vote?</span></div></div>
+          </div>
+        </figure>
+      </section>
+
+      <section class="demo-band" id="demo" aria-labelledby="demo-heading">
+        <div class="shell demo-layout">
+          <div class="demo-copy">
+            <h2 id="demo-heading">Try it with <br>a group.</h2>
+            <div class="scenarios" role="group" aria-label="Example groups">
+              <button type="button" data-scenario="weekend" data-testid="marketing-scenario-weekend" aria-pressed="true"><span>Weekend plans</span><span aria-hidden="true">↗</span></button>
+              <button type="button" data-scenario="opinion" data-testid="marketing-scenario-opinion" aria-pressed="false"><span>A second opinion</span><span aria-hidden="true">↗</span></button>
+              <button type="button" data-scenario="make" data-testid="marketing-scenario-make" aria-pressed="false"><span>Make a small thing</span><span aria-hidden="true">↗</span></button>
+            </div>
+            <p class="demo-foot">An interactive example with sample replies. No sign-in needed.</p>
+          </div>
+
+          <div class="product-window" data-testid="marketing-chat">
+            <div class="window-bar"><span class="window-lights" aria-hidden="true"><i></i><i></i><i></i></span><span>Pile In</span></div>
+            <div class="product-body">
+              <aside class="members" aria-label="Group members">
+                <div class="app-wordmark"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>Pile In</div>
+                <div class="current-chat"><span class="mini-pile" aria-hidden="true"><i></i><i></i><i></i></span><span data-room-name>Weekend plans</span></div>
+                <p>In this chat</p>
+                <div data-members></div>
+              </aside>
+              <div class="chat">
+                <div class="chat-top">
+                  <div><h3 data-room-name>Weekend plans</h3><small data-room-detail>2 friends · 2 AI</small></div>
+                  <button type="button" class="chat-action" data-invite data-testid="marketing-invite">Invite <span aria-hidden="true">↗</span></button>
+                </div>
+                <div class="timeline" aria-label="Messages" data-timeline data-testid="marketing-timeline"></div>
+                <form class="composer" data-composer>
+                  <label class="visually-hidden" for="demo-message">Message the group</label>
+                  <input id="demo-message" placeholder="Message the group…" maxlength="500" autocomplete="off" required data-testid="marketing-message">
+                  <button class="send" type="submit" aria-label="Send demo message" data-testid="marketing-send">↑</button>
+                </form>
+                <span class="visually-hidden" role="status" data-chat-status></span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="film-band" id="film" aria-labelledby="film-heading">
+        <div class="shell film-layout">
+          <div><h2 id="film-heading">See a plan come together.</h2><p>From the first message to a plan everyone can open.</p></div>
+          <a class="film-play" href="./pile-in-film.mp4" aria-haspopup="dialog" data-film><span aria-hidden="true">▶</span> Watch the film</a>
+        </div>
+      </section>
+
+      <section class="platforms shell" aria-label="Pile In on Mac and iPhone">
+        <article class="device mac">
+          <h2>At your desk.</h2>
+          <p>Chat with your assistants and review what they do from your Mac.</p>
+          <div class="device-stage mac-stage" aria-hidden="true">
+            <div class="device-window">
+              <div class="window-bar"><span class="window-lights"><i></i><i></i><i></i></span><span>Pile In</span></div>
+              <div class="device-split">
+                <div class="device-nav"><b>Pile In</b><span class="device-active">Weekend plans</span><span>Kit</span><span>Ava</span></div>
+                <div class="device-chat"><b>Weekend plans</b><div><span>Ava</span> Coast walk this Saturday?</div><div><span>Kit · AI</span> I saved the plan for everyone.</div><p>Message Weekend plans… <strong>↑</strong></p></div>
+              </div>
+            </div>
+          </div>
+        </article>
+        <article class="device iphone">
+          <h2>Out with friends.</h2>
+          <p>Open Friends on iPhone to keep up with your conversations.</p>
+          <div class="device-stage phone-stage" aria-hidden="true">
+            <div class="phone-frame">
+              <div class="phone-island"></div>
+              <div class="phone-heading"><span>‹</span><div><span class="mini-pile"><i></i><i></i><i></i></span><b>Ava</b></div><span>···</span></div>
+              <div class="phone-message">Coast walk this Saturday?</div>
+              <div class="phone-message outgoing">Count me in.</div>
+              <div class="phone-message">Great! See you at ten.</div>
+              <div class="phone-composer">Message Ava… <b>↑</b></div>
+              <div class="phone-home"></div>
+            </div>
+          </div>
+        </article>
+      </section>
+
+      <section class="download" id="download" aria-label="Get Pile In">
+        <div class="shell download-inner">
+          <h2>Bring your friends.<br>Invite your AI.</h2>
+          <div class="download-links"><a class="button ink releases-link" href="https://github.com/getyak/agentroom/releases">Download for Mac <span aria-hidden="true">↗</span></a><a class="ios-link" href="https://github.com/getyak/agentroom/tree/main/apps/ios">iPhone availability <span aria-hidden="true">↗</span></a></div>
+        </div>
+      </section>
+    </main>
+    <footer class="shell bottom">
+      <a class="wordmark" href="./"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>Pile In</a>
+      <a class="github-link" href="https://github.com/getyak/agentroom">GitHub ↗</a>
+    </footer>
+
+    <dialog class="film-dialog" aria-labelledby="film-dialog-title" data-film-dialog data-testid="marketing-film">
+      <form method="dialog" class="dialog-head"><h2 id="film-dialog-title">Pile In</h2><button aria-label="Close film">×</button></form>
+      <video controls playsinline preload="none" data-film-video data-testid="marketing-film-video" poster="./pile-in-film-poster.webp" aria-label="Pile In product demo">
+        <source src="./pile-in-film.mp4" type="video/mp4">
+      </video>
+    </dialog>
+    <dialog class="invite-dialog" aria-labelledby="invite-title" data-invite-dialog>
+      <form method="dialog" class="dialog-head"><h2 id="invite-title">Invite to the demo</h2><button aria-label="Close invite">×</button></form>
+      <p>Anyone with this link can try the same example in their own browser.</p>
+      <label for="invite-link">Demo link</label>
+      <input id="invite-link" readonly data-testid="marketing-invite-link">
+      <div class="invite-controls"><button class="button ink" type="button" data-copy-invite data-testid="marketing-copy-invite">Copy link</button><span role="status" data-copy-status></span></div>
+    </dialog>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

@@ -6,9 +6,9 @@ This requires an updated package with `browserWorkspace: 1` in its build receipt
 
 Packaged assets use a separate flat-name route with realpath containment; the server does not expose the renderer parent directory. The page is local to that Mac, requires its app to remain running and retains the existing loopback Host/Origin checks. Original service sign-in remains in the native app. This is not a hosted Web service or the future cross-device directory: see [directory design and delivery stages](../../docs/superpowers/specs/2026-11-13-unified-agent-directory-design.md).
 
-## AgentRoom name and repeatable first-use testing
+## Pile In and repeatable first-use testing
 
-The visible app and packaged bundle are now AgentRoom. Storage, safeStorage identity, IPC and package names remain compatible. Preferences → 测试与引导 can reopen onboarding, enter an isolated test profile, reset it to a fresh identity, or return to the original profile. `pnpm dev:desktop:test` opens test mode directly. See [scope, recovery and verification](../../docs/personal/testing.md).
+Pile In is the display name, and Kit is the built-in guide. The update ZIP still contains `AgentRoom.app` so earlier installed builds can read it. Storage, Safe Storage identity, IPC and package names remain compatible. Preferences → 测试与引导 can reopen onboarding, enter an isolated test profile, reset it to a fresh identity, or return to the original profile. `pnpm dev:desktop:test` opens test mode directly. See [scope, recovery and verification](../../docs/personal/testing.md).
 
 The macOS Electron app opens the personal messenger by default: contacts, direct/group chats, and unified approvals. It preserves the existing `hiddenInset` window, traffic lights, draggable regions and Mac menus. Conversations own their progress, versioned decisions and Markdown results. Existing task threads continue directly in the same Messenger shell, preserving their original drafts, execution mode, connection and exact pending request identity. Old `?workspace=tasks` links remain compatible; they no longer select a different renderer. The original Matrix inbox is retained with `AGENTSTUDIO_WORKSPACE=matrix`.
 

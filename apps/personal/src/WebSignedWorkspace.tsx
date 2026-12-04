@@ -181,7 +181,7 @@ export function WebSignedWorkspace({ state, profile, onSessionChanged }: {
 
   return <div className="web-workspace" data-testid="web-workspace">
     <header className="web-topbar">
-      <a className="web-home" href="/app" aria-label="AgentRoom 首页" onClick={event => intercept(event, newChats, go)}><Brand /></a>
+      <a className="web-home" href="/app" aria-label="Pile In 首页" onClick={event => intercept(event, newChats, go)}><Brand /></a>
       <nav aria-label="工作区导航" className="web-nav">
         {navigation.map(({ id, label, icon: Icon }) => <a key={id} href={routeHref({ view: id })} onClick={event => intercept(event, { view: id }, go)}
           aria-current={route.view === id ? "page" : undefined} data-testid={`web-nav-${id}`}><Icon size={18} aria-hidden="true" /><span>{label}</span></a>)}

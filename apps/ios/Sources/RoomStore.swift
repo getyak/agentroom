@@ -477,7 +477,7 @@ final class RoomStore {
 
     func startLogin(email: String?) async -> ChallengeReply? {
         guard account == nil, let origin = RoomHTTP.origin(serviceAddress) else {
-            errorMessage = "Enter the AgentRoom service address to continue."
+            errorMessage = "Enter the Pile In service address to continue."
             return nil
         }
         return await perform(default: nil as ChallengeReply?) {
@@ -3102,11 +3102,11 @@ final class RoomStore {
             } else if value.range(of: #"^AR(?:-?[0-9A-F]{4}){3}$"#, options: [.regularExpression, .caseInsensitive]) != nil {
                 result = try await service.action(FriendPreview.self, "lookup", token: current.token, fields: ["code": value])
             } else {
-                throw RoomServerError(status: 0, message: "Use a friend code or an invitation from your AgentRoom service.")
+                throw RoomServerError(status: 0, message: "Use a friend code or an invitation from your Pile In service.")
             }
             guard self.account?.token == current.token else { return nil }
             guard result.person.code != current.profile.code else {
-                throw RoomServerError(status: 0, message: "This is your own AgentRoom profile.")
+                throw RoomServerError(status: 0, message: "This is your own Pile In profile.")
             }
             guard result.relationship?.state != "accepted" else {
                 throw RoomServerError(status: 0, message: "This person is already in your friends.")
@@ -3730,7 +3730,7 @@ final class RoomStore {
     func previewSharedCard(_ address: String) async -> RoomSharedPreview? {
         guard let current = account, let url = URL(string: address.trimmingCharacters(in: .whitespacesAndNewlines)),
               let token = Self.serviceLink(url, origin: current.origin, field: "card") else {
-            errorMessage = "Use an Agent link from your AgentRoom service."
+            errorMessage = "Use an Agent link from your Pile In service."
             return nil
         }
         return await perform(default: nil) {
@@ -5370,7 +5370,7 @@ final class RoomStore {
         _ run: () async throws -> Value
     ) async -> Value {
         guard !busy else {
-            reportError?(String(localized: "AgentRoom is busy. Try again."))
+            reportError?(String(localized: "Pile In is busy. Try again."))
             return fallback
         }
         busy = true

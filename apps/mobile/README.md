@@ -1,7 +1,7 @@
 # @agentstudio/mobile
 
-The AgentRoom mobile app: Expo SDK 58, React Native 0.88, React Navigation 7, on top of `@agentstudio/core`.
-The web and Android entries use the retained Matrix stack. iOS also offers the AgentRoom account and Friends directory. A signed-in Matrix workspace can open it from Settings.
+The Pile In mobile app uses Expo SDK 58, React Native 0.88 and React Navigation 7 on top of `@agentstudio/core`.
+The web and Android entries use the retained Matrix stack. iOS also offers the Pile In account and Friends directory. A signed-in Matrix workspace can open it from Settings.
 
 ## Commands
 

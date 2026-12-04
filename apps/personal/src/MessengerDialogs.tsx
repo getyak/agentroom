@@ -167,7 +167,7 @@ export function GroupEditor({ thread, latestThread, contacts, initialMembers = [
   const directory = contacts.filter(contact => contact.id !== "self" && !contact.externalGuest).sort(compareDirectoryContacts);
   const query = search.trim().toLocaleLowerCase();
   const matching = directory.filter(contact => (category === "all" || contact.kind === category) && [contactDisplayName(contact), contact.name, `@${contact.handle}`, contact.providerName, contact.sourceName, contactSource(contact)].join(" ").toLocaleLowerCase().includes(query));
-  const matchingFriends = category === "agent" ? [] : inviteFriends.filter(friend => `${friend.name} ${friend.id} ${friend.kind === "matrix" ? "Matrix" : "AgentRoom"}`.toLocaleLowerCase().includes(query));
+  const matchingFriends = category === "agent" ? [] : inviteFriends.filter(friend => `${friend.name} ${friend.id} ${friend.kind === "matrix" ? "Matrix" : "Pile In"}`.toLocaleLowerCase().includes(query));
   const agents = matching.filter(contact => contact.kind === "agent");
   const ready = agents.filter(contact => agentDirectoryGroup(contact) === "ready");
   const offline = agents.filter(contact => agentDirectoryGroup(contact) === "offline");
@@ -207,7 +207,7 @@ export function GroupEditor({ thread, latestThread, contacts, initialMembers = [
               <button type="button" key={`${friend.kind}:${friend.id}`} className="im-picker-contact im-picker-friend"
                 data-testid="im-group-invite-friend" onClick={() => onInviteFriend?.(friend)}>
                 <Avatar contact={{ id: friend.id, name: friend.name, kind: "human", color: "teal" }} size="small" />
-                <span className="im-picker-contact-copy"><strong>{friend.name}</strong><small>{friend.kind === "matrix" ? "Matrix 好友" : "AgentRoom 好友"} · {friend.id}</small></span>
+                <span className="im-picker-contact-copy"><strong>{friend.name}</strong><small>{friend.kind === "matrix" ? "Matrix 好友" : "Pile In 好友"} · {friend.id}</small></span>
                 <span className="im-picker-invite-label"><UserPlus size={15} />邀请入群</span>
               </button>
             )}</section>}

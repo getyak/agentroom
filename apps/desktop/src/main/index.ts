@@ -1,5 +1,5 @@
 import type { FriendsProviderResult } from "@agentstudio/personal/desktop-contract";
-// Electron main process for AgentRoom Desktop (macOS first).
+// Electron main process for Pile In Desktop (macOS first).
 //
 // Security: the renderer runs with contextIsolation, sandbox and no Node
 // integration; it reaches the OS only through the preload's narrow API. The
@@ -80,7 +80,7 @@ app.setPath("sessionData", workspaceProfile.userData);
 // Tests can avoid touching the real login keychain (safeStorage then uses a mock key).
 if (process.env.AGENTSTUDIO_MOCK_KEYCHAIN === "1") app.commandLine.appendSwitch("use-mock-keychain");
 
-// Keep the existing keychain identity; all visible product names are AgentRoom.
+// Keep the existing keychain identity; all visible product names are Pile In.
 app.setName("AgentStudio");
 
 const personalMode = workspaceProfile.testMode || process.env.AGENTSTUDIO_WORKSPACE !== "matrix";
@@ -200,7 +200,7 @@ function createWindow() {
     minWidth: 760,
     minHeight: 520,
     show: false,
-    title: automation.title || (workspaceProfile.testMode ? "AgentRoom · 测试模式" : "AgentRoom"),
+    title: automation.title || (workspaceProfile.testMode ? "Pile In · 测试模式" : "Pile In"),
     ...(automation.enabled && !automation.visible ? { focusable: false, skipTaskbar: true } : {}),
     icon: appIcon, // Windows and Linux; macOS uses the Dock icon below
     titleBarStyle: "hiddenInset",
@@ -229,7 +229,7 @@ function createWindow() {
     deliverFriendShare();
   });
   if (automation.title) win.on("page-title-updated", event => { event.preventDefault(); win.setTitle(automation.title!); });
-  if (workspaceProfile.testMode && !automation.enabled) win.on("page-title-updated", event => { event.preventDefault(); win.setTitle("AgentRoom · 测试模式"); });
+  if (workspaceProfile.testMode && !automation.enabled) win.on("page-title-updated", event => { event.preventDefault(); win.setTitle("Pile In · 测试模式"); });
 
   windowShown = false;
   win.once("ready-to-show", () => {
@@ -289,7 +289,7 @@ function openAgentCardWindow(target: AgentCardShareTarget, received = false) {
       callback({ cancel: new URL(details.url).origin !== origin });
     });
     win = new BrowserWindow({
-      width: 760, height: 780, minWidth: 400, minHeight: 520, show: false, title: "AgentRoom",
+      width: 760, height: 780, minWidth: 400, minHeight: 520, show: false, title: "Pile In",
       webPreferences: { session: webSession, sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true },
     });
     agentCardWindow = win;
@@ -354,7 +354,7 @@ function showMobilePairingPrompt(prompt: MobilePairingPrompt | null) {
   mobilePairingDialog = dialogRequest;
   const device = prompt.deviceName.replace(/\s+/g, " ").trim();
   void dialog.showMessageBox(mainWindow, {
-    title: "AgentRoom", type: "info", message: `${device} 请求连接此工作区`,
+    title: "Pile In", type: "info", message: `${device} 请求连接此工作区`,
     detail: `在 iPhone 上输入配对码 ${prompt.code}。此码仅用于这次请求，两分钟内有效。`,
     buttons: ["关闭"], signal: dialogRequest.signal,
   }).catch(() => {}).finally(() => {
@@ -566,7 +566,7 @@ function registerPersonalIpc() {
       const projectOwner = matrix?.callerProjectOwner();
       const sameContext = () => fromPersonal(event) && !switchingWorkspace && !quitting && host === personalHost &&
         matrix === matrixHost && Boolean(matrix?.callerProjectOwner(projectOwner)) === Boolean(projectOwner);
-      const result = await dialog.showOpenDialog(mainWindow!, { title: "选择阿屋可以读取的项目目录", properties: ["openDirectory"] });
+      const result = await dialog.showOpenDialog(mainWindow!, { title: "选择Kit可以读取的项目目录", properties: ["openDirectory"] });
       if (result.canceled || !result.filePaths[0]) return { cancelled: true };
       if (!sameContext()) throw new Error("账号或工作区已变化，请重新选择项目");
       const reply = await host.registerProject(result.filePaths[0]);
@@ -771,7 +771,7 @@ async function switchTestWorkspace(action: unknown) {
     if (personalStartupFailed) throw new Error("个人服务尚未恢复，请先重新启动后台核查");
     if (nativeOperations || localLogin.hasPendingLogin() || personalServices.hasPendingLogin() || personalServices.hasUnresolvedTasks()) throw new Error("仍有登录、执行或待核查结果，请先处理后再切换");
     const options: Electron.MessageBoxOptions = {
-      type: "question", title: "AgentRoom",
+      type: "question", title: "Pile In",
       message: action === "enter" ? "进入独立测试模式？" : action === "reset" ? "清空本轮测试并重新引导？" : "返回你的工作区？",
       detail: action === "leave" ? "会重新打开原工作区，当前测试资料保留。本机助手的 CLI 登录不会改变。" : "应用会重新打开一个空白测试工作区。原工作区不受影响；旧测试资料保留用于恢复。本机助手的 CLI 登录仍然沿用。",
       buttons: [action === "leave" ? "返回我的工作区" : action === "reset" ? "清空并重新引导" : "进入测试模式", "取消"], defaultId: 0, cancelId: 1, noLink: true,
@@ -895,11 +895,11 @@ function installMenu() {
     { label: "搜索", accelerator: "CmdOrCtrl+K", click: () => sendPersonalCommand("search") },
   ] : [];
   Menu.setApplicationMenu(Menu.buildFromTemplate([
-    { label: "AgentRoom", submenu: [
-      { role: "about", label: "关于 AgentRoom" },
+    { label: "Pile In", submenu: [
+      { role: "about", label: "关于 Pile In" },
       ...(updater && updater.snapshot().phase !== "unsupported" ? [{ label: "检查更新…", click: () => { focusWindow(); void updater?.check(true); } }] : []),
       ...(personalMode ? [{ label: "设置…", accelerator: "CmdOrCtrl+,", click: () => sendPersonalCommand("settings") }, { type: "separator" as const }] : []),
-      { role: "services" }, { type: "separator" }, { role: "hide", label: "隐藏 AgentRoom" }, { role: "hideOthers" }, { role: "unhide" }, { type: "separator" }, { role: "quit", label: "退出 AgentRoom" },
+      { role: "services" }, { type: "separator" }, { role: "hide", label: "隐藏 Pile In" }, { role: "hideOthers" }, { role: "unhide" }, { type: "separator" }, { role: "quit", label: "退出 Pile In" },
     ] },
     { label: "文件", submenu: [...personalItems, ...(personalItems.length ? [{ type: "separator" as const }] : []), { role: "close" }] },
     { label: "编辑", submenu: [{ role: "undo" }, { role: "redo" }, { type: "separator" }, { role: "cut" }, { role: "copy" }, { role: "paste" }, { role: "selectAll" }] },
@@ -930,8 +930,8 @@ if (!gotLock) {
     if (connectors?.handleLink(url) || personalServices?.handleLink(url)) focusWindow();
   });
   app.whenReady().then(() => {
-    app.setAboutPanelOptions({ applicationName: "AgentRoom", applicationVersion: __APP_VERSION__, version: __APP_REVISION__ });
-    // Run from source, the app is Electron's own bundle: give it AgentRoom's icon in the Dock.
+    app.setAboutPanelOptions({ applicationName: "Pile In", applicationVersion: __APP_VERSION__, version: __APP_REVISION__ });
+    // Run from source, the app is Electron's own bundle: give it Pile In's icon in the Dock.
     if (process.platform === "darwin" && !app.isPackaged && existsSync(appIcon)) app.dock?.setIcon(appIcon);
     const dir = app.getPath("userData");
     if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
@@ -966,11 +966,11 @@ if (!gotLock) {
         return personalHost.federated(command);
       }, {
         account: () => {
-          if (!personalHost || switchingWorkspace || quitting) throw new Error("本机 AgentRoom 账号不可用");
+          if (!personalHost || switchingWorkspace || quitting) throw new Error("本机 Pile In 账号不可用");
           return personalHost.managedMatrix();
         },
         open: deviceId => {
-          if (!personalHost || switchingWorkspace || quitting) throw new Error("本机 AgentRoom 账号不可用");
+          if (!personalHost || switchingWorkspace || quitting) throw new Error("本机 Pile In 账号不可用");
           return personalHost.managedMatrix(deviceId);
         },
       });
@@ -1025,7 +1025,7 @@ if (!gotLock) {
           if (event.previewCheck) artifactPreviewChecker?.enqueue(event.previewCheck);
           if (!event.progressOnly && !quitting && !switchingWorkspace) personalNotifications?.invalidate();
           if (event.agentCardPending && personalNotifications?.enabled && !automation.enabled && !BrowserWindow.getFocusedWindow() && Notification.isSupported()) {
-            const request = new Notification({ title: "AgentRoom", body: "有访客请求与 Agent 对话。打开审批即可处理。" });
+            const request = new Notification({ title: "Pile In", body: "有访客请求与 Agent 对话。打开审批即可处理。" });
             request.on("click", () => {
               focusWindow();
               const contents = mainWindow?.webContents;

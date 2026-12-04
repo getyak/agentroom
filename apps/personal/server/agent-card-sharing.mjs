@@ -285,7 +285,7 @@ export class AgentCardSharing {
       return this.handoff(conversation, accountSessionHash);
     }
     if (accountAgentCardActions.has(action)) {
-      if (!ctx.session) throw error(401, 'friend_login_required', '请先登录 AgentRoom 账号');
+      if (!ctx.session) throw error(401, 'friend_login_required', '请先登录 Pile In 账号');
       if (input.actorCode !== ctx.session.code) throw error(409, 'friend_login_changed', '登录状态已改变，请刷新后重试');
       if (action === 'card-received') return this.received(input, ctx.session, ctx.origin);
       if (action === 'card-received-portrait') {
@@ -1220,7 +1220,7 @@ export class AgentCardSharing {
       if (!sessionHash || !this.db.prepare(`SELECT 1 FROM friend_login_sessions
         WHERE token_hash=? AND code=? AND device_key=? AND browser=? AND expires_at>?`)
         .get(sessionHash, session.code, session.device, Number(browser), now)) {
-        throw error(401, 'friend_login_required', '请先登录 AgentRoom 账号');
+        throw error(401, 'friend_login_required', '请先登录 Pile In 账号');
       }
       const card = this.db.prepare(`SELECT a.* FROM agent_cards a JOIN agent_card_conversations c ON c.card_id=a.id
         WHERE c.id=? AND a.owner=?`).get(id, session.code);

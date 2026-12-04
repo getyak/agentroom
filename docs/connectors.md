@@ -2,9 +2,9 @@
 
 These native connector implementations serve two separate modes. `AGENTSTUDIO_WORKSPACE=matrix` retains the original Matrix bridge and storage described below. Default personal startup only attempts to restore **its own** `personal-services/manifest.json`; with no manifest, it does not initialize the connector manager. Explicitly opening the service catalog or connecting initializes it lazily. An existing personal manifest restores its own instances and registers them with the owned backend. Personal mode never reads or migrates the legacy Matrix connector store or unrelated browser profiles. See [Personal workspace native services](#personal-workspace-native-services) for that separate lifecycle and [the connection ledger](personal/connection-acceptance.md) for actual evidence; public identity metadata is not remote-account proof.
 
-Hullo connects these agents through each user's own web session, and so does AgentRoom. None of them offers an API for third-party inboxes. AgentRoom differs in one way: the connectors run inside the Mac app, so the user's sign-ins never leave the Mac.
+Hullo connects these agents through each user's own web session, and so does AgentRoom. None of them offers an API for third-party inboxes. Pile In differs in one way: the connectors run inside the Mac app, so the user's sign-ins never leave the Mac.
 
-> **Experimental, and for personal use only.** These connectors are for reaching your own agents with your own accounts on your own Mac. AgentRoom isn't affiliated with or endorsed by xAI / SpaceX AI, Cursor (Anysphere), Meta, OpenAI or Manus. Except for Cue's messaging (Manus's documented API), they work the way each service's own app or website does, which may be against a service's terms and can break at any time; you are responsible for following each service's terms. Each connector was built from the service's public client code and checked against fakes (`e2e/fakes/agents.ts`); expect to calibrate it on first real use (see *Calibrating* below).
+> **Experimental, and for personal use only.** These connectors are for reaching your own agents with your own accounts on your own Mac. Pile In isn't affiliated with or endorsed by xAI / SpaceX AI, Cursor (Anysphere), Meta, OpenAI or Manus. Except for Cue's messaging (Manus's documented API), they work the way each service's own app or website does, which may be against a service's terms and can break at any time; you are responsible for following each service's terms. Each connector was built from the service's public client code and checked against fakes (`e2e/fakes/agents.ts`); expect to calibrate it on first real use (see *Calibrating* below).
 
 ## How it fits (retained Matrix mode)
 
@@ -26,9 +26,9 @@ flowchart LR
 - **Instances.** Each connected account is an *instance*: `{id, service, token, name, data}`. Instances are stored encrypted with `safeStorage` in `userData/connectors.bin`, so the token and the service's tokens never sit on disk in plain text.
 - **Host.** It listens on loopback only. Each request needs the instance's bearer token, and callbacks to the bridge are queued per instance so they stay in order.
 - **Web sessions.** Muse and Dots each run in their own persistent Electron partition (`persist:agentstudio-muse`, `persist:agentstudio-dots`), so their cookies are separate from the app and from each other. Their APIs can't be called directly (see `docs/spikes/muse-dots-direct-api.md`), so the service's page does the talking.
-  - **The page window never shows.** "View in Muse" / "View in ChatGPT" (Connect sheet), and cards AgentRoom can't show, open the service in the user's browser instead. `AGENTSTUDIO_CONNECTOR_SHOW=1` still shows it, for calibrating.
+  - **The page window never shows.** "View in Muse" / "View in ChatGPT" (Connect sheet), and cards Pile In can't show, open the service in the user's browser instead. `AGENTSTUDIO_CONNECTOR_SHOW=1` still shows it, for calibrating.
   - **Reconnecting.** The connector reloads the page when it shows a connection problem ("Connection error", "Reconnecting", "Offline", …) for 15 s, crashes, stops responding, fails to load, or can't be read 5 times in a row. Reloads back off (15 s, 30 s, 60 s, 2 min, then every 5 min). Meanwhile the agent shows "Reconnecting…" in the inbox and the Connect sheet, a message sent waits up to 45 s, and no "agent problem" notification goes out. Replies that arrived during the outage are still relayed.
-  - **Sign-in happens in an AgentRoom window**, not the browser: these sites keep the sign-in in the browser's cookies, which other apps can't read.
+  - **Sign-in happens in an Pile In window**, not the browser: these sites keep the sign-in in the browser's cookies, which other apps can't read.
   - The page runs in a hidden window. Chat drivers run in a named isolated world through Electron's in-process debugger (`Page.createIsolatedWorld` / `Runtime.evaluate`), without Node or universal cross-origin access. This avoids the `WebContents` helper's full-navigation wait when a usable page still has pending media; driver evaluation is bounded to five seconds and is never automatically replayed.
   - The user agent is plain Chrome, without the Electron token.
   - Sign-in happens in a visible window on the same partition.
@@ -74,19 +74,19 @@ Cue (cue.im, by Manus) gives each personal agent its own email, phone number, wa
 
 | Step | What |
 |---|---|
-| Sign-in (default) | Like the Cue desktop app, in the user's browser (Google and Apple refuse sign-in in embedded windows): AgentRoom opens `manus.im/login?from=desktop&type=signIn&desktopAgents=1&nonce=…&redirectUrl=manus.im/login-success?…agentsScheme=cuedev…`. The page hands the session back on `cuedev://oauth/desktop-callback?nonce=…&token=…`. Manus only allows `cue://` (the Cue app's) and `cuedev://` (Cue's dev builds), so AgentRoom takes `cuedev://` with a tiny helper app it builds once in `userData/link-catcher` (AppleScript via `osacompile`, bundle id `org.agentstudio.link-catcher`). The helper writes each link to a file AgentRoom reads. AgentRoom can't claim the scheme itself: unpackaged Electron shares one bundle id between every copy on the Mac, so macOS could hand the link to another checkout. The Cue app doesn't need to be installed. With the session, AgentRoom calls Manus's internal `POST api.manus.im/openapi.v1.OpenapiService/CreateAPIKey {name: "AgentRoom (date)"}` once, and keeps only the API key. The user can delete that key in Manus settings to revoke AgentRoom. |
+| Sign-in (default) | Like the Cue desktop app, in the user's browser (Google and Apple refuse sign-in in embedded windows): Pile In opens `manus.im/login?from=desktop&type=signIn&desktopAgents=1&nonce=…&redirectUrl=manus.im/login-success?…agentsScheme=cuedev…`. The page hands the session back on `cuedev://oauth/desktop-callback?nonce=…&token=…`. Manus only allows `cue://` (the Cue app's) and `cuedev://` (Cue's dev builds), so Pile In takes `cuedev://` with a tiny helper app it builds once in `userData/link-catcher` (AppleScript via `osacompile`, bundle id `org.agentstudio.link-catcher`). The helper writes each link to a file Pile In reads. Pile In can't claim the scheme itself: unpackaged Electron shares one bundle id between every copy on the Mac, so macOS could hand the link to another checkout. The Cue app doesn't need to be installed. With the session, Pile In calls Manus's internal `POST api.manus.im/openapi.v1.OpenapiService/CreateAPIKey {name: "AgentRoom (date)"}` once, and keeps only the API key. The user can delete that key in Manus settings to revoke AgentRoom. |
 | Sign-in (API key) | "Use an API key instead": the user creates a key in Manus settings (Developers → Create API Key) and pastes it. Also offered when web sign-in fails. |
 | Checking the key | `GET /v2/user.me`. The key is stored encrypted with the other connector secrets. |
 | Agents | `GET /v2/agent.list` (agents created in Cue) plus `GET /v2/agent.detail?agent_id=agent-default` (the account's default IM agent, named "Cue"). Each becomes its own contact. Each agent has a **main task**, its conversation. |
 | Reading | `GET /v2/task.listMessages?task_id=…&order=desc&limit=30`, every 3 s after a message and every 20 s when idle. All agents of one key share a budget of 80 requests a minute, under Manus's limit of 100. |
 | Writing | `POST /v2/task.sendMessage {task_id, message: {content}}` |
 | Questions | An `assistant_message` with `question_expectation.options` becomes an approval card with one choice per option, plus "Answer in Cue". The chosen option is sent back as a message. |
-| Confirmations | A `status_update` with `agent_status: waiting` and a `waiting_for_event_id` (other than `messageAskUser` / `cascadeAskUser`) becomes an approval. Answered with `POST /v2/task.confirmAction`: `{accept: true/false}` when the schema has a boolean `accept`, otherwise one choice per `action` or `choice` value. Schemas AgentRoom can't fill (for example selecting ad accounts) show as a message asking the user to answer in Cue. |
+| Confirmations | A `status_update` with `agent_status: waiting` and a `waiting_for_event_id` (other than `messageAskUser` / `cascadeAskUser`) becomes an approval. Answered with `POST /v2/task.confirmAction`: `{accept: true/false}` when the schema has a boolean `accept`, otherwise one choice per `action` or `choice` value. Schemas Pile In can't fill (for example selecting ad accounts) show as a message asking the user to answer in Cue. |
 | Status | `running` shows the agent as working (with its `brief`); `stopped`, `waiting` and `error` set it idle. `error_message` events show as a message. |
 | Files | Attachments of an answer are added as links. |
 
 - **Avatars.** The Manus API doesn't expose agents' avatars, so Cue agents show the Cue icon for now.
-- **Answered elsewhere.** A message sent from the Cue app cancels AgentRoom's open cards for that agent.
+- **Answered elsewhere.** A message sent from the Cue app cancels Pile In's open cards for that agent.
 
 ## ChatGPT Dots
 
@@ -105,11 +105,11 @@ On first connect each connector imports the last 20 messages of the conversation
 
 | Service | Shown | Shown as a note ("Open … to see it") | Left out |
 |---|---|---|---|
-| Grok Bot | `message` (assistant), `send-message` `text`, `send-message` `widget` (a card), what the user typed in Grok Bot (`message` role user, `user-attachment`) | `send-message` `attachment` and `visualization`, `voice-call`, `mcp-app`, any kind AgentRoom doesn't know | `tool-call`, `notice`, `event`, `feedback` (Grok Bot's internals) |
-| Cue | `assistant_message` (text and files; files come over as images/files), questions with options (a card), action confirmations (a card), `error_message`, what the user typed in the Cue app (`user_message`) | confirmations whose input AgentRoom can't fill | `status_update` (shown as working/idle), `tool_used`, `plan_update`, `explanation` |
+| Grok Bot | `message` (assistant), `send-message` `text`, `send-message` `widget` (a card), what the user typed in Grok Bot (`message` role user, `user-attachment`) | `send-message` `attachment` and `visualization`, `voice-call`, `mcp-app`, any kind Pile In doesn't know | `tool-call`, `notice`, `event`, `feedback` (Grok Bot's internals) |
+| Cue | `assistant_message` (text and files; files come over as images/files), questions with options (a card), action confirmations (a card), `error_message`, what the user typed in the Cue app (`user_message`) | confirmations whose input Pile In can't fill | `status_update` (shown as working/idle), `tool_used`, `plan_update`, `explanation` |
 | Muse, Dots | replies, yes/no buttons (a card), what the user typed on the page | interactive cards without yes/no buttons | message menus |
 
-AgentRoom's own messages appear in each service's transcript too; connectors skip them (by text), so they show once.
+Pile In's own messages appear in each service's transcript too; connectors skip them (by text), so they show once.
 
 ## Avatars
 
@@ -119,7 +119,7 @@ Each connector gives its agent a real picture. The host serves it at `GET /c/{in
 
 | Service | Picture |
 |---|---|
-| Grok Bot | The bot's photo (`avatar_url`) if it has one. Otherwise the avatar Grok Bot draws from the bot's `avatar_shape` and `avatar_color` (a bot with neither gets Grok Bot's own default for its id). AgentRoom doesn't ship Grok Bot's shapes: when the Grok Bot app is installed, it runs that app's shape code once in a hidden, offline, sandboxed window, keeps one mask per shape in `userData/grokbot-shapes` (redone when the app's version changes), and tints the bot's mask with its color. Without the app, or if its code changed, the bot shows the Grok Bot icon. Changes are picked up when the connector starts. |
+| Grok Bot | The bot's photo (`avatar_url`) if it has one. Otherwise the avatar Grok Bot draws from the bot's `avatar_shape` and `avatar_color` (a bot with neither gets Grok Bot's own default for its id). Pile In doesn't ship Grok Bot's shapes: when the Grok Bot app is installed, it runs that app's shape code once in a hidden, offline, sandboxed window, keeps one mask per shape in `userData/grokbot-shapes` (redone when the app's version changes), and tints the bot's mask with its color. Without the app, or if its code changed, the bot shows the Grok Bot icon. Changes are picked up when the connector starts. |
 | Muse | The persona's avatar from the page: `<img alt="{name}">`, or a frame of its avatar video. Otherwise the Muse mascot. |
 | ChatGPT Dots | The Dot's avatar from the page (an image labelled with the page heading); otherwise the ChatGPT logo |
 | Cue | The Cue app icon (the Manus API has no agent avatars yet) |
@@ -157,7 +157,7 @@ The fallback images are the official ones in `packages/brand`.
 | `AGENTSTUDIO_CUE_API_URL` / `AGENTSTUDIO_CUE_POLL_MS` | `https://api.manus.ai` / 3000 | Manus API, and Cue polling while active |
 | `AGENTSTUDIO_CUE_WEB_URL` / `AGENTSTUDIO_CUE_RPC_URL` | `https://manus.im` / `https://api.manus.im` | Manus sign-in pages, and the API used to create the key |
 | `AGENTSTUDIO_MUSE_URL` / `AGENTSTUDIO_DOTS_URL` | `https://muse.ai/` / `https://chatgpt.com/dots/home` | Pages the web connectors open |
-| `AGENTSTUDIO_CONNECTOR_OPEN_IN_WINDOW` | off | Open the Grok Bot sign-in page in an AgentRoom window instead of the browser (tests) |
+| `AGENTSTUDIO_CONNECTOR_OPEN_IN_WINDOW` | off | Open the Grok Bot sign-in page in an Pile In window instead of the browser (tests) |
 | `AGENTSTUDIO_CONNECTOR_SHOW` | off | Show the hidden service windows |
 | `AGENTSTUDIO_WEBCHAT_GRACE_MS` | 15000 | How long a Muse / Dots page may show a connection problem before it is reloaded |
 | `AGENTSTUDIO_CONNECTOR_TRACE`, `AGENTSTUDIO_CONNECTOR_TRACE_BODIES` | off | See *Calibrating* |
@@ -195,7 +195,7 @@ See [GET-479 acceptance](personal/connection-acceptance.md) for actual CLI, publ
 
 Main privately registers a Grok instance with its owned utility (owner-bound `register-native-source` / acknowledgement; no HTTP or preload registration route). The existing instance bearer endpoint additionally accepts fixed JSON-RPC `agentstudio/approvals/list` and `agentstudio/approvals/respond`. List returns public card IDs, revisions, labels, opaque option keys and pending/resolved state, never raw option values or provider credentials. Respond requires `{id, revision, choice, requestId}`. Main persists the answer attempt before dispatch; duplicate IDs return the saved receipt. A sending/unknown attempt isolates that whole card across revisions. The connector must freshly observe the complete original card and revision before responding; omission, disappearance, stale snapshots and transport errors never mean “answered.”
 
-The native manifest stores public approval state and response receipts alongside tasks. Raw options remain in main; turn nonce/session/approval correlation is retained in the encrypted connector store. Pending approval turns can resume from readback after restart, including an answer made while AgentRoom was closed. A resolved AgentRoom choice retains its recorded source after restart only with an accepted receipt for that instance/card and the same nonempty, unique selected label; unknown receipts or changed/ambiguous choices do not establish that provenance. Uncertain ordinary sends and uncertain approval responses are never replayed. Card resolution is monotonic for one provider entry ID; a reused resolved ID is not automatically actionable again.
+The native manifest stores public approval state and response receipts alongside tasks. Raw options remain in main; turn nonce/session/approval correlation is retained in the encrypted connector store. Pending approval turns can resume from readback after restart, including an answer made while Pile In was closed. A resolved Pile In choice retains its recorded source after restart only with an accepted receipt for that instance/card and the same nonempty, unique selected label; unknown receipts or changed/ambiguous choices do not establish that provenance. Uncertain ordinary sends and uncertain approval responses are never replayed. Card resolution is monotonic for one provider entry ID; a reused resolved ID is not automatically actionable again.
 
 When an outbound nonce echo and an already-answered card first arrive in the same poll, the card's first association with that turn establishes the post-approval boundary. Text before the card cannot complete that task, even when the provider has already settled it.
 
@@ -205,7 +205,7 @@ The utility has a separate durable approval watcher, so waiting for a choice doe
 
 Stable Grok text is display progress, not task completion: a question card can arrive in a later poll. Personal turns read provider status before the transcript and confirm it again before completion. Where available, live settlement must match the original nonce and session. Temporal agents currently expose only the agent's running state. This compatibility path requires an observed running-to-idle phase, a reply in the nonce-verified original request/Temporal turn, or an answered approval followed by a later entry in that same turn with a request ID absent from all observed approval-phase requests. Completion waits for another full poll with the same response/transcript revision and confirmed idle state, including short replies whose running phase can fall between polls. This is bounded provider-format reconciliation, not an exact workflow settlement API. The settled turn remains available for late cards until the next explicit outbound message; a late correlated card reopens that task for approval/readback without sending again. Both the waiting and post-answer phases of a privately correlated approval can survive restart; already-emitted text is not replayed. Missing or unfamiliar evidence does not complete the task or resend anything. `respondedValue` (including an empty string) and native `widgetDismissed` are synchronized; a null response alone is not an answer.
 
-Grok browser login keeps the vendor’s PKCE flow and selected-team login flag. If macOS cannot open the normal handler, main tries the installed Google Chrome bundle without changing the system default. If both OS launch routes fail, a sandboxed AgentRoom sign-in window opens the same PKCE URL; cancelling/finishing the owned flow closes it. No native-app credentials are imported.
+Grok browser login keeps the vendor’s PKCE flow and selected-team login flag. If macOS cannot open the normal handler, main tries the installed Google Chrome bundle without changing the system default. If both OS launch routes fail, a sandboxed Pile In sign-in window opens the same PKCE URL; cancelling/finishing the owned flow closes it. No native-app credentials are imported.
 
 ### Grok sign-in retry and browser handoff
 
@@ -218,8 +218,8 @@ Native shutdown drains accepted Grok token rotations before releasing the comple
 
 ## CC Switch local configuration discovery
 
-Settings can show the configured extension counts and bounded MCP/Skills names from the existing CC Switch SQLite database. This server-only adapter does not run the CC Switch binary, synchronize CLI files, switch providers, import prompt content or launch MCP processes. An enabled flag is configuration evidence only. AgentRoom still uses its own execution adapters and explicit tool connections. The staged extension/automation design and source-version analysis are in [GET-540 design](superpowers/specs/2026-11-14-cc-switch-agent-capabilities-design.md).
+Settings can show the configured extension counts and bounded MCP/Skills names from the existing CC Switch SQLite database. This server-only adapter does not run the CC Switch binary, synchronize CLI files, switch providers, import prompt content or launch MCP processes. An enabled flag is configuration evidence only. Pile In still uses its own execution adapters and explicit tool connections. The staged extension/automation design and source-version analysis are in [GET-540 design](superpowers/specs/2026-11-14-cc-switch-agent-capabilities-design.md).
 
-## AgentRoom chat tools
+## Pile In chat tools
 
 Personal A2A adapters, including the four native services, receive the host-mediated chat-tool protocol described in [API contracts](api.md#agent-callable-chat-tools-get-542). Providers must return a strict `tool_call` envelope to use it; merely connecting does not prove the provider follows that protocol. The host validates every call, keeps owner approval for writes and does not transmit its private local tool token. Native task-ledger correlation follows `dispatchMessageId` for each continuation, preserving unknown-result protection.

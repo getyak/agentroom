@@ -117,7 +117,7 @@ export function Connections({ data, runs, onRefresh, onOpenAgentPicker }: {
     manualTrigger.current = null;
   }, [manual, busy]);
   const native = useCallback((request: NativeIntegrationRequest) => {
-    if (!desktop?.nativeIntegration) return Promise.reject(new Error("请在 AgentRoom Mac 应用中连接个人 Agent。"));
+    if (!desktop?.nativeIntegration) return Promise.reject(new Error("请在 Pile In Mac 应用中连接个人 Agent。"));
     return desktop.nativeIntegration(request);
   }, [desktop]);
   const nativeAction = async (request: NativeIntegrationRequest) => {
@@ -312,7 +312,7 @@ export function Connections({ data, runs, onRefresh, onOpenAgentPicker }: {
     <section className="integration-section" aria-labelledby="connections-agents-title">
       <div className="integration-section-heading"><h3 id="connections-agents-title" tabIndex={-1}>你的个人 Agent</h3></div>
       <p className="integration-intro">使用原有对话；不会导入历史。外发资料仍会先展示具体内容，再由你决定。</p>
-      {!nativeAvailable && <p className="integration-note">在 AgentRoom Mac 应用中连接这些助手。</p>}
+      {!nativeAvailable && <p className="integration-note">在 Pile In Mac 应用中连接这些助手。</p>}
       {PROVIDERS.map(provider => {
         const instances = (catalog?.instances || []).filter(item => item.service === provider.id);
         const connected = instances.some(item => item.status === "ready" && item.connectionId);

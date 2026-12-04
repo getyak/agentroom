@@ -1,23 +1,22 @@
-<p align="center"><img src="apps/desktop/resources/icon.png" alt="AgentRoom" width="112"></p>
-<h1 align="center">AgentRoom</h1>
-<p align="center">把你的 Agent，带进同一个房间。</p>
+<p align="center"><img src="apps/desktop/resources/icon.png" alt="Pile In" width="112"></p>
+<h1 align="center">Pile In</h1>
+<p align="center">Bring your friends. Invite your AI.</p>
+<p align="center">A group chat for you, your friends, and the AI you already use.</p>
 <p align="center"><a href="https://github.com/getyak/agentroom/releases">下载 Mac 版</a> · <a href="README.md">English</a> · <a href="docs/README.md">文档</a></p>
 
-AgentRoom 是一款以本机资料为中心的 Mac 应用。先认识向导 **阿屋 Roo**，找到电脑上已经配置的助手，为它们设置不同角色，再私聊或拉进群里一起做事。需要你决定的请求和做出的作品，都能回到对应对话里查看。
+Pile In 是一款以本机资料为中心的 Mac 应用。先认识向导 **Kit**，找到电脑上已经配置的助手，为它们设置不同角色，再私聊或拉进群里一起做事。需要你决定的请求和做出的作品，都能回到对应对话里查看。
 
-**项目主仓库已迁至 [getyak/agentroom](https://github.com/getyak/agentroom)。** 后续 issue、PR 和发布都在这里进行。AgentStudio 的提交历史与原有声明保留，内部包名和资料路径继续兼容。
+**开发集中在 [Pile In 主仓库](https://github.com/getyak/agentroom)。** 仓库更名沿用现有 issue、PR 和发行记录。迁移顺序、地址和已有安装说明见 [仓库迁移](docs/repository.md)。
 
-<p align="center"><img src="docs/media/roo-first-chat.png" alt="首次打开阿屋 Roo 的会话，可发现本机环境、添加助手、连接伙伴和准备角色。" width="1000"></p>
+## 从 Kit 开始
 
-## 从阿屋开始
-
-阿屋使用 AgentRoom 图标，从本机符合条件的 Codex、Claude Code 或 Pi 中选择后端，说明选择依据，再带你完成接入。读到登录配置不代表模型已经运行成功；打开应用不会调用模型。暂时没有可用助手，也能先使用引导卡。
+Kit 使用 Pile In 图标，从本机符合条件的 Codex、Claude Code 或 Pi 中选择后端，说明选择依据，再带你完成接入。读到登录配置不代表模型已经运行成功；打开应用不会调用模型。暂时没有可用助手，也能先使用引导卡。
 
 1. 从 [Releases](https://github.com/getyak/agentroom/releases) 下载 Apple Silicon 压缩包，解压后将应用放进 Applications。
-2. 打开阿屋的首段会话，查看这台电脑，添加本机助手，或连接已有账号和设备。
+2. 打开 Kit 的首段会话，查看这台电脑，添加本机助手，或连接已有账号和设备。
 3. 发一条消息开始聊天；需要多位伙伴时再建群。角色建议经你查看并采用后，才会成为联系人。
 
-发布页提供 Apple Silicon 下载包、校验和及对应的源码版本。首次手动安装经过公证的 Developer ID 版本后，即可使用[应用内更新](apps/desktop/README.md#macos-updates)。已有工作区保留原资料。「设置 → 测试与引导」可以重新找阿屋，也可以进入独立测试资料。
+发布页提供 Apple Silicon 下载包、校验和及对应的源码版本。首次手动安装经过公证的 Developer ID 版本后，即可使用[应用内更新](apps/desktop/README.md#macos-updates)。已有工作区保留原资料。「设置 → 测试与引导」可以重新找 Kit，也可以进入独立测试资料。
 
 ## 和伙伴一起做事
 
@@ -66,6 +65,7 @@ pnpm dev:desktop
 | --- | --- |
 | `apps/desktop` | 原生生命周期、可信 IPC、自有 utility、专用连接器和预览窗口 |
 | `apps/personal` | 共享聊天界面与个人工作区引擎 |
+| `apps/marketing` | Pile In 官网、互动群聊与体验短片 |
 | `packages/brand` | 产品及服务素材，附来源说明 |
 | `packages/core`、`server`、`apps/mobile` | [iOS 好友登录](apps/mobile/README.md)和[兼容 Matrix 客户端](docs/legacy-matrix.md) |
 | `dev`、`e2e` | 开发工具、隔离验收，以及原 Matrix 端到端测试 |
@@ -95,10 +95,10 @@ pnpm dev:desktop
 
 ## 免责声明
 
-**⚖️ 本项目仅供个人学习和研究使用。** 使用 AgentRoom 之前，尤其是使用 Grok Bot、Muse、ChatGPT Dots 和 Cue 的连接器之前，请先阅读以下内容。
+**⚖️ 本项目仅供个人学习和研究使用。** 使用 Pile In 之前，尤其是使用 Grok Bot、Muse、ChatGPT Dots 和 Cue 的连接器之前，请先阅读以下内容。
 
 - **仅限个人使用：** 请在你自己的 Mac 上、用你自己的账号连接你自己的 agent。请勿用于商业用途，不要用来为他人提供服务、批量自动化，或使用不属于你的账号。
-- **本机应用与存储：** 没有托管的 AgentRoom 服务器。选定上下文会发送给本人配置的模型提供商或已批准的远端服务；旧登录凭据使用 Electron safeStorage，个人 Bearer 使用明确说明的文件 vault，而不是 Keychain。
+- **本机应用与存储：** 没有托管的 Pile In 服务器。选定上下文会发送给本人配置的模型提供商或已批准的远端服务；旧登录凭据使用 Electron safeStorage，个人 Bearer 使用明确说明的文件 vault，而不是 Keychain。
 - **与相关服务无关联：** 本项目与 xAI / SpaceX AI、Cursor（Anysphere）、Meta、OpenAI、Manus、Nous Research、OpenClaw 均无关联，也未获得其认可。相关名称和图标归各自所有者，仅用于标明连接的是哪个服务。
 - **非官方接入：** 除 Cue 的收发消息使用 Manus 公开的官方 API 外，其余连接器都模仿对方 App 或网页的工作方式，可能违反对方的服务条款，也可能随时失效。
 - **责任自负：** 你需要自行遵守各服务的条款和所在地的法律法规。如不确定，请不要连接。

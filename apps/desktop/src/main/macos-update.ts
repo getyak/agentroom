@@ -10,6 +10,7 @@ import { downloadUpdate, type UpdateRelease } from "./update-release";
 
 const exec = promisify(execFile);
 const bundleId = "com.cubxxw.agentstudio";
+const bundleInfoEntries = ["AgentRoom.app/Contents/Info.plist", "Pile In.app/Contents/Info.plist"];
 const plistOptions = { timeout: 5000, maxBuffer: 64 * 1024 };
 let nativeStagePending = false;
 
@@ -32,7 +33,12 @@ export async function fetchMacUpdate(release: UpdateRelease, tempDir: string, si
   const discard = () => { void rm(directory, { recursive: true, force: true }).catch(() => {}); };
   try {
     await downloadUpdate(release.archive, path, signal);
-    const { stdout: xml } = await exec("/usr/bin/unzip", ["-p", path, "AgentRoom.app/Contents/Info.plist"], { ...plistOptions, signal });
+    const options = { ...plistOptions, signal };
+    const { stdout: entries } = await exec("/usr/bin/unzip", ["-Z1", path, ...bundleInfoEntries], options);
+    const paths = entries.trimEnd().split("\n");
+    const entry = paths[0];
+    if (paths.length !== 1 || !entry || !bundleInfoEntries.includes(entry)) throw new Error("Incompatible update bundle layout");
+    const { stdout: xml } = await exec("/usr/bin/unzip", ["-p", path, entry], options);
     const info = await new Promise<Record<string, unknown>>((resolve, reject) => {
       const plist = execFile("/usr/bin/plutil", ["-convert", "json", "-o", "-", "--", "-"], { ...plistOptions, signal }, (error, json) => {
         if (error) { reject(error); return; }
@@ -62,7 +68,7 @@ export async function saveMacUpdate(release: UpdateRelease, downloads: string, s
     await downloadUpdate(release.archive, path, signal);
     // Mark the ZIP as an Internet download so extraction retains Gatekeeper checks.
     const timestamp = Math.floor(Date.now() / 1000).toString(16);
-    await exec("/usr/bin/xattr", ["-w", "com.apple.quarantine", `0083;${timestamp};AgentRoom;`, path], { ...plistOptions, signal });
+    await exec("/usr/bin/xattr", ["-w", "com.apple.quarantine", `0083;${timestamp};Pile In;`, path], { ...plistOptions, signal });
     const name = basename(new URL(release.archive.url).pathname, ".zip");
     for (let suffix = 0; ; suffix++) {
       signal.throwIfAborted();

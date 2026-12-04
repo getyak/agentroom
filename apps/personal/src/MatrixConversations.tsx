@@ -38,7 +38,7 @@ export function useMatrix(bridge?: PersonalDesktopBridge) {
     if (!bridge?.matrix) throw new Error("此设备没有 Matrix 连接");
     const epoch = identityEpoch.current;
     const result = await bridge.matrix(command);
-    if (epoch !== identityEpoch.current) throw new Error("AgentRoom 账号已变化，请重试");
+    if (epoch !== identityEpoch.current) throw new Error("Pile In 账号已变化，请重试");
     if (command.action === "media-preview" || command.action === "media-save" || result.ownAgentSendRejection) return result;
     publish(result);
     if (!result.account) setAgentApprovals(undefined);
@@ -394,7 +394,7 @@ export function MatrixConnectionSettings({ snapshot, act, managedAvailable, conn
     <details className="friends-card">
       <summary data-testid="matrix-advanced">高级 · Matrix 服务器</summary>
       {snapshot?.account ? <div className="friends-field" data-testid="matrix-connection">
-        <strong>{snapshot.account.managed ? "AgentRoom 托管服务器" : "已连接的 Matrix 服务器"}</strong>
+        <strong>{snapshot.account.managed ? "Pile In 托管服务器" : "已连接的 Matrix 服务器"}</strong>
         <small>{snapshot.account.mxid}</small>
         <small>{snapshot.account.homeserver}</small>
         <div className="friends-actions">
@@ -413,7 +413,7 @@ export function MatrixConnectionSettings({ snapshot, act, managedAvailable, conn
           <button type="button" className="friends-text" data-testid="matrix-register-toggle" disabled={pending}
             onClick={() => { setRegistering(!registering); setPassword(""); setError(""); }}>{registering ? "已有账号" : "创建账号"}</button>
           {managedAvailable && <button type="button" className="friends-text" data-testid="matrix-use-managed" disabled={pending}
-            onClick={() => void run(connectManaged)}>使用 AgentRoom 托管服务器</button>}
+            onClick={() => void run(connectManaged)}>使用 Pile In 托管服务器</button>}
           {snapshot?.state === "offline" && <button type="button" className="friends-text" data-testid="matrix-forget-session" disabled={pending}
             onClick={() => void run(() => act({ action: "logout" }))}>退出本机账号</button>}
         </div>

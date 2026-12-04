@@ -218,7 +218,7 @@ final class RoomMatrixTransport {
             // Pin the credential submission to the explicitly entered homeserver.
             let issued = try await http.call(LoginReply.self, origin: home, path: "_matrix/client/v3/login",
                 body: ["type": "m.login.password", "password": password, "device_id": device.localDeviceId,
-                       "initial_device_display_name": "AgentRoom on iPhone"],
+                       "initial_device_display_name": "Pile In on iPhone"],
                 objectFields: ["identifier": ["type": "m.id.user", "user": mxid]])
             if issued.deviceId == device.localDeviceId, !issued.accessToken.isEmpty {
                 issuedToken = issued.accessToken
@@ -287,7 +287,7 @@ final class RoomMatrixTransport {
             try await install(saved, epoch: currentEpoch, isCurrent: isCurrent, authorize: verifyAuthority)
             return true
         } catch {
-            if isCurrent() { report("Couldn’t connect AgentRoom Matrix. Refresh your Friends account and try again.", epoch: currentEpoch) }
+            if isCurrent() { report("Couldn’t connect Pile In Matrix. Refresh your Friends account and try again.", epoch: currentEpoch) }
             if let issued {
                 await Task {
                     guard (try? await verifyManagedDevice(issued.grant, home: issued.home, token: issued.token)) == true else { return }

@@ -52,9 +52,9 @@ const expired = () => new APIError(409, 'mobile_enrollment_used', '配对码已�
 const pairingExpired = () => new APIError(409, 'mobile_pairing_expired', '这次配对已失效，请重新请求连接');
 const pairingLimited = () => new APIError(429, 'mobile_pairing_limited', '配对请求过多，请稍后重试');
 const invalidDevice = () => new APIError(401, 'mobile_device_required', '请重新配对此设备');
-const invalidOwner = () => new APIError(401, 'mobile_owner_required', '请使用与来源 Mac 相同的 AgentRoom 账号');
+const invalidOwner = () => new APIError(401, 'mobile_owner_required', '请使用与来源 Mac 相同的 Pile In 账号');
 const retiredSource = () => new APIError(403, 'mobile_source_retired', '此工作区的跨设备访问已撤回');
-const upstreamUnavailable = () => new APIError(503, 'mobile_owner_unavailable', '暂时无法核对 AgentRoom 账号');
+const upstreamUnavailable = () => new APIError(503, 'mobile_owner_unavailable', '暂时无法核对 Pile In 账号');
 const invalidConfig = () => new APIError(500, 'mobile_config_invalid', '移动配对配置无效，请核对文件权限、来源账号和 Agent 范围');
 
 function sourceOrigin(value) {
