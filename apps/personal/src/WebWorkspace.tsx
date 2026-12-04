@@ -2,12 +2,14 @@ import { lazy, Suspense, useCallback } from "react";
 import type { FriendsState } from "./Friends";
 import { useFriendsAccount } from "./FriendsAccount";
 import { FriendsSignIn } from "./FriendsSignIn";
+import { FriendsFailure } from "./FriendsFailure";
+import { friendsUnconfigured } from "./friends-diagnostics";
 import { Brand } from "./WebBrand";
 
 const WebSignedWorkspace = lazy(() => import("./WebSignedWorkspace").then(module => ({ default: module.WebSignedWorkspace })));
 
 export function WebWorkspace() {
-  const { state, error, browserAuthEpoch, browserAuthPending, setState, refresh } = useFriendsAccount();
+  const { state, error, failure, browserAuthEpoch, browserAuthPending, setState, refresh } = useFriendsAccount();
   const refreshAccount = useCallback(() => { void refresh({ fresh: true }); }, [refresh]);
   const sessionChanged = useCallback(() => {
     setState(null);
@@ -18,6 +20,8 @@ export function WebWorkspace() {
     <WebSignedWorkspace key={`${profile.code}/${browserAuthEpoch}`} state={state} profile={profile} onSessionChanged={sessionChanged} />
   </Suspense>;
 
+  const disabled = state?.enabled === false;
+  const failureMessage = error || (disabled ? friendsUnconfigured.message : "");
   return <main className="web-entry" data-testid="web-sign-in">
     <div className="web-entry-grid">
       <section className="web-entry-intro">
@@ -28,9 +32,10 @@ export function WebWorkspace() {
         </div>
       </section>
       <section className="friends-panel web-entry-account" aria-label="AgentRoom 账号">
-        {error && <div className="web-inline-status" role="alert">{error}<button type="button" className="web-button" onClick={refreshAccount}>重试</button></div>}
+        {failureMessage && <FriendsFailure message={failureMessage} error={failure ?? friendsUnconfigured}
+          step="读取账号" origin={location.origin} retry={refreshAccount} testId={error ? "friends-error" : "friends-unconfigured"} />}
         {!state && !error && <p role="status">{browserAuthPending ? "正在核对当前账号…" : "正在连接 AgentRoom…"}</p>}
-        {state && <>
+        {state?.enabled && <>
           {state.sessionExpired && <p role="status">登录已过期，请重新登录以继续。</p>}
           <FriendsSignIn<FriendsState> available={state.enabled && state.auth?.available === true} providers={state.auth?.providers} ownerName="" onSignedIn={setState} />
         </>}

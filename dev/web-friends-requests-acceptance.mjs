@@ -73,6 +73,101 @@ try {
   const relationship = (state, peer) => state.relationships.find(item => item.person.code === peer.code);
   const roomState = (state, room) => state.rooms.find(entry => entry.id === room.id)?.membership;
 
+  const recoveryPeer = await account('requests-recovery', 'Readback Friend');
+  const sharePath = '/friends#contact=' + recoveryPeer.code;
+  const publicContext = await browser.newContext();
+  try {
+    const publicPage = await publicContext.newPage();
+    await publicPage.addInitScript(() => {
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText: async () => { throw new Error('blocked clipboard'); } } });
+    });
+    let publicReads = 0;
+    let gatewayDown = true;
+    await publicPage.route('**/api/friends', route => {
+      if (!snapshotRequest(route.request())) return route.continue();
+      if (!gatewayDown) return route.continue();
+      publicReads++;
+      return route.fulfill({ status: 502, contentType: 'text/html', body: '<html>private gateway detail</html>',
+        headers: { 'cf-ray': 'a6491311bee99f86-SIN' } });
+    });
+    await publicPage.goto(service.origin + sharePath);
+    await expect(publicPage.getByTestId('friends-error')).toContainText('好友服务暂时不可用');
+    assert.equal(publicReads, 2);
+    await publicPage.getByTestId('friends-copy-diagnostic').click();
+    const report = await publicPage.getByTestId('friends-diagnostic-text').inputValue();
+    assert.match(report, /HTTP 502/);
+    assert.match(report, /CF-Ray a6491311bee99f86-SIN/);
+    assert.doesNotMatch(report, /private gateway detail|#contact=/);
+    gatewayDown = false;
+    await publicPage.getByTestId('friends-retry').click();
+    await expect(publicPage.getByTestId('friends-account-login')).toBeVisible();
+    assert.equal(new URL(publicPage.url()).hash, '#contact=' + recoveryPeer.code);
+    const email = 'requests-bootstrap@example.test';
+    await publicPage.getByTestId('friends-account-email').fill(email);
+    await publicPage.getByTestId('friends-account-start').click();
+    const code = publicPage.getByTestId('friends-account-code');
+    await expect(code).toBeVisible();
+    await code.fill(codes.get(email));
+    await publicPage.getByTestId('friends-account-name').fill('Public Entry Friend');
+    await publicPage.getByTestId('friends-account-verify').click();
+    await expect(publicPage.getByTestId('friends-request')).toBeVisible();
+    assert.equal(new URL(publicPage.url()).hash, '#contact=' + recoveryPeer.code);
+  } finally {
+    await publicContext.close();
+  }
+
+  const recoveryPage = await viewer.context.newPage();
+  try {
+    let lookups = 0;
+    let sentRequests = 0;
+    await recoveryPage.route('**/api/friends', async route => {
+      const body = friendsPost(route.request());
+      if (body?.action === 'lookup' && ++lookups === 1) {
+        return route.fulfill({ status: 502, contentType: 'text/html', body: '<html>Bad Gateway</html>' });
+      }
+      if (body?.action === 'request' && body.code === recoveryPeer.code) {
+        sentRequests++;
+        const saved = await route.fetch();
+        assert.equal(saved.status(), 200);
+        return route.abort('failed');
+      }
+      return route.continue();
+    });
+    await recoveryPage.goto(service.origin + sharePath);
+    await recoveryPage.getByTestId('friends-request').click();
+    await expect(recoveryPage.getByTestId('friends-notice')).toContainText('已发送好友申请');
+    const confirmed = relationship(await snapshot(viewer.context), recoveryPeer);
+    assert.equal(confirmed.direction, 'outgoing');
+    assert.equal(confirmed.state, 'pending');
+    assert.equal(lookups, 2);
+    assert.equal(sentRequests, 1);
+  } finally {
+    await recoveryPage.close();
+  }
+  const { link: invite } = await call(inviter.context, 'invite', { clientId: randomUUID(), actorCode: inviter.code });
+  const staleInvitePage = await viewer.context.newPage();
+  const viewerCookies = await viewer.context.cookies(service.origin);
+  try {
+    await staleInvitePage.goto(invite.url);
+    await staleInvitePage.getByTestId('friends-share-continue').click();
+    const join = staleInvitePage.getByTestId('friends-request');
+    await expect(join).toBeVisible();
+    // Model a cookie swap that just preceded delivery of the other tab's auth notification.
+    await viewer.context.addCookies(await other.context.cookies(service.origin));
+    const [reply] = await Promise.all([
+      staleInvitePage.waitForResponse(response => friendsPost(response.request())?.action === 'join'),
+      join.click(),
+    ]);
+    assert.equal(reply.request().postDataJSON().actorCode, viewer.code);
+    assert.equal(reply.status(), 409);
+    assert.equal((await reply.json()).error.code, 'friend_login_changed');
+    assert.equal(relationship(await snapshot(other.context), inviter), undefined);
+  } finally {
+    await staleInvitePage.close();
+    await viewer.context.addCookies(viewerCookies);
+  }
+  console.log('PASS gateway diagnostics, contact retry, lost friend receipt and stale invitation actor');
+
   for (const member of [viewer, other]) {
     const pending = await request(inviter, member);
     await call(member.context, 'respond', { code: inviter.code, actorCode: member.code, version: pending.version, decision: 'accept' });

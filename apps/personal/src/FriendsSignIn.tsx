@@ -7,6 +7,7 @@ import { authenticateFriends, friendsProviderLabels, type FriendsProvider, type 
 import { desktopBridge } from "./native";
 import { RequestError } from "./api";
 import { friendAction, friendError } from "./friend-api";
+import { FriendsFailure } from "./FriendsFailure";
 
 type Challenge = { challengeId: string; retryAt?: string; expiresAt?: string; email?: string };
 const expiryLabel = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
@@ -43,7 +44,7 @@ export function FriendsSignIn<T>({ available, providers, origin, ownerName, focu
   const [retryAt, setRetryAt] = useState(0);
   const [now, setNow] = useState(Date.now);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [failure, setFailure] = useState<unknown>();
   const [emailNotice, setEmailNotice] = useState("");
   const methodButtons = useRef<Partial<Record<FriendsProvider, HTMLButtonElement>>>({});
   const [linkConflict, setLinkConflict] = useState(false);
@@ -64,11 +65,11 @@ export function FriendsSignIn<T>({ available, providers, origin, ownerName, focu
   const run = async (work: () => Promise<void>) => {
     if (busy) return;
     setBusy(true);
-    setError("");
+    setFailure(undefined);
     setLinkConflict(false);
     try { await work(); }
     catch (error) {
-      setError(friendError(error));
+      setFailure(error);
       setLinkConflict(error instanceof RequestError && error.code === "friend_login_link_conflict");
     }
     finally { setBusy(false); }
@@ -111,7 +112,7 @@ export function FriendsSignIn<T>({ available, providers, origin, ownerName, focu
           setProviderAddress(result.providerEmailCode);
         }
         setShowEmail(true);
-        if (!available) setError("此地址需要邮箱验证。当前服务暂未开启验证码登录。");
+        if (!available) setFailure(new Error("此地址需要邮箱验证。当前服务暂未开启验证码登录。"));
         else setEmailNotice(typeof result === "object" ? "请验证这次登录使用的邮箱。" : "请使用邮箱验证码登录。");
       } else if (result) {
         const { receipt, verifier } = result;
@@ -142,7 +143,7 @@ export function FriendsSignIn<T>({ available, providers, origin, ownerName, focu
     setChallenge(undefined);
     setCode("");
     setRetryAt(0);
-    setError("");
+    setFailure(undefined);
     setLinkConflict(false);
     window.requestAnimationFrame(() => methods[0] && methodButtons.current[methods[0]]?.focus());
   };
@@ -154,7 +155,7 @@ export function FriendsSignIn<T>({ available, providers, origin, ownerName, focu
     setChallenge(undefined);
     setRetryAt(0);
     setCode("");
-    setError("");
+    setFailure(undefined);
     setLinkConflict(false);
     setShowEmail(true);
   };
@@ -173,7 +174,8 @@ export function FriendsSignIn<T>({ available, providers, origin, ownerName, focu
           <p>{emailVisible ? providerAddress ? "将验证码发送到刚才选的邮箱。" : emailNotice || "我们会向这个地址发送一次性验证码。" : "使用同一邮箱，在各设备上找回好友和名片。"}</p>}
       </div>
     </header>
-    {error && <p className="friends-error" role="alert" data-testid="friends-account-error">{error}</p>}
+    {failure != null && <FriendsFailure message={friendError(failure)} error={failure} step="登录好友服务"
+      origin={origin || (!desktop ? location.origin : undefined)} testId="friends-account-error" />}
     {linkConflict && proof && <button type="button" className="friends-button primary friends-sign-in-submit" disabled={busy}
       onClick={() => void run(() => finishProvider(proof, true))} data-testid="friends-account-use-existing">登录已绑定账号，保留旧名片</button>}
     {!emailVisible && methods.length > 0 && <>
@@ -193,7 +195,7 @@ export function FriendsSignIn<T>({ available, providers, origin, ownerName, focu
       {available && <button type="button" className="friends-text friends-sign-in-alternative" onClick={() => {
         setShowEmail(true);
         setProof(undefined);
-        setError("");
+        setFailure(undefined);
         setLinkConflict(false);
       }} disabled={busy} data-testid="friends-account-email-option"><Mail size={17} />使用邮箱验证码</button>}
       {methods.includes("apple") && <p className="friends-sign-in-hint">已有账号？通过 Apple 登录时，请选择原账号的邮箱。</p>}
@@ -228,11 +230,11 @@ export function FriendsSignIn<T>({ available, providers, origin, ownerName, focu
           onClick={chooseMethod} data-testid="friends-account-methods"><ArrowLeft size={16} />其他登录方式</button>}
         {providerAddress && <button type="button" className="friends-text" disabled={busy} onClick={() => {
           setProviderAddress(false);
-          setError("");
+          setFailure(undefined);
         }} data-testid="friends-account-enter-email">手动填写邮箱</button>}
         {!providerAddress && linkProof && <button type="button" className="friends-text" disabled={busy} onClick={() => {
           clearProvider();
-          setError("");
+          setFailure(undefined);
         }}>继续用邮箱登录</button>}
       </div>}
     </>}

@@ -1,4 +1,5 @@
 import type { FriendsState } from "./Friends";
+import type { RequestError } from "./friends-diagnostics";
 
 export type FriendContactPreference = {
   code: string;
@@ -23,19 +24,28 @@ export function contactPreferenceRequest(value: FriendContactPreference, labelsE
   return { ...contact, labels: labelsEdited ? labels : previous };
 }
 
-type Snapshot = { state: FriendsState | null; error: string; refreshCount: number; browserAuthEpoch: number; browserAuthPending: boolean };
+type Snapshot = {
+  state: FriendsState | null;
+  error: string;
+  failure?: unknown;
+  refreshCount: number;
+  browserAuthEpoch: number;
+  browserAuthPending: boolean;
+};
 type StateUpdate = FriendsState | null | ((state: FriendsState | null) => FriendsState | null);
 
-export function createFriendsAccountState(load: () => Promise<FriendsState>) {
+export function createFriendsAccountState(load: (active: () => boolean) => Promise<FriendsState>) {
   let snapshot: Snapshot = { state: null, error: "", refreshCount: 0, browserAuthEpoch: 0, browserAuthPending: false };
   let version = 0;
   let pending: Promise<FriendsState | null> | undefined;
   let browserAuthPending = false;
   let browserAuthEpoch = 0;
   const listeners = new Set<() => void>();
+  const unconfirmedRequests = new Map<string, { version: number; error: RequestError }>();
 
-  const publish = (state: FriendsState | null, error = "", refreshCount = snapshot.refreshCount) => {
-    snapshot = { state, error, refreshCount, browserAuthEpoch, browserAuthPending };
+  const publish = (state: FriendsState | null, error = "", refreshCount = snapshot.refreshCount, failure?: unknown) => {
+    if (state?.profile?.code !== snapshot.state?.profile?.code || state?.origin !== snapshot.state?.origin) unconfirmedRequests.clear();
+    snapshot = { state, error, failure, refreshCount, browserAuthEpoch, browserAuthPending };
     for (const listener of listeners) listener();
   };
   const withOrigin = (state: FriendsState | null) =>
@@ -43,6 +53,7 @@ export function createFriendsAccountState(load: () => Promise<FriendsState>) {
 
   return {
     getSnapshot: () => snapshot,
+    unconfirmedRequests,
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
@@ -68,7 +79,7 @@ export function createFriendsAccountState(load: () => Promise<FriendsState>) {
       if (browserAuthPending) return Promise.resolve(null);
       if (pending && !fresh) return pending;
       const current = ++version;
-      const request = Promise.resolve().then(load).then(
+      const request = Promise.resolve().then(() => load(() => current === version)).then(
         state => {
           if (current !== version) return null;
           const next = withOrigin(state);
@@ -77,7 +88,8 @@ export function createFriendsAccountState(load: () => Promise<FriendsState>) {
         },
         error => {
           if (current === version) {
-            publish(snapshot.state, error instanceof Error ? error.message : "好友服务暂时无法连接，请重试。");
+            const message = error instanceof Error ? error.message : "好友服务暂时无法连接，请重试。";
+            publish(snapshot.state, message, snapshot.refreshCount, error);
           }
           return null;
         },
