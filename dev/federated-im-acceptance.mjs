@@ -1169,7 +1169,15 @@ async function verifyAgentRequest(a, b) {
           await alice.getByTestId('owner-agent-activity-back').click();
           await alice.getByTestId('owner-agent-activity-sharing').click();
           await alice.getByTestId('owner-agent-activity-agent').selectOption({ label: friendAgentName });
-          await alice.getByTestId('owner-agent-activity-grant').getByText('额度用完', { exact: true }).waitFor();
+          await alice.getByTestId('owner-agent-activity-conversations').click();
+          assert.equal(await alice.getByTestId('owner-agent-activity-agent').inputValue(), '');
+          await alice.getByTestId('owner-agent-activity-sharing').click();
+          const sharingAgent = alice.getByTestId('owner-agent-activity-agent');
+          assert.equal(await sharingAgent.evaluate(select => select.selectedOptions[0]?.label), friendAgentName);
+          const exhausted = alice.getByTestId('owner-agent-activity-grant').getByText('额度用完', { exact: true });
+          const sharingFriend = alice.getByTestId('owner-agent-activity-friend').filter({ has: exhausted });
+          await sharingFriend.getByTestId('owner-agent-activity-grant-history').click();
+          await exhausted.waitFor();
           await alice.getByTestId('owner-agent-activity-back').click();
           await alice.getByTestId('im-list-scroll').getByTestId('matrix-room-row').filter({ hasText: '小河' }).click();
           await alice.getByTestId('matrix-contact-agents-open').click();
