@@ -5,7 +5,6 @@ import apple from "@agentstudio/brand/assets/sign-in-apple.png";
 import google from "@agentstudio/brand/assets/sign-in-google.png";
 import { authenticateFriends, friendsProviderLabels, type FriendsProvider, type ProviderProof } from "./friends-provider";
 import { desktopBridge } from "./native";
-import { RequestError } from "./api";
 import { friendAction, friendError } from "./friend-api";
 import { FriendsFailure } from "./FriendsFailure";
 
@@ -33,7 +32,6 @@ export function FriendsSignIn<T>({ available, providers, origin, focusOnMount, o
   const [waiting, setWaiting] = useState<FriendsProvider>();
   const [linkProof, setLinkProof] = useState<ProviderProof>();
   const [providerAddress, setProviderAddress] = useState(false);
-  const [proof, setProof] = useState<ProviderProof>();
   const flow = useRef<AbortController>(null);
   useEffect(() => () => flow.current?.abort(), []);
   const [email, setEmail] = useState("");
@@ -46,7 +44,6 @@ export function FriendsSignIn<T>({ available, providers, origin, focusOnMount, o
   const [failure, setFailure] = useState<unknown>();
   const [emailNotice, setEmailNotice] = useState("");
   const methodButtons = useRef<Partial<Record<FriendsProvider, HTMLButtonElement>>>({});
-  const [linkConflict, setLinkConflict] = useState(false);
 
   useEffect(() => {
     if (retryAt <= Date.now()) return;
@@ -65,16 +62,11 @@ export function FriendsSignIn<T>({ available, providers, origin, focusOnMount, o
     if (busy) return;
     setBusy(true);
     setFailure(undefined);
-    setLinkConflict(false);
     try { await work(); }
-    catch (error) {
-      setFailure(error);
-      setLinkConflict(error instanceof RequestError && error.code === "friend_login_link_conflict");
-    }
+    catch (error) { setFailure(error); }
     finally { setBusy(false); }
   };
   const send = () => run(async () => {
-    setProof(undefined);
     const response = await friendAction<Challenge>("auth-start", providerAddress && linkProof
       ? { providerReceipt: linkProof.receipt, providerVerifier: linkProof.verifier } : { email: email.trim() });
     const current = Date.now();
@@ -84,19 +76,19 @@ export function FriendsSignIn<T>({ available, providers, origin, focusOnMount, o
     setCode("");
     setChallenge(response);
   });
-  const verify = (useExisting = false) => run(async () => {
+  // Older Friends servers require useExisting to sign in from a device with an unlinked card.
+  const verify = () => run(async () => {
     if (!challenge || !/^[0-9]{6}$/.test(code)) return;
-    onSignedIn(await friendAction<T>("auth-verify", { challengeId: challenge.challengeId, code, ...(name.trim() && { name: name.trim() }), ...(useExisting && { useExisting }),
+    onSignedIn(await friendAction<T>("auth-verify", { challengeId: challenge.challengeId, code, ...(name.trim() && { name: name.trim() }), useExisting: true,
       ...(linkProof && { providerReceipt: linkProof.receipt, providerVerifier: linkProof.verifier }) }));
   });
 
-  const finishProvider = async (value: ProviderProof, useExisting = false) => {
-    onSignedIn(await friendAction<T>("auth-provider-finish", { ...value, ...(name.trim() && { name: name.trim() }), ...(useExisting && { useExisting }) }));
+  const finishProvider = async (value: ProviderProof) => {
+    onSignedIn(await friendAction<T>("auth-provider-finish", { ...value, ...(name.trim() && { name: name.trim() }), useExisting: true }));
   };
   const startProvider = (provider: FriendsProvider) => run(async () => {
     const controller = new AbortController();
     flow.current = controller;
-    setProof(undefined);
     setLinkProof(undefined);
     setProviderAddress(false);
     setEmailNotice("");
@@ -115,7 +107,6 @@ export function FriendsSignIn<T>({ available, providers, origin, focusOnMount, o
         else setEmailNotice(typeof result === "object" ? "请验证这次登录使用的邮箱。" : "请使用邮箱验证码登录。");
       } else if (result) {
         const { receipt, verifier } = result;
-        setProof({ receipt, verifier });
         await finishProvider({ receipt, verifier });
       } else {
         cancelled = true;
@@ -143,7 +134,6 @@ export function FriendsSignIn<T>({ available, providers, origin, focusOnMount, o
     setCode("");
     setRetryAt(0);
     setFailure(undefined);
-    setLinkConflict(false);
     window.requestAnimationFrame(() => methods[0] && methodButtons.current[methods[0]]?.focus());
   };
   const changeEmail = () => {
@@ -155,13 +145,12 @@ export function FriendsSignIn<T>({ available, providers, origin, focusOnMount, o
     setRetryAt(0);
     setCode("");
     setFailure(undefined);
-    setLinkConflict(false);
     setShowEmail(true);
   };
   const title = challenge ? "输入验证码" : emailVisible && linkProof ? "验证邮箱" : emailVisible && showEmail ? "邮箱登录" : "登录 Pile In";
   return <form className="friends-card friends-sign-in" data-testid="friends-account-login" onSubmit={event => {
     event.preventDefault();
-    if (emailVisible && !linkConflict) void (challenge ? verify() : send());
+    if (emailVisible) void (challenge ? verify() : send());
   }}>
     <header className="friends-sign-in-header">
       <img src={mark} alt="" width="52" height="52" />
@@ -175,8 +164,6 @@ export function FriendsSignIn<T>({ available, providers, origin, focusOnMount, o
     </header>
     {failure != null && <FriendsFailure message={friendError(failure)} error={failure} step="登录好友服务"
       origin={origin || (!desktop ? location.origin : undefined)} testId="friends-account-error" />}
-    {linkConflict && proof && <button type="button" className="friends-button primary friends-sign-in-submit" disabled={busy}
-      onClick={() => void run(() => finishProvider(proof, true))} data-testid="friends-account-use-existing">登录已绑定账号，保留旧名片</button>}
     {!emailVisible && methods.length > 0 && <>
       <div className="friends-sign-in-methods">
         {methods.map(provider => <button key={provider} type="button" className={`friends-provider-button ${provider}`}
@@ -193,9 +180,7 @@ export function FriendsSignIn<T>({ available, providers, origin, focusOnMount, o
       </div>
       {available && <button type="button" className="friends-text friends-sign-in-alternative" onClick={() => {
         setShowEmail(true);
-        setProof(undefined);
         setFailure(undefined);
-        setLinkConflict(false);
       }} disabled={busy} data-testid="friends-account-email-option"><Mail size={17} />使用邮箱验证码</button>}
       {methods.includes("apple") && <p className="friends-sign-in-hint">已有账号？通过 Apple 登录时，请选择原账号的邮箱。</p>}
     </>}
@@ -206,10 +191,8 @@ export function FriendsSignIn<T>({ available, providers, origin, focusOnMount, o
         onChange={event => setCode(event.target.value.replace(/\D/g, ""))} data-testid="friends-account-code" /></label>
       <label className="friends-field">名片昵称（首次登录选填）<input value={name} maxLength={64} autoComplete="nickname" placeholder="Pile In 用户" readOnly={busy}
         onChange={event => setName(event.target.value)} data-testid="friends-account-name" /></label>
-      {linkConflict ? <button type="button" className="friends-button primary friends-sign-in-submit" disabled={busy || code.length !== 6}
-        onClick={() => void verify(true)} data-testid="friends-account-use-existing">登录已绑定账号，保留旧名片</button> :
-        <button type="submit" className="friends-button primary friends-sign-in-submit" disabled={busy || code.length !== 6}
-          data-testid="friends-account-verify">{busy ? "正在验证…" : "登录"}</button>}
+      <button type="submit" className="friends-button primary friends-sign-in-submit" disabled={busy || code.length !== 6}
+        data-testid="friends-account-verify">{busy ? "正在验证…" : "登录"}</button>
       <div className="friends-actions friends-sign-in-actions">
         <button type="button" className="friends-text" disabled={busy || !available || retrySeconds > 0} onClick={() => void send()} data-testid="friends-account-resend">
           {retrySeconds > 0 ? `${retrySeconds} 秒后可重发` : "重发验证码"}

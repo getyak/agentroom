@@ -134,18 +134,18 @@ export class FriendsAccounts {
   }
 
   claim(input, identity, readProof, invalidProof) {
+    // Older clients send this field when signing into an existing account.
     const { useExisting } = input;
     if (useExisting !== undefined && useExisting !== true) throw new APIError(400, 'invalid_input', '请检查填写的内容');
     const now = this.directory.clock();
     const result = this.directory.transaction(() => {
       const claim = readProof(now);
       if (!claim) return null;
-      const legacy = this.directory.account(identity.token);
       const existing = this.db.prepare('SELECT code,legacy_device_hash FROM friend_accounts WHERE email_key=?').get(claim.emailKey);
-      if (legacy && existing && legacy.code !== existing.code && !useExisting) return { conflict: true };
+      const legacy = existing ? null : this.directory.account(identity.token);
       claim.consume();
       const device = identity.token ? digest(identity.token) : null;
-      const legacyDevice = existing?.legacy_device_hash || (!existing && legacy ? device : null);
+      const legacyDevice = existing?.legacy_device_hash || (legacy ? device : null);
       const legacyLinked = Boolean(device && legacyDevice === device);
       const profile = existing ? this.directory.person(existing.code) : legacy || this.directory.createPerson(input.name ?? 'Pile In 用户', randomToken());
       if (!existing) {
@@ -162,7 +162,6 @@ export class FriendsAccounts {
       return { profile, token, legacyLinked };
     });
     if (!result) throw invalidProof();
-    if (result.conflict) throw new APIError(409, 'friend_login_link_conflict', '这个邮箱已有好友名片。你可以登录该账号，或更换邮箱来绑定这台设备的旧名片。');
     return result;
   }
 
