@@ -301,7 +301,7 @@ export class FederatedAgentHost {
       ...(federatedMCP.length ? { federatedMCP } : {}),
       ...(claim.workspaceFiles?.length ? { workspaceFiles: claim.workspaceFiles, grantId: claim.grantId } : {}),
       ...(access.sharedIdentity?.length ? { sharedIdentity: access.sharedIdentity } : {}),
-      agentName: typeof access.publicName === 'string' && access.publicName.trim() ? access.publicName.trim().slice(0, 80) : 'AgentRoom Agent' });
+      agentName: typeof access.publicName === 'string' && access.publicName.trim() ? access.publicName.trim().slice(0, 80) : 'Pile In Agent' });
     this.#receipt(record);
   }
 
@@ -337,7 +337,7 @@ export class FederatedAgentHost {
       if (identity !== job.binding.fingerprint) throw accessChanged();
     }
     signal.throwIfAborted();
-    const context = { agentName: job.agentName, title: 'AgentRoom private conversation', task: request.request.purpose,
+    const context = { agentName: job.agentName, title: 'Pile In private conversation', task: request.request.purpose,
       messages: this.#history(thread, run, job), sources: job.sources,
       ...(job.federatedMCP?.length ? { externalToolsAvailable: true } : {}),
       ...(job.workspaceFiles?.length ? { workspaceFiles: job.workspaceFiles.map(({ path, revision, size }) => ({ path, revision, size })) } : {}),

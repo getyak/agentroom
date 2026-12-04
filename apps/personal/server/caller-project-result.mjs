@@ -111,7 +111,7 @@ export function saveCallerProjectResult(store, { project, callId, callerMxid, so
   assertRoot(project);
   const receipt = original || store.put(receiptKind, {
     id: callId, callerMxid, sourceMxid, projectId: project.id, projectName: project.name, sha256,
-    filename: `AgentRoom-result-${callId.slice(0, 24)}.md`,
+    filename: `Pile-In-result-${callId.slice(0, 24)}.md`,
   });
   // A lost receipt can be recovered from the original file without rewriting it.
   materialize(project, receipt, text);

@@ -8,6 +8,8 @@ A group chat for you, your friends, and the AI you already use.
 
 官网、发行说明、Mac 和 iPhone 采用 **Pile In**。**Kit** 是内置向导，帮助发现本机助手、准备角色和开群。已有向导沿用其联系人、会话、历史消息和模型绑定。
 
+仓库、功能和协议中各名称的用法见[命名清单](./names.md)。
+
 ## 发布顺序
 
 1. 在现有主仓库合并桥接版本。该版本保留旧版更新器所需的 `AgentRoom.app` ZIP 路径、`AgentRoom-<version>-macOS-<arch>-update.zip` 文件名、签名身份和 bundle ID。界面显示 Pile In。新版本按不随仓库改名的 GitHub 仓库 ID 读取发布列表，并验证过渡前后的发布 URL、大小和 SHA-256。

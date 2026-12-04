@@ -1,4 +1,4 @@
-# AgentRoom: working agreement for humans and coding agents
+# Pile In: working agreement for humans and coding agents
 
 ## Canonical repository
 

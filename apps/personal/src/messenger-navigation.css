@@ -1,4 +1,4 @@
-/* WeChat's compact navigation, with circular Feishu-style conversation shortcuts. */
+/* Compact conversation shortcuts leave the timeline room to read. */
 .im-app { grid-template-columns: 66px clamp(252px, 22vw, 288px) minmax(0, 1fr); background: color-mix(in srgb, var(--im-sidebar) 86%, var(--im-line)); }
 .im-native { grid-template-rows: 42px minmax(0, 1fr); }
 .im-window-drag { grid-column: 1 / -1; grid-row: 1; -webkit-app-region: drag; }
@@ -13,7 +13,10 @@
 .im-owner:hover { background: var(--im-hover); }
 .im-rail-pages { display: flex; flex-direction: column; gap: 9px; }
 .im-nav-item { position: relative; width: 40px; height: 40px; border-radius: 12px; }
-.im-nav-item.selected { background: var(--im-paper); box-shadow: 0 2px 5px rgb(25 45 60 / 4%); }
+.im-nav-item.selected {
+  background: var(--im-blue-soft);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--im-blue) 13%, var(--im-line));
+}
 .im-rail-bottom { flex-direction: column; gap: 14px; margin: auto 0 0; padding-top: 24px; }
 .im-rail-bottom .im-icon { width: 40px; height: 40px; border-radius: 12px; }
 .im-list-panel { margin-block: 8px; border: 1px solid var(--im-line); border-radius: 16px; }
