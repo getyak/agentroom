@@ -7,7 +7,7 @@
 | 产品介绍 | A group chat for you, your friends, and the AI you already use. |
 | 内置向导、首次启动和安装引导 | **Kit** |
 | 聊天里的功能名称 | **Chats**／聊天、**Friends**／好友、**Agents**／助手、**Workspaces**／工作区。具体模型、第三方助手及用户自定义名字沿用来源。 |
-| GitHub 仓库、URL 路径及技术命名的新前缀 | `pile-in`，例如 npm workspace 根、`@pile-in/marketing`。导出文件采用 `Pile-In-` 前缀。 |
+| GitHub 仓库、URL 路径及技术命名的新前缀 | `pile-in`，例如 npm workspace 根、`@pile-in/marketing`。手动导出目录采用 `Pile-In-` 前缀。 |
 | Mac 安装与更新 | 官网显示 **Download for Mac**。现有发行渠道提供签名 ZIP，解压后把应用移动到 **Applications**，再打开与 Kit 见面。过渡 ZIP 的实际名称可能含 `AgentRoom`。 |
 
 ## GitHub
@@ -31,5 +31,6 @@
 | `com.cubxxw.agentstudio`、`com.getyak.agentroom.ios`、`AgentStudio` 本机资料目录、Xcode `AgentRoom` scheme | macOS/iOS 安装身份、通知、Keychain、Electron Safe Storage 和资料定位。切换相关身份前须验证历史账号、目录读取、更新和回滚。 |
 | `agentStudioPersonal`、`agentstudio://`、`X-AgentRoom-*`、`agentroom-runner`、`/.well-known/agentroom-node.json`、`com.agentstudio.contact.compat.v1` | 现有 preload、deep link、HTTP、Runner、节点发现与 Matrix 线协议，已发布客户端和工具仍按这些值解析。Matrix 历史兼容事件也按既定正文识别。 |
 | `agentroom-friends.roamorrow.com`、历史 `AgentRoom.app` 和 ZIP 文件名 | 在用服务和自动更新坐标。主仓库切换的验收与地址读回见[品牌迁移步骤](./branding.md#发布顺序)。 |
+| `AgentRoom-result-*.md` | 自动写入调用方工作区的结果路径。恢复写入回执时，同一次调用按该路径查找已存在的文件和验证内容。 |
 
 复查基准时可用 `git grep -IinE 'agent[ _.-]?(room|studio)|\b(Roo|Roomie)\b|阿屋|小伴' 169931c5 --`。

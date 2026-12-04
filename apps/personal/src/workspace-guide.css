@@ -80,7 +80,7 @@
 .kit-guide-actions button > span { flex: 1; min-width: 0; font-weight: 620; font-size: 13px; }
 .kit-guide-actions small { display: block; font-size: 11px; line-height: 1.6; font-weight: 400; color: var(--im-muted); margin-top: 4px; }
 
-.kit-guide-finish { margin-top: 17px; display: flex; align-items: flex-end; flex-wrap: wrap; gap: 10px; }
+.kit-guide-finish { margin-bottom: 16px; display: flex; align-items: flex-end; flex-wrap: wrap; gap: 10px; }
 .kit-guide-finish label { display: grid; gap: 6px; flex: 1; min-width: 132px; font-size: 12px; color: var(--im-muted); }
 .kit-guide-finish input { min-width: 0; width: 100%; border: 1px solid var(--im-line); border-radius: 9px; padding: 10px; background: transparent; color: var(--im-ink); font: inherit; }
 .kit-guide-finish button {
@@ -94,7 +94,9 @@
   background: var(--im-outgoing);
   color: #fff;
 }
-.im-app .kit-guide-saved { display: flex; align-items: center; gap: 7px; margin-top: 14px; color: var(--im-muted); font-size: 12px; }
+.kit-guide-finish button:enabled { cursor: pointer; }
+.kit-guide :is(button, input):focus-visible { outline: 2px solid var(--im-blue); outline-offset: 2px; }
+.im-app .kit-guide-saved { display: flex; align-items: center; gap: 7px; margin-bottom: 14px; color: var(--im-muted); font-size: 12px; }
 .kit-guide-saved svg { flex: none; padding: 2px; border-radius: 50%; background: var(--pile-lime); color: #29263b; }
 
 @media (max-width: 580px) {

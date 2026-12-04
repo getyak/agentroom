@@ -16,7 +16,7 @@ Chats and ordinary Friends contacts use account-synced preferences where the ser
 
 Long-press any Agent to share it. An owned Agent that can grant access opens the existing audience picker. Other Agents share an introduction containing their name and, when the owner is known, the owner's Pile In contact link. The owner manages chat access. Friends supports tags, contact sharing, marking a direct chat read, and confirmed removal of accepted friends. One-way follows appear in Friends. The relationship controls whether the contact can receive a direct message.
 
-Use **Connect encrypted contacts** to add the iPhone to the same Matrix account. Pull to refresh the directory. Share a Friends contact as an Pile In web card or a verified encrypted contact as a Matrix profile link. Share links and QR images use the system share sheet. Copy, QR, and browser actions all use the same URL.
+Use **Connect encrypted contacts** to add the iPhone to the same Matrix account. Pull to refresh the directory. Share a Friends contact as a Pile In web card or a verified encrypted contact as a Matrix profile link. Share links and QR images use the system share sheet. Copy, QR, and browser actions all use the same URL.
 
 ## Release versioning
 
