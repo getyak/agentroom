@@ -115,6 +115,7 @@ type HostOptions = {
   chooseSavePath(defaultName: string): Promise<string | null>;
   onChanged(event: PersonalChange): void;
   onMobilePairingPrompt?(prompt: MobilePairingPrompt | null): void;
+  prepareContactPortrait?(png: Buffer): string | undefined;
   publishFederatedAgentReceipt?(receipt: FederatedReceipt, signal: AbortSignal): Promise<FederatedReceiptAck>;
   env?: NodeJS.ProcessEnv;
   buildRef?: string;
@@ -225,6 +226,18 @@ export class PersonalHost {
               this.options.onMobilePairingPrompt?.({ code, deviceName, expiresAt });
             }
           }
+        } else if (data.type === "contact-portrait" && this.state === "ready" &&
+            typeof data.requestId === "string" && /^[a-f0-9-]{36}$/.test(data.requestId) &&
+            data.png instanceof Uint8Array && data.png.byteLength <= 512_000) {
+          const png = Buffer.from(data.png);
+          const valid = png.length > 33 && png.subarray(0, 8).toString("hex") === "89504e470d0a1a0a" &&
+            png.readUInt32BE(8) === 13 && png.toString("ascii", 12, 16) === "IHDR" &&
+            [png.readUInt32BE(16), png.readUInt32BE(20)].every(size => size > 0 && size <= 256);
+          let portraitPng: string | undefined;
+          try { if (valid) portraitPng = this.options.prepareContactPortrait?.(png); }
+          catch { /* An invalid image must not interrupt the workspace. */ }
+          try { child.postMessage({ type: "contact-portrait-reply", ownerId, requestId: data.requestId, portraitPng }); }
+          catch { /* The worker exited before receiving the reply. */ }
         } else if (data.type === "federated-agent-receipt" && this.state === "ready") {
           void this.publishFederatedReceipt(child, ownerId, data);
         } else if (data.type === "federated-agent-receipt-cancel" && typeof data.requestId === "string") {

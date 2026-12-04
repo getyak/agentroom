@@ -251,6 +251,7 @@ export function createMobileCompanion({
   refreshAgents = async () => {}, onThreadChanged = () => {}, afterDecision = () => {},
   guardRequest = () => {}, beginMutation = () => () => {}, canPublishCatalog = () => true, publishCatalog, publishNotice, ownedWorkspaceRelay, activityRelay,
   publishThreadIndex, onThreadIndexChanged = () => {}, onPairingPrompt = () => {},
+  prepareContactPortrait = nativeContactPhoto,
 }) {
   const config = accountWorkspace ? { ...accountWorkspace, allowWebChats: true } : checkConfig(input, true);
   let approvalConsentKey;
@@ -842,7 +843,7 @@ export function createMobileCompanion({
     if (type === 'agents' && suffix === 'portrait' && method === 'GET') {
       const info = messenger.publicContact(requireAgent(id));
       const appearance = sharedAppearance(info);
-      const portraitPng = appearance.photo ? await nativeContactPhoto(contactPhoto(info))
+      const portraitPng = appearance.photo ? await prepareContactPortrait(contactPhoto(info))
         : await nativeAgentCardPortrait(appearance.avatar);
       if (portraitPng) await access.revalidate();
       authorize(access.current);

@@ -13,7 +13,8 @@ export async function nativeContactPhoto(photo) {
   if (!photo) return undefined;
   try {
     const { default: sharp } = await import('sharp');
-    const png = await sharp(photo, { limitInputPixels: 256 * 256 }).resize(96, 96, { fit: 'inside' }).png().toBuffer();
+    const png = await sharp(photo, { limitInputPixels: 256 * 256 })
+      .resize(96, 96, { fit: 'inside', withoutEnlargement: true }).png().toBuffer();
     return png.length <= 32_000 ? png.toString('base64') : undefined;
   } catch { return undefined; }
 }

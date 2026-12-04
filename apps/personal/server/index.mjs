@@ -243,7 +243,8 @@ export async function createPersonalServer(options = {}) {
       notify({ agentCardInbox: true, friendsAccountChanged: true });
     },
   });
-  const friendsAgentHost = new FriendsAgentHost(store, friends, messenger, localAgentDeps);
+  const prepareContactPortrait = options.prepareContactPortrait ?? nativeContactPhoto;
+  const friendsAgentHost = new FriendsAgentHost(store, friends, messenger, localAgentDeps, prepareContactPortrait);
   const agentCardHost = new AgentCardHost(store, friends, messenger, { deps: localAgentDeps, notify,
     ...(options.agentCardExecutor && { executor: options.agentCardExecutor, resolveBinding: options.agentCardBinding }) });
   const isolatedCatalog = Boolean(options.discoverLocalAgents || options.localAgentDeps?.spawn || process.env.AGENTROOM_AUTOMATION_MODE);
@@ -514,7 +515,7 @@ export async function createPersonalServer(options = {}) {
         if (!contact) continue;
         const info = messenger.publicContact(contact);
         if (sharedAppearance(info).photo !== revision) continue;
-        const portraitPng = await nativeContactPhoto(contactPhoto(info));
+        const portraitPng = await prepareContactPortrait(contactPhoto(info));
         if (!portraitPng || shuttingDown || switchPrepared || friends.session?.credentialRef !== account.credentialRef) continue;
         try {
           await friends.act({ action: 'mobile-source-photo-publish', actorCode: ownerCode, sourceId, agentId: agent.id,
@@ -530,7 +531,7 @@ export async function createPersonalServer(options = {}) {
     const { ownerCode } = config ?? accountWorkspace;
     const captureSession = () => captureCompanionSession(ownerCode);
     return createMobileCompanion({
-      config, accountWorkspace, store, messenger, decisions,
+      config, accountWorkspace, store, messenger, decisions, prepareContactPortrait,
       verifyOwner: config && ((proof, owner, sourceId) => verifyCompanionOwner(friends, proof, owner, config.publicOrigin, sourceId)),
       onPairingPrompt: config ? options.onMobilePairingPrompt : undefined,
       appendMessage: appendChatMessage,

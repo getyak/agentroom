@@ -155,8 +155,12 @@ test('native workspace photos follow the current revision and have a device-boun
     sourceId, sourceOrigin, sourceName: 'Private Mac', agents: [{ ...agent, appearance: portrait }],
   });
   await publish(portraitAppearance);
-  const { portraitPng } = await call('mobile-source-portrait', owner.token, { sourceId, agentId });
-  assert.match(portraitPng, /^iVBORw0KGgo/);
+  assert.match((await call('mobile-source-portrait', owner.token, { sourceId, agentId })).portraitPng, /^iVBORw0KGgo/);
+  // A detailed 88px desktop thumbnail fits the wire limit at its original size.
+  const { default: sharp } = await import('sharp');
+  const image = await sharp(randomBytes(88 * 88 * 4), { raw: { width: 88, height: 88, channels: 4 } }).png().toBuffer();
+  const portraitPng = image.toString('base64');
+  assert.ok(image.length <= 32_000);
   const portrait = { color: 'teal', icon: 'auto', avatar: null, photo: '1'.repeat(64) };
   assert.deepEqual((await publish(portrait)).missingPhotoAgentIds, [agentId]);
   assert.equal((await call('mobile-source-portrait', owner.token, { sourceId, agentId })).portraitPng, undefined);

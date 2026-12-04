@@ -10,7 +10,25 @@ import { randomUUID } from 'node:crypto';
 let application, federated, ownerId, starting = false, closing = false;
 const send = (message) => process.parentPort?.postMessage({ ...message, ownerId });
 const pendingReceipts = new Map();
+const pendingPortraits = new Map();
 const requestIdentifier = value => typeof value === 'string' && /^[a-f0-9-]{36}$/.test(value);
+
+function prepareContactPortrait(png) {
+  if (!png || closing) return undefined;
+  const requestId = randomUUID();
+  return new Promise(resolvePortrait => {
+    const finish = portraitPng => {
+      clearTimeout(timeout);
+      pendingPortraits.delete(requestId);
+      resolvePortrait(portraitPng);
+    };
+    const timeout = setTimeout(finish, 5000);
+    timeout.unref();
+    pendingPortraits.set(requestId, finish);
+    try { send({ type: 'contact-portrait', requestId, png }); }
+    catch { finish(); }
+  });
+}
 
 function publishFederatedReceipt(payload, signal) {
   if (closing || signal?.aborted) return Promise.reject(new Error('Federated publisher stopped'));
@@ -41,11 +59,16 @@ async function close() {
   if (closing) return;
   closing = true;
   for (const pending of pendingReceipts.values()) pending.stop();
+  for (const finish of pendingPortraits.values()) finish();
   if (starting && !application) return;
   await application?.close(); send({ type: 'stopped' }); process.exit(0);
 }
 
 process.parentPort.on('message', async ({ data }) => {
+  if (data?.type === 'contact-portrait-reply' && data.ownerId === ownerId) {
+    pendingPortraits.get(data.requestId)?.(data.portraitPng);
+    return;
+  }
   if (data?.type === 'federated-agent-receipt-ack' && data.ownerId === ownerId && requestIdentifier(data.requestId)) {
     pendingReceipts.get(data.requestId)?.finish(data.ack);
     return;
@@ -117,6 +140,7 @@ process.parentPort.on('message', async ({ data }) => {
     application = await createPersonalServer({ dataDir: data.dataDir, port: 0, host: '127.0.0.1', staticDir: data.staticDir,
       ...(data.staticDir ? { staticAssetsDir: resolve(data.staticDir, '..', 'assets') } : {}),
       buildRef: data.buildRef, codexCommand: data.codexCommand, workspaceDiscovery: true,
+      prepareContactPortrait,
       federatedAgentCalls: federated.hostOptions(),
       onMobilePairingPrompt: (prompt) => { if (!closing) send({ type: 'mobile-pairing-prompt', prompt }); },
       onChange: (event) => { if (!closing) send({ type: 'changed', event }); } });
