@@ -52,7 +52,7 @@ try {
   await page.getByTestId('friends-account-verify').click();
   await expect(page.getByTestId('friends-my-code')).toBeVisible();
   const { profile: owner } = await (await page.request.get(workspace + '/api/friends')).json();
-  assert.equal(owner.name, 'AgentRoom 用户');
+  assert.equal(owner.name, 'Pile In 用户');
   const ownerCode = owner.code;
 
   const peerContext = await browser.newContext();

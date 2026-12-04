@@ -67,7 +67,7 @@ try {
   const pageErrors = [];
   page.on('pageerror', error => pageErrors.push(error.name));
   await page.goto(service.origin + '/app?view=settings');
-  await expect(page).toHaveTitle(/AgentRoom/);
+  await expect(page).toHaveTitle(/Pile In/);
   await expect(page.getByTestId('web-settings')).toBeVisible();
   const section = page.getByTestId('web-sessions');
   const current = section.getByTestId('web-session').and(section.locator('[data-current="true"]'));

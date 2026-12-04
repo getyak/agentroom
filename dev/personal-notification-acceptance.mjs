@@ -79,14 +79,14 @@ try {
   await page.getByTestId('personal-modal-close').click();
   check('packaged settings enable local OS delivery and submit a test notification');
 
-  const submitApproval = () => rpc('/threads', { text: 'Synthetic private content that must stay inside AgentRoom',
+  const submitApproval = () => rpc('/threads', { text: 'Synthetic private content that must stay inside Pile In',
     mode: 'connection', connectionId: connection.id, clientId: randomUUID(),
     action: { toolName: 'save_fixture', arguments: { text: 'local fixture' } } });
   await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
   const first = await submitApproval();
   await expect.poll(async () => (await noticesFor(first.id)).length).toBe(1);
   const notice = (await noticesFor(first.id))[0];
-  expect(notice.title).toBe('AgentRoom');
+  expect(notice.title).toBe('Pile In');
   expect(notice.body).not.toContain('private');
   expect((await log()).badge).toBe(1);
   assert.equal(calls, 0);
@@ -136,7 +136,7 @@ try {
   assert.deepEqual(errors, []);
   if (process.env.AGENTROOM_NOTIFICATION_OS_PROBE === '1') {
     const result = await application.evaluate(({ Notification }) => new Promise(resolve => {
-      const probe = new Notification({ title: 'AgentRoom · 通知验收', body: '这是一条本机测试通知。', silent: true });
+      const probe = new Notification({ title: 'Pile In · 通知验收', body: '这是一条本机测试通知。', silent: true });
       const timeout = setTimeout(() => resolve('awaiting-os-authorization-or-delivery'), 8_000);
       const finish = status => { clearTimeout(timeout); probe.close(); resolve(status); };
       probe.once('failed', () => finish('native-show-failed'));
