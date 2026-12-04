@@ -1091,7 +1091,8 @@ export async function createPersonalServer(options = {}) {
           .map(thread => attentionFor(thread, unread.incoming(thread))).filter(thread => thread.attention.length || thread.results.length) });
       }
       if (method === 'GET' && path === '/api/bootstrap') {
-        messenger.sync(await localAgents());
+        const onboardingCompleted = Boolean(store.get('setting', 'workspace-onboarding')?.completed);
+        if (url.search !== '?discover=0' || !onboardingCompleted) messenger.sync(await localAgents());
         return json(response, 200, {
           friendsAccountReady: Boolean(friends.session),
           workspace: { onboardingCompleted: Boolean(store.get('setting', 'workspace-onboarding')?.completed), displayName: store.get('contact', 'self')?.name || '你', guide: guide.state() },

@@ -226,6 +226,7 @@ The existing native window and traffic lights remain. Closing hides it while wor
 | Rail / list / skip | `im-rail`, `im-list-panel`, `im-skip` |
 | List scroll surface | `im-list-scroll` (a fresh surface when switching sections) |
 | Focus reading / reveal list | `im-focus-toggle` (`aria-expanded`, `aria-controls`) |
+| Workspace connection and recovery | `im-connection-warning`, `im-reconnect`, `im-error`, `im-dismiss-error` |
 
 The approval page combines Friends and Matrix relationship requests, verified Agent calls and collaboration reviews, visitor requests, local group proposals and capabilities, and workspace operation authorizations. Pending, Sent, and History have visible controls. Search and category filtering apply within each mode. Rows use source-provided timestamps and a stable selection key. The rail counts only requests awaiting the owner's choice. The receipt opens the exact resolved record once it is available. Provider choices and runtime permission cards remain in their source conversation. See [approval center design](personal/approval-center.md).
 

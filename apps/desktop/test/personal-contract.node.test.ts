@@ -58,6 +58,8 @@ describe("personal IPC capabilities", () => {
   });
   it("accepts the existing task, approval, memory and connection routes", () => {
     expect(readPersonalRequest({ path: "/api/bootstrap", method: "GET" })).toEqual({ path: "/api/bootstrap", method: "GET" });
+    expect(readPersonalRequest({ path: "/api/bootstrap?discover=0", method: "GET" }).path).toBe("/api/bootstrap?discover=0");
+    expect(() => readPersonalRequest({ path: "/api/bootstrap?discover=0&url=http://example.com", method: "GET" })).toThrow();
     expect(readPersonalRequest({ path: "/api/threads/thr_own/messages", method: "POST", body: { text: "补充", clientId: "accepted-request-id" } }).path).toBe("/api/threads/thr_own/messages");
     expect(readPersonalRequest({ path: "/api/decisions/dec_own", method: "POST", body: { choice: "approve", version: 1, clientId: "accepted-request-id" } }).method).toBe("POST");
     expect(readPersonalRequest({ path: "/api/connections/con_own", method: "DELETE" }).method).toBe("DELETE");
