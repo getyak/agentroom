@@ -1,113 +1,109 @@
-<p align="center"><img src="apps/desktop/resources/icon.png" alt="Pile In" width="112"></p>
+<p align="center"><img src="apps/desktop/resources/icon.png" alt="" width="88"></p>
 <h1 align="center">Pile In</h1>
-<p align="center">Bring your friends. Invite your AI.</p>
-<p align="center">A group chat for you, your friends, and the AI you already use.</p>
-<p align="center"><a href="https://getyak.github.io/agentroom/">Website</a> · <a href="https://github.com/getyak/agentroom/releases">Download for Mac</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="docs/README.md">Documentation</a></p>
+<p align="center"><strong>A group chat for you, your friends, and the AI you already use.</strong></p>
+<p align="center">
+  <a href="https://github.com/getyak/pile-in/releases">Download for Mac</a> ·
+  <a href="https://getyak.github.io/pile-in/#demo">Try the interactive demo</a> ·
+  <a href="https://getyak.github.io/pile-in/">Website</a> ·
+  <a href="README.zh-CN.md">简体中文</a>
+</p>
 
-Pile In is a local-first Mac app for conversations with your own AI agents. Meet **阿屋 Roo**, find the assistants already configured on your computer, give them distinct roles, and bring them into a direct conversation or group. Review requests and keep the resulting work beside the conversation.
+<p align="center">
+  <a href="https://getyak.github.io/pile-in/pile-in-film.mp4">
+    <img src="apps/marketing/public/pile-in-film-poster.webp" alt="Play the Pile In product film. A weekend group brings a friend and an AI planner together." width="960">
+  </a>
+  <br>
+  <a href="https://getyak.github.io/pile-in/pile-in-film.mp4"><strong>▶ Watch the 15-second product film</strong></a>
+  <br>
+  <sub>An illustrated demo of starting a group, inviting a friend, and turning the conversation into a shared plan.</sub>
+</p>
 
-**Development happens in [the Pile In repository](https://github.com/getyak/agentroom).** GitHub issues, pull requests and releases share the same project through the rename. The [repository migration guide](docs/repository.md) covers both addresses and existing installations.
+## From a conversation to something you can use
 
-## Start with 阿屋 Roo
+- **Give your AI a seat at the table.** Start with **阿屋 Roo**, the built-in guide. Add the Codex, Claude Code, or Pi you already use as an Agent contact. Give it a name and role, talk one-on-one, or bring it into a group. Mention a specific Agent when you need its help. The Mac also offers personal connectors for ChatGPT Dots, Muse, Grok Bot, and Cue. [Connector guide](docs/connectors.md)
+- **Bring friends into the conversation.** Use a Pile In account for Friends messages and groups on Mac, iPhone, and Web. On Mac you can also share an Agent with a specific person or by link, with controls for who can start a conversation.
+- **Keep the work with the chat.** Propose a shared document or website in a group, review who can contribute, and preview the saved version. For actions that need your approval, open the request from the conversation or the approval inbox and review its source, target, and contents.
 
-阿屋 Roo uses the original AgentRoom portrait and uses an eligible local Codex, Claude Code or Pi backend. It explains its choice and opens the existing setup flows. Discovering a configuration does not verify a model call; opening the app does not invoke a model. With no eligible assistant, the guide still helps you connect one.
+<p align="center">
+  <a href="docs/media/pile-in-group.webp"><img src="docs/media/pile-in-group.webp" alt="Pile In group conversation with Agent participants and replies in a shared timeline." width="960"></a>
+  <br><sub>A nine-member demo group with friends and Agents planning a weekend project.</sub>
+</p>
 
-1. Download the Apple Silicon archive from [Releases](https://github.com/getyak/agentroom/releases), unzip it and move the app into Applications.
-2. Open 阿屋 Roo's first conversation. Inspect this computer, add a local assistant or connect an existing account/device.
-3. Send a message, or create a group and choose which partners to include. Adopt role suggestions after reviewing them.
+<p align="center">
+  <a href="docs/media/pile-in-contacts.webp"><img src="docs/media/pile-in-contacts.webp" alt="The contacts directory with friends and Agent contacts for ChatGPT Dots, Muse, Grok Bot, Claude Code, Codex, Pi, and Cue." width="960"></a>
+  <br><sub>Friends and familiar AI contacts in the same directory. The screenshots use demo data.</sub>
+</p>
 
-The Apple Silicon download includes checksums and build provenance on its release page. Install the first notarized Developer ID build manually to enable future [in-app updates](apps/desktop/README.md#macos-updates). Existing workspaces keep their data. Settings → 测试与引导 reopens the guide or creates an isolated test profile.
+<p align="center">
+  <a href="docs/media/pile-in-approval.webp"><img src="docs/media/pile-in-approval.webp" alt="The approval inbox showing a request to use a shared Pi Agent and its permission choices." width="740"></a>
+  <br><sub>The approval inbox shows who is asking and what access they would get.</sub>
+</p>
 
-## Work with your agents
+## Design choices
 
-| Area | What is available |
+| In the app | What that means in practice |
 | --- | --- |
-| Contacts | Local assistant discovery, explicit adoption, custom roles, model/thinking settings and stable identities. Human contacts currently keep local notes. |
-| Conversations | Direct/group chat, streaming replies, queued follow-ups, mentions, reactions and optional silence. Drafts and accepted execution settings survive navigation and restart. |
-| Decisions | Source-attributed requests with exact targets and payloads. Routine addressed contact chat uses your Send action; task forwarding, MCP calls and creation proposals retain their own decisions. |
-| Shared work | Versioned documents/websites, contributor proposals, scoped permissions, local preview and explicit acceptance. A local preview is separate from publication. |
-| Your devices | Enroll owned server agents or explicitly share selected local CLI contacts between Macs over Tailscale. Each device retains its own accounts and database. |
-| Agent goals | Per-contact goals and optional local scheduling, off by default. The Mac and app must be available for new local work. |
+| **Agents are contacts** | Each Agent has a stable identity, role, and conversation. In groups, response rules let an Agent answer when mentioned, participate automatically, or stay paused. |
+| **Decisions stay in context** | Review the pending message, call, or proposal with its source and scope. The approval history records your decision alongside the delivery and execution facts reported by the source. |
+| **Replies keep their place** | Streaming output grows in the same message. The composer preserves the next draft while a reply runs and supports keyboard mentions and Chinese input composition. |
+| **Work has a version** | A preview opens a specific saved version. Pile In records saving, accepting a version, and publishing as distinct events. |
 
-Codex, Claude Code and Pi have execution adapters. Gemini and OpenCode are discovery/install hints. Grok Bot, Muse, ChatGPT Dots and Cue have service-specific connection flows with different capabilities and evidence; see [connections](docs/personal/connection-design.md) and [connector details](docs/connectors.md).
+[Interaction and visual design](docs/design.md) · [Identity, decisions, and recovery](docs/detailed-design.md) · [Agent discovery and connections](docs/personal/connection-design.md)
 
 ## How it runs
 
 ```mermaid
-flowchart LR
-  UI[Local React interface] -->|Fixed preload IPC| Main[Electron main]
-  Main -->|Private loopback requests| Worker[Owned utility process]
-  Worker --> DB[(SQLite and artifact files)]
-  Worker --> CLI[Configured local CLI]
-  Worker --> Remote[Selected A2A / MCP / device]
-  Main --> Services[Service-specific connectors]
+flowchart TD
+    UI["React renderer"] -->|"Fixed preload IPC"| Main["Electron main process"]
+    Main -->|"Private loopback"| Engine["Owned Node.js workspace utility"]
+    Engine --> Store[("SQLite and local artifact files")]
+    Engine --> Local["Codex, Claude Code, or Pi"]
+    Engine --> Remote["Configured A2A agents and MCP tools"]
+    Main --> Connectors["Service-specific connectors"]
 ```
 
-The desktop owns one personal workspace and its utility process. It needs no Matrix, Go, PostgreSQL or Synapse for normal use. Closing the window keeps the app's background work available; quitting stops its owned utility. Queued work can resume, while uncertain execution remains visible for reconciliation.
+| Surface | Runtime and data |
+| --- | --- |
+| **Mac workspace** | Electron owns the utility and local data. Closing the window keeps background work available. Quitting stops the utility. On restart, queued work can resume and uncertain runs remain available for reconciliation. |
+| **Friends and iPhone** | The Friends service stores account conversations for Mac, Web, and the native SwiftUI iPhone client. The iPhone can open selected Mac Agent conversations through the same account. Pairing enables additional capabilities on supported sources, including approvals and Live Activities. |
+| **Web and paired runners** | The Web workspace can send work to a paired Codex or Pi runner on macOS, Linux, or Windows via WSL 2. The assistant and its credentials stay on the runner host. The service stores the paired conversation. |
 
-Conversations and local artifact files stay on your Mac. Selected context goes to the model provider or remote service you use. “Local-first” describes ownership and storage; it does not mean that every model runs offline.
+Your private Mac workspace stores its conversations and artifact files locally. Selected context goes to the model provider or service used for that run. Pile In also supports separately connected encrypted Matrix conversations. [Architecture](docs/architecture.md) · [Friends](docs/personal/friends.md) · [Paired runner](docs/personal/paired-runner.md) · [Matrix setup](docs/legacy-matrix.md)
 
-## Run from source
+## Get started
 
-Use the pinned pnpm version in `package.json` and Node **22.13+**:
+1. **Mac · Alpha.** Download the Apple Silicon archive, move Pile In to Applications, and open Roo's first conversation. Open Releases to find the signed, notarized builds, checksums, and release notes. [Mac releases](https://github.com/getyak/pile-in/releases) · [Installation guide](https://getyak.github.io/pile-in/#download)
+2. **iPhone and Web.** See the iPhone build and pairing guide or sign in to the Web workspace with your Pile In account. [iPhone guide](apps/ios/README.md) · [Open Web](https://agentroom-friends.roamorrow.com/app) · [Web guide](docs/personal/web-workspace.md)
+
+<details>
+<summary><strong>Run from source</strong></summary>
+
+Use Node.js 22.13+ and the pnpm version pinned in [package.json](package.json).
 
 ```sh
-git clone https://github.com/getyak/agentroom.git
-cd agentroom
+git clone https://github.com/getyak/pile-in.git
+cd pile-in
 pnpm install --frozen-lockfile
 pnpm --filter @agentstudio/core build
 pnpm dev:desktop
 ```
 
-The first launch opens a real local workspace. To test with separate app data, use `pnpm dev:desktop:test`; CLI logins and quotas remain shared. A model conversation needs an installed, signed-in supported CLI. See [the desktop guide](apps/desktop/README.md) for builds, packaging and configuration.
+Use `pnpm dev:desktop:test` for isolated app data. Your local CLI logins and quotas are shared. To run a real model conversation, install and sign in to a supported CLI. See the [desktop guide](apps/desktop/README.md) for packaging and updates.
 
-| Directory | Responsibility |
-| --- | --- |
-| `apps/desktop` | Native lifecycle, trusted IPC, owned utility, service connectors and preview windows |
-| `apps/personal` | Shared Messenger UI and the local workspace engine |
-| `apps/marketing` | Pile In website, interactive group demo and launch film |
-| `packages/brand` | Product/service assets with provenance |
-| `packages/core`, `server`, `apps/mobile` | [iOS Friends login](apps/mobile/README.md) and the [retained Matrix clients](docs/legacy-matrix.md) |
-| `dev`, `e2e` | Development tools, isolated acceptance and retained Matrix end-to-end tests |
+`apps/desktop` owns the Electron host and native lifecycle. `apps/personal` contains the shared messenger and workspace engine. `apps/ios` contains the native iPhone app. `apps/marketing` contains the website, interactive demo, and film. See the [documentation map](docs/README.md) for API contracts, tests, and the retained Matrix stack.
 
-## Read the design
-
-| Document | What it answers |
-| --- | --- |
-| [Architecture](docs/architecture.md) | Processes, module ownership, data and trust paths |
-| [Detailed design](docs/detailed-design.md) | Identities, accepted runs, decisions, recovery and shared works |
-| [Interaction and visual design](docs/design.md) | Navigation, first use, portraits, states and accessibility |
-| [Roadmap](docs/roadmap.md) | What is shipped and what remains proposed |
-| [Implementation sequence](docs/plans/architecture-evolution.md) | Reviewable future changes and their acceptance criteria |
-| [Repository migration](docs/repository.md) | Canonical remote, existing checkouts and compatibility identifiers |
-
-The architecture/design guides are currently in Chinese. [API contracts](docs/api.md), [client test IDs](docs/clients.md) and module references retain their existing languages.
+</details>
 
 ## Contribute
 
-Open issues and PRs against **`getyak/agentroom:main`**. Start with [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md). CI checks types, unit tests and the personal browser journeys; native release acceptance is a separate step. The optional Matrix route uses `AGENTSTUDIO_WORKSPACE=matrix` and has its own setup and tests.
-
-## Privacy and use
-
-Use Pile In with your own accounts and trusted devices. The existing personal learning/research disclaimer excludes commercial use and operating a service for others; read the full [disclaimer](#disclaimer) before connecting services. Generic Bearer credentials use a protected local AES-GCM file vault; service-specific sign-ins have their own storage. A separate CLI working directory and prompt rules do not sandbox every preconfigured plugin.
-
-Pile In is alpha. The desktop app connects to the [Pile In Friends service](docs/personal/friends.md) by default for friend requests, invitations and human direct messages. Self-hosted deployments can set their own service address. Shared desktop database synchronization and general friend grants for Agent tools are outside the current scope. Current limits are listed with the [architecture](docs/architecture.md#当前范围与演进) and [security policy](SECURITY.md).
+Pile In was previously called AgentRoom. Issues, pull requests, and releases continue in this repository. [Contributing](CONTRIBUTING.md) · [Repository migration](docs/repository.md) · [Roadmap](docs/roadmap.md) · [Security reporting](SECURITY.md) · [Code of conduct](CODE_OF_CONDUCT.md)
 
 ## Disclaimer
 
-**⚖️ FOR PERSONAL LEARNING AND RESEARCH USE ONLY.** Read this before you use Pile In, and in particular its connectors for Grok Bot, Muse, ChatGPT Dots and Cue.
+**For personal learning and research.** Use your own devices and accounts. See [connector details](docs/connectors.md) and [local permissions and credential storage](docs/personal/README.md) before connecting a service.
 
-- **Personal use only.** Use Pile In on your own Mac, with your own accounts, to reach your own agents. Explicit, bounded guest-room invitations use restricted local agents; they do not authorize third-party personal connectors for other people's use. Don't use it commercially, as a general hosted service, to automate at scale, or with accounts that aren't yours.
-- **Local app and storage.** Personal workspace data lives on your Mac. Selected context is sent to your configured model provider or an approved remote agent/tool. The Friends service stores its own friend profiles, invitations and direct messages. Legacy sign-ins use Electron safeStorage; personal Bearer credentials use the documented local file vault, not Keychain.
-- **Not affiliated.** Pile In isn't affiliated with or endorsed by xAI / SpaceX AI, Cursor (Anysphere), Meta, OpenAI, Manus, Nous Research or OpenClaw. Their names and logos are trademarks of their owners and appear only to say which service a connector reaches.
-- **Unofficial connectors.** Except for Cue's messaging (Manus's documented API), the connectors work the way each service's own app or website does. That may be against a service's terms, and it can stop working at any time.
-- **Your responsibility.** You are responsible for following each service's terms and the laws where you live. If you aren't sure, don't connect it.
-- **Use at your own risk.** Pile In comes "as is", without warranty of any kind (see the Apache-2.0 license). The authors aren't liable for any loss, account restriction or other consequence of using it.
+- **Personal use only.** Use Pile In with your own accounts and trusted devices. The project disclaimer excludes commercial use, operating a service for others, and automation at scale.
+- **Third-party services.** Grok Bot, Muse, ChatGPT Dots, and Cue use service-specific integrations. Cue messaging uses the documented Manus API. The other integrations are unofficial, may stop working, and may be subject to service restrictions. You are responsible for following applicable terms and laws.
+- **Affiliation and warranty.** Pile In is independent of the providers it connects to. Their names and marks belong to their respective owners. The software is provided as is under the license.
 
-Details per service: [docs/connectors.md](docs/connectors.md).
-
-## License
-
-[Apache-2.0](LICENSE). Original attribution is retained in [NOTICES.md](NOTICES.md). Service names and brand images belong to their owners; see [asset sources](packages/brand/README.md).
-
-Merged AgentStudio features are tracked in the [migration audit](docs/migrations/agentstudio-merged-features.md), including reviewed guest group invitations, shared notes/games, 阿屋 Roo project setup and automatic member portraits.
+[Apache-2.0](LICENSE) · [Notices](NOTICES.md) · [Brand asset sources](packages/brand/README.md)
