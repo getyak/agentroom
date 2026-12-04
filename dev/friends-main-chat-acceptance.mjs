@@ -124,6 +124,34 @@ try {
   await expect(welcome).toHaveCount(1);
   await expect(chat).toBeVisible();
 
+  await page.goto(workspace + '/?thread=new');
+  const releaseCreation = Promise.withResolvers();
+  const holdCreation = async route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    await releaseCreation.promise;
+    await route.continue();
+  };
+  const threadEndpoint = workspace + '/api/threads';
+  await page.route(threadEndpoint, holdCreation);
+  try {
+    await page.getByTestId('im-message-input').fill('在其他会话确认时保留当前好友聊天。');
+    await page.getByTestId('im-send').click();
+    const pendingCreation = () => page.evaluate(() => Boolean(JSON.parse(localStorage.getItem('agentstudio.messenger.draft.new') || 'null')?.pending));
+    await expect.poll(pendingCreation).toBe(true);
+    await row.click();
+    await expect(chat).toBeVisible();
+    const activeView = page.url();
+    const created = page.waitForResponse(response => response.url() === threadEndpoint && response.status() === 201);
+    releaseCreation.resolve();
+    await created;
+    await expect.poll(pendingCreation).toBe(false);
+    await expect(page).toHaveURL(activeView);
+    await expect(chat).toBeVisible();
+  } finally {
+    releaseCreation.resolve();
+    await page.unroute(threadEndpoint, holdCreation);
+  }
+
   await page.setViewportSize({ width: 430, height: 800 });
   await expect(chat.getByTestId('friends-message-input')).toBeInViewport();
   await main.getByTestId('im-back').click();

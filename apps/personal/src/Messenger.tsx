@@ -1060,6 +1060,7 @@ function Messenger() {
     // The list supplies its own captured version. Contact entry points need the same explicit open.
     pendingReadOpen.current = { key, ready: ready ?? (activeFriend?.code !== person.code ? conversationReading.prepareOpen(key) : undefined) };
     cancelNotificationRouting();
+    viewEpoch.current += 1;
     setAgentActivity(undefined);
     setMatrixRoomId(null);
     setMatrixAgent(undefined);
