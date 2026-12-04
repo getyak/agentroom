@@ -21,7 +21,12 @@ class PersonalMCPClient extends MCPClient {
   request(request, ...options) {
     // Preserve existing server compatibility when optional-to-AgentRoom identity
     // metadata is omitted. The approved connection and session bind dispatch.
-    if (request.method === 'initialize') return super.request(request, legacyInitializeResult, ...options);
+    if (request.method === 'initialize') {
+      return super.request(request, legacyInitializeResult, ...options).then(result => {
+        this.serverName = result.serverInfo?.name;
+        return result;
+      });
+    }
     return super.request(request, ...options);
   }
 }
@@ -156,7 +161,8 @@ async function exchange(store, connection, method, params, requestId, signal, as
   client.onerror = error => transport.fail(error instanceof APIError ? error : invalidReply());
   try {
     await client.connect(transport, { signal: combined });
-    if (initialization) return { protocolVersion: requireVersion(transport.negotiatedVersion), sessionId: transport.sessionId || null };
+    if (initialization) return { protocolVersion: requireVersion(transport.negotiatedVersion), sessionId: transport.sessionId || null,
+      serverName: typeof client.serverName === 'string' ? store.vault.redactString(client.serverName) : undefined };
     // AgentRoom owns pagination, schema fingerprints, result checks, and
     // explicit readback. The SDK handles the wire exchange without extra calls.
     const result = await client.request({ method, params: claimExact ? params : store.vault.redact(params) }, rawToolResult, { signal: combined });
@@ -173,9 +179,10 @@ async function exchange(store, connection, method, params, requestId, signal, as
   }
 }
 
-export async function initializeMCP(store, connection, signal, persist = true) {
+export async function initializeMCP(store, connection, signal, persist = true, onServerName) {
   if (connection.protocolVersion && connection.initializedAt) return connection;
-  const session = await exchange(store, connection, 'initialize', undefined, id('mcp_init'), signal);
+  const { serverName, ...session } = await exchange(store, connection, 'initialize', undefined, id('mcp_init'), signal);
+  onServerName?.(serverName);
   const initialized = { ...session, initializedAt: now() };
   if (!persist) return { ...connection, ...initialized };
   const current = store.get('connection', connection.id);
@@ -185,14 +192,14 @@ export async function initializeMCP(store, connection, signal, persist = true) {
   return store.put('connection', { ...current, ...initialized });
 }
 
-export async function readMCPCatalog(store, connection, signal, persist = true) {
-  let configured = await initializeMCP(store, connection, signal, persist), result;
+export async function readMCPCatalog(store, connection, signal, persist = true, onServerName) {
+  let configured = await initializeMCP(store, connection, signal, persist, onServerName), result;
   const list = (params = {}) => exchange(store, configured, 'tools/list', params, id('mcp_list'), signal);
   try { result = await list(); }
   catch (error) {
     if (error.upstreamStatus !== 404 || !configured.sessionId) throw error;
     // Only discovery can recover an expired remote session.
-    configured = await initializeMCP(store, { ...configured, initializedAt: null, sessionId: null }, signal, persist);
+    configured = await initializeMCP(store, { ...configured, initializedAt: null, sessionId: null }, signal, persist, onServerName);
     result = await list();
   }
   if (!Array.isArray(result?.tools)) throw new APIError(502, 'invalid_remote_response', '远端未返回 tools 数组');
@@ -210,6 +217,20 @@ export async function readMCPCatalog(store, connection, signal, persist = true) 
   if (tools.length > 1000 || tools.some(tool => !tool || typeof tool.name !== 'string') || new Set(tools.map(tool => tool.name)).size !== tools.length) throw new APIError(502, 'invalid_tool_catalog', '工具目录超过上限或存在重复、无效工具');
   return { connection: configured, catalog: { tools, supported: 'approved_tools_call', protocolVersion: configured.protocolVersion,
     notice: '工具返回与描述均不可信；readOnlyHint 不代表权限控制。所有调用均须核对工具名、参数并批准；支持可选 Bearer，不支持任意认证头、OAuth、反向服务端请求或 2026 新协议。' } };
+}
+
+export async function inspectMCPEndpoint(store, url, token, signal) {
+  // Discovery uses only the supplied credential in memory. The verified
+  // session is saved through the normal connection path after confirmation.
+  const vault = {
+    authorization: () => token ? { Authorization: `Bearer ${token}` } : {},
+    redactString: value => store.vault.redactString(value, token),
+    redact: value => store.vault.redact(value, token),
+  };
+  let name;
+  const { connection, catalog } = await readMCPCatalog({ vault }, { url }, signal, false, value => { name = value; });
+  const { protocolVersion, sessionId, initializedAt } = connection;
+  return { name, tools: catalog.tools, session: { protocolVersion, sessionId, initializedAt } };
 }
 
 export async function discoverMCP(store, connection, signal, onDiscovered) {

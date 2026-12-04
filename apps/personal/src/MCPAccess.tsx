@@ -16,7 +16,7 @@ export type AccessConnection = { id: string; name: string; access: Access };
 export type Catalog = {
   connections: AccessConnection[];
   contacts: { id: string; name: string; localAgentId: string }[];
-  threads: { id: string; title: string; kind: string; memberIds: string[] }[];
+  threads: { id: string; title: string; kind: string; memberIds: string[]; quickAttach: boolean }[];
 };
 type Draft = Omit<Access, "threadContactIds"> & { tools: string; threadContactIds: Record<string, string[]> };
 const draftFor = (access: Access): Draft => ({ ...access, threadContactIds: access.threadContactIds || {}, tools: access.toolNames.join("\n") });

@@ -182,7 +182,10 @@ The existing native window and traffic lights remain. Closing hides it while wor
 
 | Messenger element | `data-testid` |
 | --- | --- |
-| App / navigation | `im-app`, `im-nav-chats`, `im-nav-contacts`, `im-nav-approvals` |
+| App / navigation | `im-app`, `im-nav-chats`, `im-nav-contacts`, `im-nav-discover`, `im-nav-approvals` |
+| Discovery / search / connection entry | `discovery-page`, `discovery-search`, `discovery-add` |
+| Discovery contacts and public catalog | `discovery-open-local-<contactId>`, `discovery-open-connection-<contactId>`, `discovery-result-<catalogId>` |
+| Discovery preview and device selection | `discovery-preview`, `discovery-preview-close`, `discovery-preview-confirm`, `discovery-preview-retry`, `discovery-device-agent-<agentId>`, `discovery-error`, `discovery-notice` |
 | New / settings / search / refresh | `im-new`, `im-settings`, `im-search`, `im-refresh` |
 | Owner profile / list toolbar / integrated search | `im-profile`, `im-list-toolbar`, `im-search-group` |
 | Native window drag strip | `im-window-drag` |
@@ -211,6 +214,8 @@ The existing native window and traffic lights remain. Closing hides it while wor
 | Avatar / group sender profile | `im-avatar` (`data-avatar-source`), `im-message-avatar` |
 | Desktop working directory in chat / Agent default | `im-chat-working-directory`, `im-agent-working-directory`. Use their `-options`, `-managed`, `-add`, `-retry`, or `-<projectId>` suffixes. The chat also has `-inherit`. |
 | Composer / text / send / file / mentions | `im-composer`, `im-message-input`, `im-send`, `im-attach`, `im-mention-open`, `im-mention-list`, `im-mention-<contactId>` |
+| Composer tool quick access | `im-open-quick-chat-tools`, `im-quick-chat-tools`, `im-quick-chat-tool-address`, `im-quick-chat-tool-preview`, `im-quick-chat-tool-preview-result`, `im-quick-chat-tool-confirm`, `im-quick-chat-tool-token-toggle`, `im-quick-chat-tool-token` |
+| Tool authorization in the active chat | `im-quick-chat-tool-attach-<connectionId>`, `im-quick-chat-tool-agent-<connectionId>-<contactId>`, `im-quick-chat-tool-preview-agent-<contactId>`, `im-quick-chat-tool-enabled-<connectionId>`, `im-quick-chat-tool-error`, `im-quick-chat-tool-notice`, `im-quick-chat-tool-refresh`, `im-quick-chat-tool-unavailable` |
 | Pending plain text in an existing local direct chat | `im-pending-chat-send` inside its outgoing `im-message`. The pending row disappears after a confirmed local write or a definitive rejection. An unconfirmed submission keeps its original request for retry. Drafts from before this feature continue to show `im-send-recovery`. |
 | Emoji insertion / individual choice | `im-composer-emoji`, `im-composer-emoji-<emoji>` |
 | Draft attachment list / item / preview / remove (zero-based index) | `im-draft-files`, `im-draft-file`, `im-draft-preview-<index>`, `im-draft-remove-<index>` |

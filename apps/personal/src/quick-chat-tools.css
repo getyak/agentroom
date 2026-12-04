@@ -1,0 +1,17 @@
+.im-quick-chat-tools { gap: 10px; }
+.im-quick-chat-tools :is(.field-help, .integration-notice, .error-text) { margin: 0; }
+.im-quick-chat-tools > .integration-button { align-self: flex-start; }
+.im-quick-chat-tools .im-quick-tool-heading h3 { font-size: 14px; }
+.im-quick-tool-list { list-style: none; margin: 0; padding: 0; }
+.im-quick-tool-row + .im-quick-tool-row { border-top: 1px solid var(--im-line); }
+.im-quick-tool-enabled { display: inline-flex; align-items: center; gap: 4px; color: var(--im-blue); font-size: 11px; }
+.im-quick-tool-agents { min-width: 0; margin: 0 0 10px 48px; padding: 2px 10px; border: 1px solid var(--im-line); border-radius: 8px; }
+.im-quick-tool-agents legend { color: var(--im-muted); font-size: 11px; }
+.im-quick-tool-agents label { font-size: 12px; }
+.im-quick-tool-address { border-top: 1px solid var(--im-line); padding-top: 14px; }
+.im-quick-tool-address .credential-details { margin: 0; }
+.im-quick-tool-preview { display: grid; gap: 6px; overflow-wrap: anywhere; padding: 11px 13px; border: 1px solid var(--im-line); border-radius: 8px; font-size: 13px; }
+.im-quick-tool-preview button { justify-self: start; }
+@media (max-width: 520px) {
+  .im-quick-tool-address input:not([type="checkbox"]) { font-size: 16px; }
+}

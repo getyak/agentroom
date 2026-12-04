@@ -5,7 +5,11 @@ import { ToolSessions } from './tool-sessions.mjs';
 const fail = (code, message, status = 409) => { throw new APIError(status, code, message); };
 const local = contact => contact?.kind === 'agent' && !contact.externalGuest && !contact.groupLegacy && contact.binding?.type === 'local' && ['codex', 'claude', 'pi'].includes(contact.binding.localAgentId);
 const federated = contact => local(contact) && !contact.systemRole && contact.added !== false && ['codex', 'pi'].includes(contact.binding.localAgentId);
-const publicPolicy = ({ globalScopeVersion, agentScopeVersions, federatedScopeVersion, ...access }) => access;
+const chatKind = thread => ['group', 'direct'].includes(thread?.kind);
+const openPlayRoom = room => room.state === 'published' && !room.closedAt;
+const privateChat = thread => chatKind(thread) && !thread.purpose && !thread.sharedAgent &&
+  !thread.federatedAgentScope && thread.memberIds?.includes('self');
+const publicPolicy = ({ globalScopeVersion, agentScopeVersions, federatedScopeVersion, threadScopeVersions, ...access }) => access;
 const recordId = (runId, connectionId) => digest(canonical({ runId, connectionId }));
 const memberships = values => canonical([...(values || [])].map(({ contactId, membershipId }) => ({ contactId, membershipId })).sort((a, b) => a.contactId.localeCompare(b.contactId)));
 const strings = (values, maximum, length = 200) => {
@@ -31,10 +35,14 @@ export class MCPAccess {
     };
   }
   read() {
+    const publicThreads = new Set(this.store.list('play_room').filter(openPlayRoom).map(room => room.threadId));
     return { connections: this.store.list('connection').filter(item => item.type === 'mcp').map(connection => ({ id: connection.id, name: connection.name,
       access: publicPolicy(this.policy(connection.id)) })),
       contacts: this.store.list('contact').filter(local).map(({ id, name, binding }) => ({ id, name, localAgentId: binding.localAgentId })),
-      threads: this.store.list('thread').filter(thread => ['group', 'direct'].includes(thread.kind)).map(({ id, title, kind, memberIds }) => ({ id, title, kind, memberIds })) };
+      threads: this.store.list('thread').filter(chatKind).map(thread => ({
+        id: thread.id, title: thread.title, kind: thread.kind, memberIds: thread.memberIds,
+        quickAttach: privateChat(thread) && !publicThreads.has(thread.id),
+      })) };
   }
   save(connectionId, input) {
     if (Object.keys(input).some(key => !['version', 'enabled', 'contactIds', 'threadIds', 'threadContactIds', 'toolNames', 'federatedContactIds', 'clientId'].includes(key)) || typeof input.enabled !== 'boolean' || !Number.isInteger(input.version)) fail('invalid_mcp_access', '请提供完整的工具范围与版本', 400);
@@ -108,6 +116,51 @@ export class MCPAccess {
     this.options.notify?.();
     return publicPolicy(result);
   }
+  attachThread(connectionId, threadId, input) {
+    if (!input || Object.keys(input).some(key => !['version', 'contactIds', 'clientId'].includes(key)) ||
+        !Number.isSafeInteger(input.version) || input.version < 0) {
+      fail('invalid_mcp_access', '请选择本聊天的工具范围和版本', 400);
+    }
+    const contactIds = strings(input.contactIds, 200);
+    const attach = () => {
+      if (this.store.require('connection', connectionId).type !== 'mcp') fail('invalid_mcp_access', '只有 MCP 连接可以用于聊天', 400);
+      const policy = this.policy(connectionId);
+      if (policy.version !== input.version) fail('version_conflict', '工具范围已更新，请刷新后再保存');
+      const thread = this.store.get('thread', threadId);
+      if (!privateChat(thread) || this.store.list('play_room').some(room => room.threadId === threadId && openPlayRoom(room)) ||
+          !contactIds.length || contactIds.some(id => !thread.memberIds.includes(id) || !local(this.store.get('contact', id)))) {
+        fail('invalid_mcp_access', '请选择此私人聊天中的本机 Agent', 400);
+      }
+      if (!policy.enabled && (policy.threadIds.some(id => id !== threadId) || policy.federatedContactIds?.length)) {
+        fail('mcp_chat_enable_has_other_scopes', '此连接关闭前设有其他访问范围。请在连接设置中管理。');
+      }
+      const threadContactIds = policy.threadContactIds ?? {};
+      const assignedHere = policy.threadIds.includes(threadId);
+      if (policy.enabled && assignedHere && (threadContactIds[threadId] ?? policy.contactIds)
+        .some(id => thread.memberIds.includes(id) && local(this.store.get('contact', id)))) {
+        fail('mcp_chat_already_enabled', '此聊天已设有访问范围。请在聊天详情中管理。');
+      }
+      if ((!assignedHere && policy.threadIds.length >= 200) ||
+          (!Object.hasOwn(threadContactIds, threadId) && Object.keys(threadContactIds).length >= 200)) {
+        fail('invalid_mcp_access', '此连接的聊天范围已达上限', 400);
+      }
+      const version = policy.version + 1;
+      return this.store.put('mcp_access', {
+        ...policy, version, enabled: true,
+        threadIds: assignedHere ? policy.threadIds : [...policy.threadIds, threadId],
+        threadContactIds: { ...threadContactIds, [threadId]: contactIds },
+        threadScopeVersions: { ...policy.threadScopeVersions, [threadId]: version },
+        globalScopeVersion: policy.globalScopeVersion ?? policy.version,
+        federatedScopeVersion: policy.federatedScopeVersion ?? policy.version,
+        updatedAt: now(),
+      });
+    };
+    const result = input.clientId
+      ? this.store.idempotent(`mcp-access-thread:${connectionId}:${threadId}`, input.clientId, input, attach)
+      : this.store.transaction(attach);
+    this.options.notify?.();
+    return publicPolicy(result);
+  }
   sharingIdentity(threadId) { const rooms = this.store.list('play_room').filter(room => room.threadId === threadId && room.state === 'published'); return rooms.length ? digest(canonical(rooms.map(({ id, state, scopeVersion, closedAt }) => ({ id, state, scopeVersion, closedAt: closedAt || null })).sort((a,b) => a.id.localeCompare(b.id)))) : null; }
   context({ threadId, runId, federatedCallId }) {
     const thread = this.store.require('thread', threadId), run = thread.runs.find(item => item.id === runId), contact = this.store.get('contact', run?.contactId);
@@ -132,8 +185,8 @@ export class MCPAccess {
       if (!policy.contactIds.includes(contactId) || !policy.threadIds.some(sourceId =>
         !Object.hasOwn(policy.threadContactIds || {}, sourceId) && this.store.get('thread', sourceId)?.memberIds?.includes(contactId))) return null;
     } else if (!policy.threadIds.includes(threadId) || !(policy.threadContactIds?.[threadId] ?? policy.contactIds).includes(contactId)) return null;
-    const overrides = policy.agentScopeVersions || {};
-    const scopeVersion = Object.hasOwn(overrides, contactId) ? overrides[contactId] : policy.globalScopeVersion ?? policy.version;
+    const agentVersion = policy.agentScopeVersions?.[contactId] ?? policy.globalScopeVersion ?? policy.version;
+    const scopeVersion = Math.max(agentVersion, policy.threadScopeVersions?.[threadId] ?? 0);
     return { ...policy, scopeVersion };
   }
   federatedPolicy(connectionId, contactId) {

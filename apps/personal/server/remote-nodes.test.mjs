@@ -32,6 +32,35 @@ async function until(probe) {
   throw new Error('Expected persisted state did not arrive');
 }
 
+test('node preview requires authentication and confirmation limits enrollment and subsequent polls to selected agents', async t => {
+  const { request, app, url, executions } = await fixture(t);
+  assert.equal((await request('/nodes/preview', { url, token: 'wrong-synthetic-node-token-123456789' })).status, 401);
+  const preview = await request('/nodes/preview', { url, token });
+  assert.equal(preview.status, 200);
+  assert.deepEqual(preview.body, { id: preview.body.id, name: 'Test server', agents: [
+    { id: 'codex', name: 'Codex', availability: 'configured' },
+    { id: 'claude', name: 'Claude Code', availability: 'configured' },
+  ] });
+  assert.match(preview.body.id, /^node_/);
+  assert.equal(app.store.list('connection').length, 0);
+  assert.equal(app.store.list('remote_node').length, 0);
+  assert.equal(app.store.vault.recordNames().length, 0);
+  const input = { url, token, expectedNodeId: preview.body.id, expectedAgentIds: ['codex', 'claude'], selectedAgentIds: ['codex'] };
+  for (const change of [{ expectedNodeId: 'node_other' }, { expectedAgentIds: ['codex'] }, { selectedAgentIds: ['pi'] }]) {
+    const rejected = await request('/nodes/connect', { ...input, ...change });
+    assert.equal(rejected.body.error.code, 'node_preview_changed');
+  }
+  assert.equal(app.store.list('connection').length, 0);
+  const added = await request('/nodes/connect', input);
+  assert.equal(added.status, 201);
+  assert.deepEqual(added.body.connections.map(connection => connection.node.agentId), ['codex']);
+  const checked = await request(`/nodes/${preview.body.id}/check`, {});
+  assert.equal(checked.status, 200);
+  assert.deepEqual(checked.body.agents.map(agent => agent.id), ['codex']);
+  assert.equal(app.store.list('connection').length, 1);
+  assert.equal(executions(), 0);
+});
+
 test('one enrollment adds all node agents, replay is stable and no token enters public data or SQLite', async t => {
   const { request, app, root, url } = await fixture(t);
   const input = { url, token, clientId: 'enroll-request-1' };
