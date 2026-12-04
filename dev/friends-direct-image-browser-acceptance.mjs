@@ -125,14 +125,16 @@ try {
     send.click(),
   ]);
   assert.equal(unavailable.status(), 503);
-  await expect(draft).toBeVisible();
-  await expect(composer).toHaveValue(caption);
-  await expect(page.getByTestId('friends-reply-preview')).toContainText(original.text);
-  await expect(send).toBeEnabled();
+  const pending = page.getByTestId('friends-pending-message');
+  await expect(draft).toBeHidden();
+  await expect(composer).toHaveValue('');
+  await expect(pending).toContainText(caption);
+  await expect(pending.getByTestId('friends-pending-image')).toBeVisible();
+  await expect(pending.getByTestId('friends-reply-quote')).toContainText(original.text);
   assert.equal((await transcript(recipient, sender)).length, 1);
   const [uploaded] = await Promise.all([
     page.waitForResponse(response => imageAction(response.request(), 'send-direct-image')),
-    send.click(),
+    pending.getByTestId('friends-pending-retry').click(),
   ]);
   assert.equal(uploaded.status(), 200);
   const submitted = uploaded.request().postDataJSON();
