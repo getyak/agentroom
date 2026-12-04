@@ -1,9 +1,11 @@
 import { assistantReadPosition } from './unread.mjs';
 
-export function projectWorkspaceAgentThread(store, thread, agentId) {
+export function projectWorkspaceAgentThread(store, thread, agentId, { includeReadPosition = true } = {}) {
   const { id, title, summary, updatedAt, status } = thread;
+  const result = { id, agentId, title, summary, updatedAt, status };
+  if (!includeReadPosition) return result;
   const { readSequence, readBaseline } = assistantReadPosition(store, thread);
-  return { id, agentId, title, summary, updatedAt, status, readSequence, readBaseline };
+  return { ...result, readSequence, readBaseline };
 }
 
 export function createWorkspaceAgentChats({ store, messenger, selectedAgents, appendMessage, onThreadChanged, missing }) {
@@ -31,11 +33,15 @@ export function createWorkspaceAgentChats({ store, messenger, selectedAgents, ap
     return thread;
   }
 
-  function threadDetail(thread) {
+  function threadDetail(thread, beforeMessageId) {
     const messages = (thread.messages || []).filter(message => ['user', 'assistant'].includes(message.role) && typeof message.text === 'string');
-    return { thread: { ...projectWorkspaceAgentThread(store, thread, threadAgent(thread)),
-      ...(messages.length > 100 && { truncated: true }),
-      messages: messages.slice(-100).map(({ id, role, text, createdAt }) => ({ id, role, text, createdAt })) } };
+    const end = beforeMessageId === undefined ? messages.length : messages.findIndex(message => message.id === beforeMessageId);
+    if (end < 0) throw missing();
+    const start = Math.max(0, end - 100);
+    const page = messages.slice(start, end).map(({ id, role, text, createdAt }) => ({ id, role, text, createdAt }));
+    // Read metadata belongs to the newest page, where the current reply can be visible.
+    const summary = projectWorkspaceAgentThread(store, thread, threadAgent(thread), { includeReadPosition: beforeMessageId === undefined });
+    return { thread: { ...summary, ...(start > 0 && { truncated: true, historyCursor: page[0].id }), messages: page } };
   }
 
   function open(agentId, clientId) {
@@ -58,7 +64,9 @@ export function createWorkspaceAgentChats({ store, messenger, selectedAgents, ap
     }, previousInput);
     onThreadChanged(threadId, true);
     const detail = threadDetail(requireThread(threadId));
-    return attached ? { ...detail, ownedMessageId: receipt.ownedMessageId ?? ownerMessageId(receipt) } : detail;
+    const ownedMessageId = receipt.ownedMessageId ?? ownerMessageId(receipt);
+    return { ...detail, thread: { ...detail.thread, ...(ownedMessageId && { sentMessageId: ownedMessageId }) },
+      ...(attached && { ownedMessageId }) };
   }
 
   function run(request) {
@@ -66,6 +74,7 @@ export function createWorkspaceAgentChats({ store, messenger, selectedAgents, ap
     const thread = requireThread(request.threadId);
     if (threadAgent(thread) !== request.agentId) throw missing();
     if (request.operation === 'read') return threadDetail(thread);
+    if (request.operation === 'history') return threadDetail(thread, request.beforeMessageId);
     if (request.operation === 'send') return send(thread.id, { text: request.text, clientId: request.clientId });
     throw missing();
   }

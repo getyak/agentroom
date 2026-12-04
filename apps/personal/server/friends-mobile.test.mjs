@@ -1247,3 +1247,42 @@ test('retiring a paired Mac removes its suppressed discovery catalog and Matrix 
   assert.deepEqual((await list()).matrixConnections, []);
   assert.equal((await call('mobile-source-discover', mac.token, discovery)).status, 403);
 });
+
+test('relay returns scoped workspace history cursors and projected send acknowledgements', async t => {
+  const { call, login, addTime } = await fixture(t);
+  const mac = await login('workspace-history');
+  addTime(61_000);
+  const phone = await login('workspace-history');
+  const other = await login('outsider-history');
+  const actor = { actorCode: mac.code, sourceId };
+  const agent = { id: 'agent_pi', name: 'Pi', description: '', status: 'ready' };
+  const presence = { ...actor, epoch: 1, claim: randomToken() };
+  const threadScope = { ...actor, agentId: agent.id, threadId: 'thread' };
+  const older = { ...threadScope, operation: 'history', beforeMessageId: 'anchor', clientId: randomUUID() };
+  assert.equal((await call('mobile-source-publish', mac.token, { sourceId, sourceName: 'Mac history', agents: [agent] })).status, 200);
+  assert.equal((await call('owned-workspace-claim', mac.token, presence)).status, 200);
+  assert.equal((await call('owned-workspace-submit', phone.token, { ...older, operation: 'read' })).status, 400);
+  assert.equal((await call('owned-workspace-submit', other.token, older)).status, 409);
+  const first = await call('owned-workspace-submit', phone.token, older);
+  assert.equal(first.status, 200);
+  const { request } = await call('owned-workspace-claim', mac.token, presence);
+  assert.equal(request.operation, 'history');
+  assert.equal(request.beforeMessageId, 'anchor');
+  const user = { id: 'first', text: 'Cached on the Mac', role: 'user', createdAt: new Date().toISOString() };
+  const page = { id: 'thread', agentId: agent.id, title: 'History', messages: [user], truncated: true, historyCursor: user.id };
+  const finish = { ...presence, requestId: first.requestId, result: { thread: page } };
+  assert.equal((await call('owned-workspace-finish', mac.token, { ...finish,
+    result: { thread: { ...page, historyCursor: 'not-visible' } } })).status, 400);
+  assert.equal((await call('owned-workspace-finish', mac.token, finish)).status, 200);
+  assert.equal((await call('owned-workspace-result', phone.token, { ...actor, requestId: first.requestId })).thread.historyCursor, user.id);
+
+  const send = await call('owned-workspace-submit', phone.token, {
+    ...threadScope, operation: 'send', text: 'Cached on the Mac', clientId: randomUUID(),
+  });
+  assert.equal(send.status, 200);
+  await call('owned-workspace-claim', mac.token, presence);
+  assert.equal((await call('owned-workspace-finish', mac.token, {
+    ...presence, requestId: send.requestId, result: { thread: { ...page, sentMessageId: user.id } },
+  })).status, 200);
+  assert.equal((await call('owned-workspace-result', phone.token, { ...actor, requestId: send.requestId })).thread.sentMessageId, user.id);
+});

@@ -1060,11 +1060,11 @@ export class AgentCardSharing {
       const now = this.clock();
       const { card, conversation, requireAllowed, receiptKey = clientId, text, excerptHash = null } = authorize(now, clientId);
       const message = plainText ?? text;
-      const old = this.db.prepare('SELECT text,web_excerpt_hash FROM agent_card_messages WHERE conversation_id=? AND client_id=?')
+      const old = this.db.prepare('SELECT id,text,web_excerpt_hash FROM agent_card_messages WHERE conversation_id=? AND client_id=?')
         .get(conversation.id, receiptKey);
       if (old) {
         if (old.text !== message || old.web_excerpt_hash !== excerptHash) throw stale();
-        return { card, conversation };
+        return { card, conversation, messageId: old.id };
       }
       if (this.shareExpired(card, now)) throw shareEnded();
       this.expirePending(card.id);
@@ -1095,9 +1095,11 @@ export class AgentCardSharing {
           .run(id, now, conversation.id);
       }
       this.directory.bump(card.owner, ...(current.account ? [current.account] : []));
-      return { card, conversation };
+      return { card, conversation, messageId: id };
     });
-    return receiptOnly ? { accepted: true } : this.view(target.card, this.conversation(target.conversation.id));
+    return receiptOnly ? { accepted: true } : {
+      ...this.view(target.card, this.conversation(target.conversation.id)), sentMessageId: target.messageId,
+    };
   }
 
   withdraw(conversation, input, session, credential) {

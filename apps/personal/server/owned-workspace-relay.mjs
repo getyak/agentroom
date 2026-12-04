@@ -27,7 +27,7 @@ const offline = () => new APIError(503, 'owned_workspace_offline', '来源 Mac �
 
 export const ownedWorkspaceRelayActions = {
   'owned-workspace-submit': ['actorCode', 'sourceId', 'agentId', 'threadId', 'operation', 'clientId', 'text',
-    'decisionId', 'reviewRequestId', 'version', 'choice'],
+    'decisionId', 'reviewRequestId', 'version', 'choice', 'beforeMessageId'],
   'owned-workspace-result': ['actorCode', 'sourceId', 'requestId', 'clientId', 'agentId', 'threadId'],
   'owned-workspace-claim': ['actorCode', 'sourceId', 'epoch', 'claim', 'approvalPreview', 'approvalDecisions'],
   'owned-workspace-authorize-answer': ['actorCode', 'sourceId', 'epoch', 'requestId', 'claim'],
@@ -46,6 +46,12 @@ function looksUpSend(input) {
 
 function command(input) {
   const clientId = validate(input.clientId, receipt);
+  if (input.operation === 'history') {
+    if ([input.text, input.decisionId, input.reviewRequestId, input.version, input.choice].some(value => value !== undefined)) throw invalid();
+    return { operation: 'history', clientId, agentId: validate(input.agentId, identifier), threadId: validate(input.threadId, identifier),
+      beforeMessageId: validate(input.beforeMessageId, identifier) };
+  }
+  if (input.beforeMessageId !== undefined) throw invalid();
   if (input.operation === 'approval-detail' && [input.text, input.reviewRequestId, input.version, input.choice].every(value => value === undefined)) {
     return { operation: input.operation, clientId, agentId: validate(input.agentId, identifier),
       threadId: validate(input.threadId, identifier), decisionId: validate(input.decisionId, identifier) };
@@ -132,14 +138,17 @@ function projectedResult(value, request) {
         typeof message.text !== 'string' || typeof message.createdAt !== 'string' || message.createdAt.length > 64) throw invalid();
     return { id: message.id, role: message.role, text: message.text, createdAt: message.createdAt };
   });
-  const { readSequence, readBaseline } = thread;
+  const { historyCursor, readSequence, readBaseline } = thread;
+  if (historyCursor !== undefined && (historyCursor !== messages[0]?.id || !identifier.test(historyCursor))) throw invalid();
   if (readSequence !== undefined && (!Number.isSafeInteger(readSequence) ||
       readSequence < messages.filter(message => message.role === 'assistant').length) ||
       readBaseline !== undefined && (!Number.isSafeInteger(readBaseline) || readBaseline < 0 ||
         readSequence === undefined || readBaseline > readSequence)) throw invalid();
+  const sentMessageId = request.operation === 'send' && messages.find(message => message.id === thread.sentMessageId && message.role === 'user')?.id;
   return { thread: { id: thread.id, agentId: thread.agentId, title: thread.title, messages,
-    ...(readSequence !== undefined && { readSequence, readBaseline }),
-    ...(thread.truncated === true && { truncated: true }) } };
+    ...(request.operation !== 'history' && readSequence !== undefined && { readSequence, readBaseline }),
+    ...(thread.truncated === true && { truncated: true }), ...(historyCursor && { historyCursor }),
+    ...(sentMessageId && { sentMessageId }) } };
 }
 
 export class OwnedWorkspaceRelay {

@@ -22,6 +22,7 @@ struct RoomChatView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.calendar) private var calendar
     @State private var sending = false
+    @State private var agentSendPreview: RoomMessage?
     @State private var uncertainTextRemoval: String?
     @State private var nearBottom = true
     @State private var timestampReveal: CGFloat = 0
@@ -61,9 +62,20 @@ struct RoomChatView: View {
     @State private var composerFocused = false
     @State private var isComposing = false
 
+    private struct TimelineRow: Identifiable {
+        let message: RoomMessage
+        let previous: RoomMessage?
+        let previousTime: Date?
+        var pending: RoomStore.PendingFriendsText? = nil
+        var waitingForAgentReceipt = false
+
+        var id: String { message.timelineID }
+    }
+
     private struct TimelineLoad: Equatable {
         let phase: ScenePhase
         let friendsGeneration: Int?
+        let agentActivity: Date?
     }
 
     private struct VisibleRead: Equatable {
@@ -144,7 +156,7 @@ struct RoomChatView: View {
     }
 
     private var visibleRead: VisibleRead? {
-        guard canObserveTimeline,
+        guard canObserveTimeline, timelineReadGeneration > 0,
               let tail = store.friendsReadTailID(in: chat), visibleTailID == tail else { return nil }
         return VisibleRead(messageId: tail, sessionID: store.accountSessionID,
                            generation: store.friendsTimelineGeneration,
@@ -159,7 +171,7 @@ struct RoomChatView: View {
 
     private var openRead: OpenRead? {
         guard canObserveTimeline, timelineReadGeneration > 0, let ticket = manualUnreadAtOpen,
-              store.messages[chat.id] != nil, store.canClearManualUnread(ticket, in: chat) else { return nil }
+              store.hasFreshReadTimeline(in: chat), store.canClearManualUnread(ticket, in: chat) else { return nil }
         return .init(ticket: ticket, generation: timelineReadGeneration)
     }
 
@@ -186,6 +198,7 @@ struct RoomChatView: View {
     var body: some View {
         let tailID = messages.last?.id
         let pendingText = store.pendingFriendsText(in: chat)
+        let rows = timelineRows(pendingText: pendingText)
         let read = visibleRead
         let agentRead = visibleAgentRead
         let opened = openRead
@@ -195,7 +208,7 @@ struct RoomChatView: View {
         ScrollViewReader { scroll in
             VStack(spacing: 0) {
                 ScrollView {
-                    timeline(scroll: scroll, tailID: tailID, loadingOlder: olderRequest != nil, pendingText: pendingText)
+                    timeline(scroll: scroll, tailID: tailID, loadingOlder: olderRequest != nil, rows: rows)
                         .padding(.horizontal, 17)
                         .padding(.vertical, 16)
                 }
@@ -205,13 +218,8 @@ struct RoomChatView: View {
                 .defaultScrollAnchor(nearBottom ? .bottom : .top, for: .sizeChanges)
                 .roomChatTimestampSwipe(reveal: $timestampReveal)
                 .scrollDismissesKeyboard(.interactively)
-                .onChange(of: messages.last?.id) { _, _ in
-                    if nearBottom || (chat.kind == .agent && messages.last?.isMine == true) {
-                        withAnimation(reduceMotion ? nil : .snappy) { scroll.scrollTo("timeline-bottom", anchor: .bottom) }
-                    }
-                }
-                .onChange(of: pendingText.last?.id) { _, id in
-                    if id != nil {
+                .onChange(of: rows.last?.id) { _, latest in
+                    if nearBottom, latest != nil {
                         withAnimation(reduceMotion ? nil : .snappy) { scroll.scrollTo("timeline-bottom", anchor: .bottom) }
                     }
                 }
@@ -443,9 +451,10 @@ struct RoomChatView: View {
         .onChange(of: replyTargetIsVisible) { _, visible in
             if !visible { replyTarget = nil }
         }
-        .task(id: TimelineLoad(phase: scenePhase,
-                               friendsGeneration: chat.kind == .agent ? nil : store.friendsTimelineGeneration)) {
-            guard scenePhase == .active else { return }
+        .task(id: TimelineLoad(phase: isActiveChat ? scenePhase : .inactive,
+                               friendsGeneration: chat.kind == .agent ? nil : store.friendsTimelineGeneration,
+                               agentActivity: chat.kind == .agent ? chat.time : nil)) {
+            guard isActiveChat, scenePhase == .active else { return }
             await refreshTimeline()
             if !Task.isCancelled { store.startFriendsText(in: chat) }
             while !Task.isCancelled {
@@ -489,23 +498,49 @@ struct RoomChatView: View {
     }
 
     private func timeline(scroll: ScrollViewProxy, tailID: String?, loadingOlder: Bool,
-                          pendingText: [RoomStore.PendingFriendsText]) -> some View {
-        LazyVStack(spacing: 10) {
+                          rows: [TimelineRow]) -> some View {
+        let firstPendingID = rows.first { $0.pending != nil }?.pending?.id
+        return LazyVStack(spacing: 10) {
             if let context = historyContext { olderHistoryControl(context, loading: loadingOlder) }
-            if messages.isEmpty && pending.isEmpty && pendingText.isEmpty {
+            if rows.isEmpty && pending.isEmpty {
                 emptyChat
             }
-            ForEach(timedMessages, id: \.message.id) { entry in
+            ForEach(rows) { entry in
                 VStack(spacing: 5) {
                     if let date = entry.message.time,
                        RoomChatTimeGrouping.startsGroup(at: date, after: entry.previousTime, calendar: calendar) {
                         RoomChatTimeDivider(date: date, previous: entry.previousTime)
                     }
-                    messageRow(entry.message, previous: entry.previous, scroll: scroll)
+                    if let send = entry.pending {
+                        pendingTextBubble(send, row: entry.message,
+                                          isFirst: send.id == firstPendingID,
+                                          scroll: scroll)
+                    } else if entry.waitingForAgentReceipt {
+                        Text(entry.message.text)
+                            .padding(10)
+                            .background(RoomTheme.accent.opacity(0.12), in: .rect(cornerRadius: 16))
+                            .accessibilityIdentifier("room-message-" + entry.message.id)
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                        Text("Sending…")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                    } else {
+                        messageRow(entry.message, previous: entry.previous, scroll: scroll)
+                        if entry.message.id == tailID {
+                            Color.clear.frame(height: 1)
+                                .onScrollVisibilityChange(threshold: 0.5) { visible in
+                                    guard messages.last?.id == tailID else { return }
+                                    visibleTailID = visible ? tailID : nil
+                                }
+                                .id("timeline-read-" + entry.message.id)
+                                .accessibilityHidden(true)
+                        }
+                    }
                 }
-                .id(entry.message.id)
+                .id(entry.id)
                 .onScrollVisibilityChange(threshold: 0.001) { visible in
-                    guard chat.kind == .agent, !entry.message.isMine else { return }
+                    guard chat.kind == .agent, entry.pending == nil, !entry.waitingForAgentReceipt, !entry.message.isMine else { return }
                     if visible { visibleAgentReplies.insert(entry.message.id) }
                     else { visibleAgentReplies.remove(entry.message.id) }
                 }
@@ -522,47 +557,54 @@ struct RoomChatView: View {
                 .accessibilityIdentifier("room-chat-approval-\(approval.id)")
             }
             Color.clear.frame(height: 1)
-                .onScrollVisibilityChange(threshold: 0.5) { visible in
-                    guard messages.last?.id == tailID else { return }
-                    visibleTailID = visible ? tailID : nil
-                }
-                .id("timeline-read-" + (tailID ?? "empty"))
-                .accessibilityHidden(true)
-            ForEach(pendingText) { item in
-                pendingTextBubble(item, isFirst: item.id == pendingText.first?.id, scroll: scroll)
-            }
-            Color.clear.frame(height: 1)
                 .onScrollVisibilityChange(threshold: 0.5) { nearBottom = $0 }
                 .id("timeline-bottom")
                 .accessibilityHidden(true)
         }
-        .scrollTargetLayout(isEnabled: chat.kind != .agent)
+        .scrollTargetLayout()
     }
 
-    private var timedMessages: [(message: RoomMessage, previous: RoomMessage?, previousTime: Date?)] {
+    private func timelineRows(pendingText: [RoomStore.PendingFriendsText]) -> [TimelineRow] {
         var previous: RoomMessage?
         var previousTime: Date?
-        return messages.map { message in
-            let entry = (message, previous, previousTime)
+        var rows = messages.map { message in
+            let entry = TimelineRow(message: message, previous: previous, previousTime: previousTime)
             previous = message
             if let date = message.time { previousTime = date }
             return entry
         }
+        if let preview = agentSendPreview, !rows.contains(where: { $0.id == preview.timelineID }) {
+            rows.append(TimelineRow(message: preview, previous: previous, previousTime: previousTime,
+                                    waitingForAgentReceipt: true))
+        }
+        if !pendingText.isEmpty {
+            let confirmed = Set(rows.map(\.id))
+            for pending in pendingText {
+                let item = pending.submission
+                let target = item.targetAgentID.map { id in
+                    groupDetail?.agents.first { $0.id == id }?.name ?? String(localized: "Group Agent")
+                }
+                let message = RoomMessage(id: pending.id, text: item.text, sender: store.session?.name ?? "",
+                                          isMine: true, time: item.createdAt, outgoingClientID: pending.id,
+                                          targetAgentName: target, replyTo: item.replyTo)
+                guard !confirmed.contains(message.timelineID) else { continue }
+                rows.append(TimelineRow(message: message, previous: previous, previousTime: previousTime, pending: pending))
+                previous = message
+                previousTime = item.createdAt
+            }
+        }
+        return rows
     }
 
-    private func pendingTextBubble(_ pending: RoomStore.PendingFriendsText, isFirst: Bool, scroll: ScrollViewProxy) -> some View {
+    private func pendingTextBubble(_ pending: RoomStore.PendingFriendsText, row: RoomMessage, isFirst: Bool,
+                                   scroll: ScrollViewProxy) -> some View {
         let item = pending.submission
         let quote = item.replyTo.flatMap { id in messages.first { $0.id == id } }
-        let target = item.targetAgentID.map { id in
-            groupDetail?.agents.first { $0.id == id }?.name ?? String(localized: "Group Agent")
-        }
-        let row = RoomMessage(id: pending.id, text: item.text, sender: store.session?.name ?? "",
-                              isMine: true, time: item.createdAt, targetAgentName: target, replyTo: item.replyTo)
         return VStack(alignment: .trailing, spacing: 4) {
             RoomMessageBubble(message: row, showsSender: false, quote: quote,
                               avatar: store.avatar(for: row, in: chat), senderKind: .person, store: store,
                               usesMarkdownBlocks: false, onJump: {
-                                  if let quote { scroll.scrollTo(quote.id, anchor: .center) }
+                                  if let quote { scroll.scrollTo(quote.timelineID, anchor: .center) }
                               }, onReply: nil, onCopy: { UIPasteboard.general.string = row.text },
                               onShare: nil, reactions: nil, onOpenPhoto: nil)
             if pending.isSending {
@@ -634,7 +676,7 @@ struct RoomChatView: View {
         do {
             try await store.loadOlderFriendsMessages(in: chat, context: request.context)
             if !Task.isCancelled, olderHistoryRequest == request, topVisibleMessageID == nil {
-                topVisibleMessageID = request.context.cursor
+                topVisibleMessageID = messages.first { $0.id == request.context.cursor }?.timelineID
             }
         } catch {
             if !Task.isCancelled, !(error is CancellationError), historyContext == request.context {
@@ -675,7 +717,7 @@ struct RoomChatView: View {
                 usesMarkdownBlocks: message.isAgent || (chat.kind == .agent && !message.isMine),
                 onJump: {
                     if let quote {
-                        withAnimation(reduceMotion ? nil : .snappy) { scroll.scrollTo(quote.id, anchor: .center) }
+                        withAnimation(reduceMotion ? nil : .snappy) { scroll.scrollTo(quote.timelineID, anchor: .center) }
                     }
                 }, onReply: canQuote(message) ? {
                     guard canQuote(message), messages.contains(where: { $0.id == message.id && $0.text == message.text }) else { return }
@@ -1107,11 +1149,16 @@ struct RoomChatView: View {
             }
             return
         }
+        guard let preview = store.prepareAgentMessage(chat: chat, text: outgoing) else { return }
         sending = true
+        agentSendPreview = preview
         let outgoingRevision = draftActions.editNumber()
+        let accountSession = store.accountSessionID
         Task {
-            let sent = await store.sendAgentMessage(chat: chat, text: outgoing)
+            let sent = await store.sendAgentMessage(chat: chat, text: outgoing, proposedID: preview.id)
+            guard store.accountSessionID == accountSession else { return }
             if sent, draft == outgoing, draftActions.editNumber() == outgoingRevision { draft = "" }
+            agentSendPreview = nil
             sending = false
         }
     }

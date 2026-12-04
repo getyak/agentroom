@@ -772,3 +772,26 @@ test('Web approval preview requires the separate owned Web chat opt-in', async t
   await writeFile(file, JSON.stringify({ ...webDecisions, allowApprovals: true }));
   assert.equal((await readMobileCompanionConfig(path)).allowWebApprovalDecisions, true);
 });
+
+test('an authorized workspace conversation exposes the rest of its history by cursor', async t => {
+  const f = await fixture(t);
+  await f.pair();
+  const thread = f.store.get('thread', f.visible.id);
+  const anchor = 'z'.repeat(128);
+  thread.messages = Array.from({ length: 103 }, (_, index) => ({
+    id: index === 3 ? anchor : 'history_' + index, contactId: 'self', role: 'user', text: 'Turn ' + index,
+    createdAt: new Date(1_800_000_000_000 + index).toISOString(),
+  }));
+  f.store.put('thread', thread);
+  const path = '/threads/' + f.visible.id;
+  const latest = await f.api(path);
+  assert.equal(latest.status, 200);
+  assert.equal(latest.value.thread.historyCursor, anchor);
+  const older = await f.api(path + '/history/' + latest.value.thread.historyCursor);
+  assert.equal(older.status, 200);
+  assert.deepEqual(older.value.thread.messages.map(message => message.id), ['history_0', 'history_1', 'history_2']);
+  assert.equal(older.value.thread.historyCursor, undefined);
+  assert.equal((await f.api(path + '/history/unknown')).status, 404);
+  assert.equal((await f.api(path + '/history/history_3', undefined, { unpaired: true })).status, 401);
+  assert.equal((await f.api('/threads/' + f.hidden.id + '/history/history_3')).status, 404);
+});

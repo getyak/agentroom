@@ -521,7 +521,7 @@ private struct RoomMatrixChatView: View {
                     .disabled(matrix.isLoadingEarlier)
                     .accessibilityIdentifier("room-matrix-load-earlier")
                 }
-                ForEach(Array(rows.enumerated()), id: \.element.id) { index, message in
+                ForEach(Array(rows.enumerated()), id: \.element.displayID) { index, message in
                     let focusRequest = pending.flatMap { $0.targetID == message.id ? $0 : nil }
                     let previous = index > 0 ? rows[index - 1].time : nil
                     VStack(spacing: 10) {
@@ -531,7 +531,7 @@ private struct RoomMatrixChatView: View {
                         }
                         messageRow(message, quote: replies.quote(for: message), timelineID: timelineID, scroll: scroll)
                     }
-                    .id(message.id)
+                    .id(message.displayID)
                     .task(id: focusRequest) {
                         // A lazy row may only be created after scrollTo. Already
                         // loaded rows run this task when the request changes.
@@ -681,7 +681,9 @@ private struct RoomMatrixChatView: View {
                       let timelineID = matrix.openTimelineID(roomID: room.id, owner: owner), rows.contains(message),
                       RoomMatrixReplyTargets(rows).quote(for: message) == quote else { return }
                 pendingQuoteFocus = RoomMatrixReplyJump(timelineID: timelineID, replyID: message.id, targetID: quote.eventID)
-                scroll.scrollTo(quote.eventID, anchor: .center)
+                if let target = rows.first(where: { $0.id == quote.eventID }) {
+                    scroll.scrollTo(target.displayID, anchor: .center)
+                }
             } label: {
                 VStack(alignment: .leading, spacing: 3) {
                     Label("Quoted message", systemImage: "arrowshape.turn.up.left")

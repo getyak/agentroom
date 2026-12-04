@@ -783,7 +783,8 @@ Paths below are relative to `/api/mobile/v1`.
 | POST | `/pair/request` | `{deviceName,clientId,sourceId?}` returns `{requestId,expiresAt,sourceId,sourceName}` and opens the source dialog |
 | POST | `/pair` | `{pairingCode,deviceName,clientId?,requestId?}` returns `{deviceToken,sourceId,sourceName}`. For short codes, `clientId` and `requestId` are required |
 | GET | `/state` | Returns `{sourceId,sourceName,explicitShareAudience?,liveActivityBinding?,textAttachments?,approvalConsentDigests?,agents,threads,approvals}` scoped to this source. The optional capability flags advertise email sharing, exact run binding, bounded text attachments and exact approval consent |
-| GET | `/threads/:id` | Returns the original allowed conversation with up to 100 recent text messages and optional `thread.trackedRuns` |
+| GET | `/threads/:id` | Returns the original allowed conversation with up to 100 recent text messages plus optional `thread.trackedRuns` and `thread.historyCursor` |
+| GET | `/threads/:id/history/:beforeMessageId` | Returns up to 100 earlier messages in the same authorized conversation with a cursor when more history precedes the page |
 | GET | `/threads/:id/runs/:runId` | Returns the current phase of one eligible run from the source's stored run record |
 | POST | `/threads/:id/runs/:runId/live-activity` | `{registrationId,bindSecret}` binds a Friends reservation to the exact active run and returns `{ok:true}`. Requires both the source binding capability and Friends Live Activity registration |
 | POST | `/agents/:id/open` | `{clientId}` opens the existing personal direct conversation or creates it through Messenger |

@@ -102,18 +102,36 @@ export class FriendGroups {
 
   list(code) {
     return this.db.prepare(`
-      SELECT g.id,g.title,g.owner,m.state FROM friend_group_members m JOIN friend_groups g ON g.id=m.group_id
+      SELECT g.id,g.title,g.owner,m.state,m.joined_after FROM friend_group_members m JOIN friend_groups g ON g.id=m.group_id
       WHERE m.code=? AND m.state IN ('invited','joined') ORDER BY g.created_at DESC,g.id DESC LIMIT 128
-    `).all(code).map(group => this.avatarSummary(group, group.state));
+    `).all(code).map(group => this.avatarSummary(group, group.state, code));
   }
 
   summary(group, membership) { return { id: group.id, title: group.title, owner: group.owner, membership }; }
 
-  avatarSummary(group, membership) {
+  historyScope(group, code) {
+    return digest(JSON.stringify([group.id, code, group.joined_after]));
+  }
+
+  avatarSummary(group, membership, code) {
     const summary = this.summary(group, membership);
     return membership === 'joined'
-      ? { ...summary, avatarMembers: this.members(group.id).map(({ code }) => code).sort() }
+      ? { ...summary, historyScope: this.historyScope(group, code), avatarMembers: this.members(group.id).map(({ code }) => code).sort() }
       : summary;
+  }
+
+  mobileInbox(code) {
+    const rows = this.db.prepare(`
+      SELECT member.group_id, message.id, substr(message.text, 1, 180) AS text, message.created_at
+      FROM friend_group_members member
+      JOIN friend_group_messages message ON message.seq = (
+        SELECT max(candidate.seq) FROM friend_group_messages candidate WHERE candidate.group_id=member.group_id
+          AND candidate.seq>member.joined_after AND (candidate.source_seq IS NULL OR candidate.source_seq>member.joined_after)
+      )
+      WHERE member.code=? AND member.state='joined'
+      ORDER BY message.seq DESC
+    `).all(code);
+    return rows.map(row => ({ groupId: row.group_id, id: row.id, text: row.text, createdAt: format(row.created_at) }));
   }
 
   unreadIds(code) {
@@ -344,8 +362,9 @@ export class FriendGroups {
       ...(row.job_state && { jobState: expired ? 'failed' : row.job_state }) };
   }
 
-  history(groupId, after, limit, through = Number.MAX_SAFE_INTEGER, outgoingFor) {
-    return this.db.prepare(`
+  history(groupId, after, limit, through = Number.MAX_SAFE_INTEGER, outgoingFor, start) {
+    const order = start === undefined ? 'DESC' : 'ASC';
+    const rows = this.db.prepare(`
       SELECT m.*,COALESCE(a.name,p.name) AS author_name,j.state AS job_state,j.claimed_at,
         target.recipients IS NOT NULL AS source_job,parent.id AS visible_reply_to
       FROM friend_group_messages m JOIN people p ON p.code=m.sender
@@ -354,8 +373,10 @@ export class FriendGroups {
       LEFT JOIN friend_group_agents target ON target.id=j.agent_id
       LEFT JOIN friend_group_messages parent ON parent.id=m.reply_to AND parent.group_id=m.group_id
         AND parent.seq>? AND (parent.source_seq IS NULL OR parent.source_seq>?)
-      WHERE m.group_id=? AND m.seq>? AND (m.source_seq IS NULL OR m.source_seq>?) AND m.seq<=? ORDER BY m.seq DESC LIMIT ?
-    `).all(after, after, groupId, after, after, through, limit).reverse().map(row => this.rowMessage(row, outgoingFor));
+      WHERE m.group_id=? AND m.seq>? AND (m.source_seq IS NULL OR m.source_seq>?) AND m.seq<=? AND m.seq>? ORDER BY m.seq ${order} LIMIT ?
+    `).all(after, after, groupId, after, after, through, start ?? after, limit);
+    if (start === undefined) rows.reverse();
+    return rows.map(row => this.rowMessage(row, outgoingFor));
   }
 
   messagePage(group, verified, through, outgoingFor) {
@@ -364,6 +385,16 @@ export class FriendGroups {
     if (hasMore) messages.shift();
     if (verified) this.directory.attachReactions('group', messages);
     return { messages, ...(hasMore && { historyCursor: messages[0].id }) };
+  }
+
+  mobileHistoryTail(code, groupId, afterMessageId) {
+    const group = this.joined(code, groupId);
+    const after = this.visibleMessage(group, afterMessageId);
+    if (!after) return { reset: true, historyScope: this.historyScope(group, code) };
+    const rows = this.history(group.id, group.joined_after, 51, undefined, code, after.seq);
+    const messages = rows.slice(0, 50);
+    this.directory.attachReactions('group', messages);
+    return { messages, more: rows.length > 50, historyScope: this.historyScope(group, code) };
   }
 
   olderMessages(code, groupId, beforeMessageId) {
@@ -390,7 +421,8 @@ export class FriendGroups {
           return [{ id, name, owner, access: 'source', canCall, ...(canCall && portrait) }];
         });
       const receiptsFor = verified && includeOutgoingReceipts ? code : undefined;
-      return { room: { ...this.summary(group, 'joined'), avatarMembers: people.map(({ code }) => code).sort() }, people, agents,
+      return { room: { ...this.summary(group, 'joined'), avatarMembers: people.map(({ code }) => code).sort(),
+        ...(verified && { historyScope: this.historyScope(group, code) }) }, people, agents,
         shareRecipients: verified ? this.shareRecipients(group.id, code) : null,
         ...this.messagePage(group, verified, undefined, receiptsFor),
         ...(verified && { shareAudience: shareAudience(group.id, members), dining: this.dining.group(group, code),

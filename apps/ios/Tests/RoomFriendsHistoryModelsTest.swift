@@ -54,6 +54,19 @@ struct RoomFriendsHistoryModelsTest {
         history.replaceLatest([row("12"), row("14"), row("15")], cursor: "12", generation: 7)
         precondition(history.messages.map(\.id) == ["12", "14", "15"] && history.cursor == "12")
 
+        let cached = RoomCachedTimeline(scope: "verified", messages: [row("1"), row("2")], olderCursor: nil)
+        var restored = RoomFriendsMessageHistory()
+        restored.restoreCache(cached)
+        precondition(restored.generation == nil && restored.messages == cached.messages)
+        precondition(!restored.bridge([row("2")], to: [row("4")], generation: 2))
+        precondition(restored.bridge([row("3")], to: [row("4"), row("5")], generation: 2))
+        precondition(restored.messages.map(\.id) == ["1", "2", "3", "4", "5"] && restored.cursor == nil)
+        var confirmed = row("server")
+        var pending = row("local")
+        confirmed.outgoingClientID = "same-id"
+        pending.outgoingClientID = "SAME-ID"
+        precondition(confirmed.timelineID == pending.timelineID)
+
         verifyMessageTimeGroups()
         verifyPaginationSurvivesUnrelatedRefresh()
         verifyGroupAccessAfterDenial()

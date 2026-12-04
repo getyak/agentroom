@@ -86,7 +86,7 @@ struct RoomOwnedTextAttachment: Equatable, Sendable {
     }
 }
 
-struct RoomOwnedTextAttachmentSummary: Decodable, Hashable, Sendable {
+struct RoomOwnedTextAttachmentSummary: Codable, Hashable, Sendable {
     let name: String
     let byteSize: Int
 

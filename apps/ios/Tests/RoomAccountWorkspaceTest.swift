@@ -20,6 +20,23 @@ struct RoomAccountWorkspaceTest {
         precondition(open.fields == ["operation": "open", "clientId": "open-receipt"])
         let send = RoomAccountWorkspaceCommand.send(threadID: "thread", clientID: "send-receipt", text: "hello")
         precondition(send.fields == ["operation": "send", "clientId": "send-receipt", "threadId": "thread", "text": "hello"])
+        let history = RoomAccountWorkspaceCommand.history(threadID: "thread", before: "anchor", clientID: "history-receipt")
+        precondition(history.fields == ["operation": "history", "clientId": "history-receipt",
+                                        "threadId": "thread", "beforeMessageId": "anchor"])
+        let previous = try JSONDecoder().decode(SourceState.self, from: Data("""
+        {"sourceId":"mac","sourceName":"Mac","agents":[],"approvals":[],"threads":[
+          {"id":"keep","agentId":"a","title":"Keep"},
+          {"id":"remove","agentId":"a","title":"Remove"},
+          {"id":"move","agentId":"a","title":"Move"}
+        ]}
+        """.utf8))
+        let current = try JSONDecoder().decode(SourceState.self, from: Data("""
+        {"sourceId":"mac","sourceName":"Mac","agents":[],"approvals":[],"threads":[
+          {"id":"keep","agentId":"a","title":"Updated title"},
+          {"id":"move","agentId":"b","title":"Move"}
+        ]}
+        """.utf8))
+        precondition(previous.removedHistory(comparedWith: current) == ["remove", "move"])
         let response = try JSONDecoder().decode(RoomAccountWorkspaceResult.self, from: Data("""
         {"state":"complete","thread":{"id":"thread","agentId":"agent","title":"Original conversation","messages":[]}}
         """.utf8))
