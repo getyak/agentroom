@@ -64,6 +64,7 @@ extension View {
 enum RoomDirectoryMetrics {
     static let portraitSize: CGFloat = 42
     static let pinnedPortraitSize: CGFloat = 48
+    static let rowHeight: CGFloat = 56
 }
 
 enum RoomDirectoryPresence: String {
@@ -110,7 +111,7 @@ struct RoomDirectoryRowLayout<Avatar: View, Details: View>: View {
             details.frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.vertical, 7)
-        .frame(minHeight: 56)
+        .frame(minHeight: RoomDirectoryMetrics.rowHeight)
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
     }

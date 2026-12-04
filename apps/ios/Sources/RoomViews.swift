@@ -523,8 +523,11 @@ private struct RoomChatList: View {
                     Button {
                         Task { await store.loadMoreReceivedChats() }
                     } label: {
-                        if store.loadingMoreReceivedChats { ProgressView() }
-                        else { RoomDirectoryActionLabel(title: "More shared chats", symbol: "arrow.down") }
+                        if store.loadingMoreReceivedChats {
+                            ProgressView().frame(minHeight: RoomDirectoryMetrics.rowHeight)
+                        } else {
+                            RoomDirectoryActionLabel(title: "More shared chats", symbol: "arrow.down")
+                        }
                     }
                     .disabled(store.loadingMoreReceivedChats)
                     .roomDirectoryListRow()
