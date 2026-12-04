@@ -510,8 +510,10 @@ try {
   await expect(creator.getByTestId('im-agent-sharing').getByTestId('agent-card-name')).toHaveText(workspaceAgent.name);
   await expect(creator.getByTestId('im-agent-sharing').getByTestId('agent-share-description')).toHaveText(workspaceAgent.description);
   await creator.getByTestId('im-agent-share-duration').selectOption('1d');
+  const sharedDescription = '适合规划两天以内的周末旅行。';
   const firstStarter = '帮我生成一份周末行程。';
   const welcome = '带上你的周末想法，我们一起排路线。';
+  await creator.getByTestId('im-agent-share-description').fill(sharedDescription);
   await creator.getByTestId('im-agent-share-welcome').fill(welcome);
   await creator.getByTestId('im-agent-share-starter-0').fill(firstStarter);
   await creator.getByTestId('im-agent-share-starter-1').fill(firstStarter);
@@ -522,8 +524,10 @@ try {
   await creator.getByTestId('im-agent-share-motion-avatar').selectOption('float');
   await creator.getByTestId('im-agent-share-motion-cue').selectOption('glow');
   await creator.getByTestId('im-agent-share-preview').click();
+  await expect(creator.getByTestId('agent-card-preview-description')).toHaveText(sharedDescription);
   await expect(creator.getByTestId('agent-share-welcome')).toHaveText(welcome);
   await creator.getByTestId('im-agent-share-replay').click();
+  if (evidence) await creator.getByTestId('personal-modal').screenshot({ path: join(evidence, 'owner-share-preview.png') });
   await creator.getByTestId('im-agent-share-preview').click();
   await creator.getByTestId('im-agent-share-advanced').click();
 
@@ -570,7 +574,7 @@ try {
   await freshGuest.getByTestId('agent-share-profile-open').click();
   if (realCodex) await expect(freshGuest.getByTestId('agent-shared-model')).toBeVisible();
   else await expect(freshGuest.getByTestId('agent-shared-model')).toContainText('synthetic-model');
-  await expect(freshGuest.getByTestId('agent-shared-profile').getByTestId('agent-share-description')).toHaveText('在这里讨论你的周末路线。');
+  await expect(freshGuest.getByTestId('agent-shared-profile').getByTestId('agent-share-description')).toHaveText(sharedDescription);
   await expect(freshGuest.getByTestId('agent-shared-profile').getByTestId('im-avatar-image')).toHaveAttribute('src', ownerPortrait);
   if (evidence) await freshGuest.getByTestId('agent-shared-profile').screenshot({ path: join(evidence, 'visitor-agent-profile.png') });
   await freshGuest.getByTestId('personal-modal-close').click();

@@ -3,7 +3,15 @@
   gap: 8px;
   min-width: 0;
 }
-.share-onboarding-editor input { display: block; width: 100%; margin-top: 6px; }
+.im-agent-sharing-form fieldset.share-onboarding-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.im-agent-sharing-form .share-onboarding-editor label.friends-field { display: grid; align-items: start; cursor: auto; }
+.share-onboarding-editor :is(input, textarea) { display: block; width: 100%; box-sizing: border-box; }
+.share-onboarding-editor textarea { min-height: 56px; resize: vertical; }
+.share-onboarding-editor .friends-muted { margin: 0; }
 .share-onboarding-guide { text-align: start; width: 100%; }
 .share-onboarding-guide .share-onboarding-welcome { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
 .share-onboarding-guide strong { font-size: .85rem; }
