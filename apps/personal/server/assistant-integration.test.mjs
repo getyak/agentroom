@@ -2,7 +2,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createPersonalServer } from './index.mjs';
@@ -15,7 +15,7 @@ async function host(run) {
  const manager = { version: '1.0.0', busy: false, calls: [], snapshot: async () => ({ checkedAt: new Date().toISOString(), source: { status: 'fresh', checkedAt: new Date().toISOString() }, entries: [{...entry,installed:manager.installed!==false}], operations: [] }), launch: async () => manager.installed===false?null:launch(manager.version, manager.mode), close: async () => {}, hasPendingOperations: () => manager.busy,
   start: async body => { manager.calls.push(body); if(body.expectedVersion!=='2.0.0')throw new AssistantManagerError(409,'version_changed','版本已变化'); return { id: 'op_fixture', ...body, state: 'queued', version: body.expectedVersion }; } };
  try {
-  server = await createPersonalServer({ dataDir, autoGroupNetwork: false, sharingAddresses: () => ['127.0.0.1'], sharingPort: 0,
+  server = await createPersonalServer({ dataDir, localExecutionProjects: true, autoGroupNetwork: false, sharingAddresses: () => ['127.0.0.1'], sharingPort: 0,
    discoverLocalAgents: async () => ({ agents: [] }), assistantManager: manager, onChange: () => events.emit('change') });
   await server.listen();
   const api = async (path, body) => { const response = await fetch(`http://127.0.0.1:${server.address().port}/api${path}`, { method: body === undefined ? 'GET' : 'POST', headers: { 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }); return { status: response.status, body: await response.json() }; };
@@ -115,4 +115,40 @@ test('a removed ACP executable becomes unavailable without deleting its identity
  const contacts=await api('/contacts'),saved=contacts.body.contacts.find(c=>c.id===contact.id);
  assert.equal(saved.availability,'not_installed');assert.equal(saved.name,'我的伙伴');assert.equal(saved.instructions,'保留角色说明');assert.equal(saved.added,true);
  assert.equal(server.store.require('thread',created.body.id).memberIds.includes(contact.id),true);
+}));
+
+test('managed ACP starts in the selected directory and resumes only within the same project', () => host(async ({ server, manager, api, until }) => {
+  manager.mode = 'acpx-persistent-chat';
+  await api('/contacts');
+  await api('/contacts/local', { agentIds: ['acp_synthetic'], clientId: 'acp-project-adopt' });
+  const created = await api('/chats', { kind: 'direct', memberIds: ['agent_acp_synthetic'], clientId: 'acp-project-chat' });
+  assert.equal(created.status, 201);
+  const path = `/threads/${created.body.id}`;
+  const firstRoot = join(server.store.dataDir, 'synthetic-project-one');
+  const secondRoot = join(server.store.dataDir, 'synthetic-project-two');
+  await Promise.all([mkdir(firstRoot), mkdir(secondRoot)]);
+  const first = await server.registerExecutionProject(firstRoot);
+  const second = await server.registerExecutionProject(secondRoot);
+  const select = async project => {
+    const reply = await api(`${path}/working-directory`, { selection: project.id, clientId: `acp-project-select-${project.id}` });
+    assert.equal(reply.status, 200);
+  };
+  const send = async (project, count) => {
+    const accepted = await api(`${path}/messages`, { text: `Synthetic message ${count}`, workingProjectId: project.id, clientId: `acp-project-send-${count}` });
+    assert.equal(accepted.status, 200);
+    const runId = accepted.body.runs.at(-1).id;
+    const run = () => server.store.require('thread', created.body.id).runs.find(item => item.id === runId);
+    await until(() => !['queued', 'running', 'verifying'].includes(run().status));
+    assert.equal(run().status, 'completed', run().error);
+    return JSON.parse(await readFile(join(project.root, 'fixture-session.json'), 'utf8'));
+  };
+  await select(first);
+  const begun = await send(first, 1);
+  assert.equal(begun.turns, 1);
+  const resumed = await send(first, 2);
+  assert.deepEqual(resumed, { id: begun.id, turns: 2 });
+  await select(second);
+  const switched = await send(second, 3);
+  assert.equal(switched.turns, 1);
+  assert.notEqual(switched.id, begun.id);
 }));

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { pendingChatRow, readChatSend, saveChatSend } from "../src/chat-outbox.ts";
+import { rejectWorkingDirectory, retryWorkingDirectory } from "../src/conversation-state.ts";
+
 
 function storage() {
   const values = new Map();
@@ -31,4 +33,20 @@ test("an outgoing timeline preview reconciles by receipt even when two messages 
   const history = [{ id: "prior", text: "hello", outgoingClientId: "other-request" }];
   assert.equal(pendingChatRow(history, send)?.text, "hello");
   assert.equal(pendingChatRow([...history, { id: "canonical", outgoingClientId: send.clientId }], send), undefined);
+});
+
+test('a rejected directory can be confirmed again without losing a newer draft or the original file', () => {
+  const draft = { text: 'new draft', attachments: [], revision: 7, pending: {
+    revision: 6, body: { clientId: 'old-send', text: 'first message', attachments: [{ mediaId: 'fixture-image' }], workingProjectId: 'old-project' },
+  } };
+  const rejected = rejectWorkingDirectory(draft, 'old-send');
+  assert.equal(rejected.text, 'new draft');
+  assert.equal(rejected.revision, 7);
+  assert.equal(rejected.pending.workingDirectoryRejected, true);
+  assert.deepEqual(rejected.pending.body, draft.pending.body);
+  const retried = retryWorkingDirectory(rejected.pending, null, 'new-send');
+  assert.deepEqual(retried.body, { ...draft.pending.body, clientId: 'new-send', workingProjectId: null });
+  assert.equal(retried.workingDirectoryRejected, undefined);
+  assert.equal(retryWorkingDirectory(draft.pending, null, 'different-send'), draft.pending);
+  assert.equal(rejectWorkingDirectory(draft, 'another-send'), draft);
 });

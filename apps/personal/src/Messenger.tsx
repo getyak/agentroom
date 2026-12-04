@@ -65,9 +65,10 @@ import { attachmentData, attachmentPath, ChatAttachmentContent } from "./ChatAtt
 import { matrixMediaLimit, readMatrixContactCard } from "./matrix-contract";
 import { DraftAttachments } from "./DraftAttachments";
 import { WorkspaceFilePicker } from "./WorkspaceFilePicker";
+import { isOwnerDirectChat, supportsWorkingDirectory, useWorkingDirectory, WorkingDirectoryPicker } from "./WorkingDirectoryPicker";
 import { ConversationList, ListToolbar, NavigationRail, type ConversationEntry } from "./MessengerNavigation";
 import { DesktopUpdateControl } from "./DesktopUpdateControl";
-import { emptyDraft, localPendingText, restoreDraft, settleCreatedDraft, type ConversationDraft as Draft } from "./conversation-state";
+import { emptyDraft, localPendingText, rejectWorkingDirectory, restoreDraft, retryWorkingDirectory, settleCreatedDraft, type ConversationDraft as Draft } from "./conversation-state";
 import { RichText } from "./Markdown";
 import { Avatar, availabilityText, ContactEditor, GroupEditor } from "./MessengerDialogs";
 import type { Approval, Artifact, Attachment, Bootstrap, Contact, Message, Run, Thread, ThreadSummary, WorkspaceArtifact } from "./types";
@@ -96,6 +97,9 @@ const savedDraft = (id: string) => {
   return draft;
 };
 const selectedId = () => new URL(location.href).searchParams.get("thread") || (location.hash.startsWith("#thr_") ? location.hash.slice(1) : null);
+const remoteTextFileLimit = 8 * 1024;
+const remoteTextMessageLimit = 16 * 1024;
+const remoteTextPayloadLimit = 24 * 1024;
 const errorText = (e: unknown) => e instanceof Error ? /fetch|network|timeout/i.test(`${e.name} ${e.message}`) ? "连接中断，内容已保留。重试会核对同一个请求。" : e.message : "暂时无法连接，请重试。";
 const workspaceConnectionFailed = (error: unknown) => !(error instanceof RequestError) ||
   error.code === "personal_runtime_unavailable" || error.code === "native_restore_failed";
@@ -307,6 +311,15 @@ function Messenger() {
   const profileContact = contacts.find(c => c.id === profileId);
   const ownerContact = contacts.find(c => c.id === "self");
   const directContact = thread?.kind === "direct" ? contacts.find(c => thread.memberIds?.includes(c.id) && c.id !== "self") : undefined;
+  const localChatId = screen === "chats" && !matrixRoomId && !matrixAgent && !agentActivityOpen && !ownedWorkspace ? selected : null;
+  const currentLocalChat = useRef(localChatId); currentLocalChat.current = localChatId;
+  const ownerDirectChat = Boolean(selected && thread?.id === selected && isOwnerDirectChat(thread));
+  const workingDirectoryPath = desktop?.chooseExecutionProject && localChatId && ownerDirectChat && supportsWorkingDirectory(directContact)
+    ? `/threads/${selected}/working-directory` : undefined;
+  const workingDirectory = useWorkingDirectory(workingDirectoryPath,
+    directContact?.binding?.type === "local" ? `${directContact.id}/${directContact.binding.localAgentId}` : undefined);
+  const workingProjectId = workingDirectory.state.status === "ready" ? workingDirectory.state.value.effectiveProject?.id ?? null : undefined;
+  const workingDirectoryPending = !workingDirectory.canSend || Boolean(desktop?.chooseExecutionProject && ownerDirectChat && !directContact);
   const pendingText = draft.pending?.localTextPreview === true ? localPendingText(draft.pending) : undefined;
   const confirmedText = Boolean(pendingText && Array.isArray(thread?.localTextSendClientIds) &&
     thread.localTextSendClientIds.includes(pendingText.clientId));
@@ -700,11 +713,24 @@ function Messenger() {
   };
   const attachmentUploads = useRef(new Set<string>());
   const [uploadingAttachments, setUploadingAttachments] = useState<string[]>([]);
-  const mediaEnabled = Boolean(thread?.kind && !thread.purpose);
+  const externalConnectionId = thread?.id === selected && directContact?.binding?.type === "connection" ? directContact.binding.connectionId : undefined;
+  const externalConnection = externalConnectionId ? data?.connections.find(connection => connection.id === externalConnectionId) : undefined;
+  const externalA2A = (externalConnection?.type ?? directContact?.connectionType) === "a2a";
+  const remoteProjectMaterials = Boolean(ownerDirectChat && externalConnectionId && externalA2A);
+  const externalMedia = directContact?.acceptsChatFiles ?? Boolean(externalA2A &&
+    !externalConnection?.nativeService && !externalConnection?.node && !directContact?.avatarService && directContact?.agentOrigin === "service");
+  const mediaEnabled = Boolean(thread?.id === selected && thread?.kind && !thread.purpose &&
+    (thread.kind !== "direct" || directContact) && (!externalConnectionId || externalMedia));
+  const attachmentLabel = externalConnectionId ? "添加项目资料" : mediaEnabled ? "添加图片或文件" : "添加文本资料";
   const send = async () => {
     const id = currentId.current;
-    if (!id || attachmentUploads.current.has(id) || sendingRef.current || !connected || (id !== "new" && !thread)) return;
+    if (!id || attachmentUploads.current.has(id) || sendingRef.current || !connected || workingDirectoryPending || (id !== "new" && thread?.id !== id)) return;
     const snapshot = draftRef.current;
+    const pending = snapshot.pending;
+    if (pending?.workingDirectoryRejected && workingProjectId === undefined) {
+      setError("请回到本机 Agent 会话确认工作目录，再重试待发消息。");
+      return;
+    }
     const text = accountDraft.enabled ? composerText : snapshot.text;
     const sendingView = viewEpoch.current;
     if (snapshot.recoveryError) { setError(snapshot.recoveryError); return; }
@@ -723,9 +749,12 @@ function Messenger() {
     }
     const task = id === "new" || !thread?.kind;
     const delivery = !snapshot.pending && accountDraft.enabled && text ? accountDraft.captureDelivery() : undefined;
-    const request: NonNullable<Draft["pending"]> = snapshot.pending || { body: task
+    const retried = pending?.workingDirectoryRejected && workingProjectId !== undefined
+      ? retryWorkingDirectory(pending, workingProjectId, key()) : undefined;
+    const request: NonNullable<Draft["pending"]> = retried || pending || { body: task
       ? { text, clientId: key(), attachments: snapshot.attachments.map(({ name, text }) => ({ name, text })), mode: snapshot.mode ?? (thread?.runs.at(-1)?.requestedMode || thread?.runs.at(-1)?.mode) ?? "local", connectionId: (snapshot.connectionId ?? thread?.runs.at(-1)?.connectionId) || undefined, memoryIds: data?.memories.map(m => m.id) || [] }
       : { text, attachments: snapshot.attachments.map(attachment => attachment.media ? { mediaId: attachment.media.id } : attachment), replyTo: snapshot.replyTo, memoryIds: data?.memories.map(m => m.id) || [], clientId: key(),
+        ...(workingProjectId !== undefined && { workingProjectId }),
         ...(workspaceContact && snapshot.workspaceFiles?.length ? { workspaceFiles: snapshot.workspaceFiles } : {}) }, revision: snapshot.revision,
       ...(id === "new" ? { create: true } : {}), ...(delivery?.receipt && { accountDraft: delivery.receipt }) };
     if (delivery?.receipt) {
@@ -733,6 +762,7 @@ function Messenger() {
     }
     const isLocalText = Boolean(localPendingText(request));
     let clearedDraftGeneration: number | undefined;
+    if (retried && !persistDraft(id, { ...snapshot, pending: retried }, true)) return;
     if (!snapshot.pending) {
       const queued = { ...snapshot, text: "", replyTo: undefined, attachments: [], workspaceFiles: undefined,
         pending: isLocalText ? { ...request, localTextPreview: true as const } : request };
@@ -768,15 +798,23 @@ function Messenger() {
       refreshSafely();
     } catch (e) {
       const rejected = e instanceof RequestError && e.status >= 400 && e.status < 500 && e.status !== 408 && e.code !== "idempotency_conflict";
+      const directoryRejected = rejected && e instanceof RequestError &&
+        ["working_directory_changed", "working_directory_unavailable"].includes(e.code);
       if (rejected) {
         if (syncedSubmission.current?.clientId === request.body.clientId) syncedSubmission.current = undefined;
         const current = currentId.current === id ? draftRef.current : savedDraft(id);
-        if (current.revision === request.revision && currentId.current === id && viewEpoch.current === sendingView && (!accountDraft.enabled || clearedDraftGeneration === accountDraft.captureDelivery().generation)) {
+        if (directoryRejected) {
+          const marked = rejectWorkingDirectory(current, request.body.clientId);
+          if (marked !== current) persistDraft(id, marked);
+        } else if (current.revision === request.revision && currentId.current === id && viewEpoch.current === sendingView && (!accountDraft.enabled || clearedDraftGeneration === accountDraft.captureDelivery().generation)) {
           if (accountDraft.enabled) accountDraft.edit(typeof request.body.text === "string" ? request.body.text : "");
           persistDraft(id, { ...snapshot, text: accountDraft.enabled ? "" : snapshot.text || String(request.body.text ?? ""), pending: undefined });
         }
       }
-      if (currentId.current === id && viewEpoch.current === sendingView) setError(errorText(e));
+      if (currentId.current === id && viewEpoch.current === sendingView) {
+        if (currentLocalChat.current === id && directoryRejected) workingDirectory.reload();
+        setError(errorText(e));
+      }
     }
     finally { sendingRef.current = false; setSendingScope(undefined); }
   };
@@ -834,18 +872,26 @@ function Messenger() {
       setError("");
       if (draftRef.current.attachments.length + selectedFiles.length > 5) throw new Error("每条消息最多附 5 份文件");
       const textFile = /\.(txt|md|markdown|csv|json|log|ya?ml|js|ts|tsx|jsx|py|html|css|xml)$/i;
-      if (selectedFiles.some(file => file.size > matrixMediaLimit || (!mediaEnabled && (file.size > 500000 || !textFile.test(file.name))))) {
-        throw new Error(mediaEnabled ? "每个附件最多 20 MiB" : "请选择 500 KB 以内的文本资料");
+      if (selectedFiles.some(file => file.size > matrixMediaLimit)) {
+        throw new Error(mediaEnabled ? "每个附件最多 20 MiB" : remoteProjectMaterials ? "每份文本资料最多 8 KiB" : "请选择 500 KB 以内的文本资料");
       }
+      if (!mediaEnabled && !remoteProjectMaterials && selectedFiles.some(file => file.size > 500000 || !textFile.test(file.name))) {
+        throw new Error("请选择 500 KB 以内的文本资料");
+      }
+      const textFileLimit = remoteProjectMaterials ? remoteTextFileLimit : 500000;
       for (const file of selectedFiles) {
-        if (textFile.test(file.name) && file.size <= 500000) {
-          const text = mediaEnabled
+        const textCandidate = textFile.test(file.name) || (remoteProjectMaterials && (!mediaEnabled || file.type.startsWith("text/")));
+        if (remoteProjectMaterials && !mediaEnabled && file.size > textFileLimit) throw new Error("每份文本资料最多 8 KiB");
+        if (textCandidate && file.size <= textFileLimit) {
+          const strictText = mediaEnabled || remoteProjectMaterials;
+          const text = strictText
             ? await file.arrayBuffer().then(bytes => new TextDecoder("utf-8", { fatal: true }).decode(bytes)).catch(() => "")
             : await file.text();
-          if ((text.trim() && !text.includes("\0")) || !mediaEnabled) {
+          if ((text.trim() && !text.includes("\0")) || !strictText) {
             added.push({ name: file.name, text, size: file.size });
             continue;
           }
+          if (!mediaEnabled) throw new Error("请选择非空的 UTF-8 文本文件");
         }
         const uploadId = crypto.randomUUID();
         const path = `/threads/${id}/attachments`;
@@ -861,7 +907,14 @@ function Messenger() {
       const attachments = [...current.attachments, ...added];
       const total = (binary: boolean) => attachments.filter(item => Boolean(item.media) === binary)
         .reduce((bytes, item) => bytes + (item.size ?? new TextEncoder().encode(item.text).length), 0);
-      if (total(false) > 1000000) throw new Error("文本资料合计最多 1 MB");
+      if (remoteProjectMaterials) {
+        const sources = attachments.filter(item => !item.media).map(({ name, text }) => ({ name: name.trim(), text }));
+        const encoder = new TextEncoder();
+        const sizes = sources.map(({ text }) => encoder.encode(text).length);
+        if (sizes.some(size => size > remoteTextFileLimit)) throw new Error("每份文本资料最多 8 KiB");
+        if (sizes.reduce((sum, size) => sum + size, 0) > remoteTextMessageLimit) throw new Error("每条消息的文本资料合计最多 16 KiB");
+        if (encoder.encode(JSON.stringify(sources)).length > remoteTextPayloadLimit) throw new Error("文本资料转换后超过 24 KiB，请缩小资料范围");
+      } else if (total(false) > 1000000) throw new Error("文本资料合计最多 1 MB");
       if (total(true) > matrixMediaLimit) throw new Error("二进制附件合计最多 20 MiB");
       persistDraft(id, { ...current, attachments, revision: current.revision + 1 });
     } catch (error) {
@@ -1566,7 +1619,7 @@ function Messenger() {
           {visiblePendingText && <ChatBubble incoming={false} label="待发消息" testId="im-message">
             <p className="im-pending-chat-text">{visiblePendingText.text}</p>
             <p className="im-message-notice" role="status" data-testid="im-pending-chat-send">
-              {sendingScope?.threadId === selected && sendingScope?.clientId === visiblePendingText.clientId ? "发送中" : "发送尚未确认"}
+              {sendingScope?.threadId === selected && sendingScope?.clientId === visiblePendingText.clientId ? "发送中" : draft.pending?.workingDirectoryRejected ? "工作目录已变化，待重新发送" : "发送尚未确认"}
             </p>
             {!sending && <button className="im-text-button" type="button" onClick={() => {
               persistDraft(selected, { ...draftRef.current, pending: undefined });
@@ -1599,10 +1652,10 @@ function Messenger() {
           <form onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); void addFiles(e.dataTransfer.files); }}
             onSubmit={e => { e.preventDefault(); void send(); }} data-testid="im-composer">
             <ChatComposer tools={<>
-              <label className="im-icon im-file-button" title={mediaEnabled ? "添加图片或文件" : "添加文本资料"}>
-                <Paperclip size={18} aria-hidden="true" /><input type="file" multiple
-                  accept={mediaEnabled ? undefined : ".txt,.md,.markdown,.csv,.json,.log,.yaml,.yml,.js,.ts,.tsx,.jsx,.py,.html,.css,.xml"}
-                  aria-label={mediaEnabled ? "添加图片或文件" : "添加文本资料"} data-testid="im-attach"
+              <label className={`im-icon im-file-button${externalConnectionId ? " im-project-attach" : ""}`} title={externalConnectionId && !mediaEnabled ? "添加项目资料（文本文件）" : attachmentLabel}>
+                <Paperclip size={18} aria-hidden="true" />{externalConnectionId && <span>{attachmentLabel}</span>}<input type="file" multiple
+                  accept={mediaEnabled || remoteProjectMaterials ? undefined : ".txt,.md,.markdown,.csv,.json,.log,.yaml,.yml,.js,.ts,.tsx,.jsx,.py,.html,.css,.xml"}
+                  aria-label={attachmentLabel} data-testid="im-attach"
                   onChange={e => { void addFiles(e.target.files); e.target.value = ""; }} />
               </label>
               {mediaEnabled && <VoiceRecording key={selected} testId="im-record"
@@ -1614,8 +1667,10 @@ function Messenger() {
                 onMouseDown={e => e.preventDefault()} onClick={openMentions}><AtSign size={18} aria-hidden="true" /></button>}
               <ComposerEmojiButton input={input} disabled={!connected || Boolean(draft.recoveryError)}
                 onChange={text => { setMentionCaretAtEnd(false); editDraft({ text }); }} />
-            </>} send={<ChatSendButton label={draft.pending ? "重试发送原消息" : "发送消息"} sending={sending}
-              disabled={sending || uploadingAttachments.includes(selected || "") || !connected || Boolean(draft.recoveryError) || (selected !== "new" && !thread) || (!draft.pending && !composerText.trim() && !draft.attachments.length)} />}>
+              {workingDirectoryPath && <WorkingDirectoryPicker key={workingDirectoryPath} directory={workingDirectory} thread
+                disabled={!connected || sending || Boolean(draft.pending && !draft.pending.workingDirectoryRejected)} />}
+            </>} send={<ChatSendButton label={draft.pending?.workingDirectoryRejected ? "按当前工作目录重试" : draft.pending ? "重试发送原消息" : "发送消息"} sending={sending}
+              disabled={sending || uploadingAttachments.includes(selected || "") || !connected || workingDirectoryPending || Boolean(draft.recoveryError) || (selected !== "new" && thread?.id !== selected) || (!draft.pending && !composerText.trim() && !draft.attachments.length)} />}>
               <textarea ref={input} rows={1} maxLength={30000} value={composerText}
                 onChange={e => { setManualMention(undefined); setMentionCaretAtEnd(e.target.selectionStart === e.target.value.length && e.target.selectionEnd === e.target.value.length); editDraft({ text: e.target.value }); }}
                 onSelect={e => setMentionCaretAtEnd(e.currentTarget.selectionStart === e.currentTarget.value.length && e.currentTarget.selectionEnd === e.currentTarget.value.length)}
@@ -1717,6 +1772,7 @@ function Messenger() {
       <AgentShareControls key={shareCard.id} contact={shareCard} openConfiguration={() => { setShareCardId(undefined); setProfileId(shareCard.id); setContactEditor(shareCard); }} />
     </Modal>}
     {profileContact && <AgentProfile key={profileContact.id} contact={profileContact} onClose={() => setProfileId(null)} onEdit={() => setContactEditor(profileContact)} onChanged={refresh}
+      onWorkingDirectoryChanged={workingDirectory.reload}
       onShare={canOpenAgentSharing(profileContact) ? () => openAgentSharing(profileContact.id) : undefined}
       onGroupShare={shareableFriendAgents.some(agent => agent.id === profileContact.id) ? () => shareAgent(profileContact.id) : undefined}
       pendingApprovals={actionableApprovals.filter(item => item.agentId === profileContact.id).length}

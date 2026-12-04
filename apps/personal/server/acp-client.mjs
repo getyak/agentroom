@@ -184,6 +184,7 @@ export async function executeACP(input) {
   if (typeof input.prompt !== 'string' || !input.prompt.trim() || Buffer.byteLength(input.prompt) > 2_000_000) throw failure('acp_protocol_error');
   const parts = new Map(); let anonymous = 0, lastMessage = null, permissionsDenied = 0;
   const emit = event => safeCall(input.onEvent, { type: 'progress', ...event });
+  await input.assertWorkspace?.();
   const process = new ACPProcess({ ...input, onUpdate: update => {
     if (update?.sessionUpdate === 'agent_message_chunk' && update.content?.type === 'text' && typeof update.content.text === 'string') {
       const id = update.messageId || lastMessage || `message-${anonymous++}`; lastMessage = id;
@@ -197,6 +198,7 @@ export async function executeACP(input) {
     const session = await process.request('session/new', { cwd: input.workspace, mcpServers: [] });
     if (typeof session?.sessionId !== 'string' || !session.sessionId || session.sessionId.length > 2000) throw failure('acp_protocol_error');
     process.sessionId = session.sessionId;
+    await input.assertWorkspace?.();
     input.assertDeviceAccess?.();
     const pending = process.request('session/prompt', { sessionId: session.sessionId, prompt: [{ type: 'text', text: input.prompt + localAttachmentContext(input.mediaFiles || []) }, ...acpAttachmentBlocks(input.mediaFiles || [], info.agentCapabilities?.promptCapabilities)] });
     emit({ phase: 'waiting' }); const result = await pending;

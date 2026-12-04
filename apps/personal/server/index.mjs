@@ -27,6 +27,7 @@ import { AgentOnboarding } from './agent-onboarding.mjs';
 import { WorkspaceGuide, guideContext } from './workspace-guide.mjs';
 import { Roomie } from './roomie.mjs';
 import { ProjectResources } from './project-resources.mjs';
+import { AgentExecutionProjects } from './agent-execution-projects.mjs';
 import { CreationService } from './creation-service.mjs';
 import { ArtifactAPI } from './artifact-api.mjs';
 import { AgentScheduler } from './agent-scheduler.mjs';
@@ -153,7 +154,7 @@ function connectionView(connection) {
 
 export async function createPersonalServer(options = {}) {
   const build = { ref: String(options.buildRef || process.env.PERSONAL_BUILD_REF || 'development').slice(0, 200), serverFiles: {} };
-  for (const filename of ['index.mjs', 'acp-client.mjs', 'acp-runtime.mjs', 'acp-launch.mjs', 'integration-sdks.mjs', 'a2a-transport.mjs', 'mcp-sdk.mjs', 'assistant-inventory.mjs', 'assistant-manager.mjs', 'assistant-install.mjs', 'roomie.mjs', 'roomie-executor.mjs', 'roomie-context.mjs', 'agent-binding-identity.mjs', 'project-resources.mjs', 'playrooms.mjs', 'group-sharing.mjs', 'group-tools.mjs', 'group-artifacts.mjs', 'play-executor.mjs', 'play-network.mjs', 'runtime.mjs', 'im-participation.mjs', 'store.mjs', 'vault.mjs', 'local-agents.mjs', 'integrations.mjs', 'messenger.mjs', 'contact-names.mjs', 'unread.mjs', 'group-avatar.mjs', 'agent-profiles.mjs', 'agent-info.mjs', 'agent-onboarding.mjs', 'agent-scheduler.mjs', 'host-discovery.mjs', 'tool-sessions.mjs', 'agentroom-tool-proxy.mjs', 'agentroom-pi-tools.mjs', 'artifact-store.mjs', 'artifact-tools.mjs', 'creation-service.mjs', 'collaboration-runtime.mjs', 'artifact-api.mjs', 'provider-approvals.mjs', 'native-services.mjs', 'remote-nodes.mjs', 'desktop-sharing.mjs', 'peer-avatars.mjs', 'device-network.mjs', 'mcp-access.mjs', 'nango.mjs']) {
+  for (const filename of ['index.mjs', 'acp-client.mjs', 'acp-runtime.mjs', 'acp-launch.mjs', 'integration-sdks.mjs', 'a2a-transport.mjs', 'mcp-sdk.mjs', 'assistant-inventory.mjs', 'assistant-manager.mjs', 'assistant-install.mjs', 'roomie.mjs', 'roomie-executor.mjs', 'roomie-context.mjs', 'agent-binding-identity.mjs', 'project-resources.mjs', 'agent-execution-projects.mjs', 'playrooms.mjs', 'group-sharing.mjs', 'group-tools.mjs', 'group-artifacts.mjs', 'play-executor.mjs', 'play-network.mjs', 'runtime.mjs', 'im-participation.mjs', 'store.mjs', 'vault.mjs', 'local-agents.mjs', 'integrations.mjs', 'messenger.mjs', 'contact-names.mjs', 'unread.mjs', 'group-avatar.mjs', 'agent-profiles.mjs', 'agent-info.mjs', 'agent-onboarding.mjs', 'agent-scheduler.mjs', 'host-discovery.mjs', 'tool-sessions.mjs', 'agentroom-tool-proxy.mjs', 'agentroom-pi-tools.mjs', 'artifact-store.mjs', 'artifact-tools.mjs', 'creation-service.mjs', 'collaboration-runtime.mjs', 'artifact-api.mjs', 'provider-approvals.mjs', 'native-services.mjs', 'remote-nodes.mjs', 'desktop-sharing.mjs', 'peer-avatars.mjs', 'device-network.mjs', 'mcp-access.mjs', 'nango.mjs']) {
     build.serverFiles[filename] = digest(await readFile(new URL(filename, import.meta.url), 'utf8'));
   }
   try { build.uiEntrySha256 = digest(await readFile(join(options.staticDir || join(appDir, 'dist'), 'index.html'), 'utf8')); }
@@ -255,9 +256,12 @@ export async function createPersonalServer(options = {}) {
   onboarding.recover();
   const roomie = new Roomie(store, messenger, { bindingIdentity: options.roomieBindingIdentity, execute: options.executeLocalAgent, deps: localAgentDeps, notify });
   const projects = new ProjectResources(store, { deps: localAgentDeps, bindingIdentity: options.roomieBindingIdentity });
+  const executionProjects = new AgentExecutionProjects(store, projects, options.localExecutionProjects === true);
+  projects.options.executionProjects = executionProjects;
   roomie.recover();
   const worker = new PersonalWorker(store, { ...options, localAgentDeps, executeOnboarding: (thread, run, signal) => thread.roomieJobId ? roomie.execute(thread, run, signal) : onboarding.execute(thread, run, signal) }, notify);
   worker.options.agentWorkspaces = messenger.workspaces;
+  worker.options.executionProjects = executionProjects;
   const assertSharedAgentRun = (thread, run) => {
     if (worker.options.assertDeviceRun(thread, run) !== 'shared') throw new APIError(403, 'shared_agent_revoked', '这次 Agent 共享授权已撤销');
   };
@@ -461,13 +465,13 @@ export async function createPersonalServer(options = {}) {
     switchPrepared = false; scheduler.closed = false; scheduler.start(options.schedulerTickMs ?? 30_000);
     if (federatedAgentHost) { federatedAgentHost.suspended = false; federatedAgentHost.authorityChanged(); }
   };
-  const appendChatMessage = (thread, body) => {
+  const appendChatMessage = (thread, body, acceptedOptions) => {
     const threadId = thread.id;
     const binary = Array.isArray(body.attachments) && body.attachments.some(item => item && Object.hasOwn(item, 'mediaId'));
     if (binary && (thread.purpose || playrooms.current(threadId)?.state === 'published')) {
       throw new APIError(409, 'attachment_chat_scope', '这段会话仅接受文本资料');
     }
-    const result = messenger.appendMessage(thread, body, input => validateInput(store, input, threadId));
+    const result = messenger.appendMessage(thread, body, input => validateInput(store, input, threadId), 'self', acceptedOptions);
     if (binary) bindChatAttachments(store, threadId, result.messages.findLast(message => message.role === 'user'));
     return result;
   };
@@ -887,6 +891,18 @@ export async function createPersonalServer(options = {}) {
         try { return json(response, 200, await agentInfoRequests.get(contactId)); }
         finally { agentInfoRequests.delete(contactId); notify(); }
       }
+      if ((method === 'GET' || method === 'POST') &&
+          (match = path.match(/^\/api\/(contacts|threads)\/([A-Za-z0-9_-]+)\/working-directory$/))) {
+        const [, scope, id] = match;
+        if (method === 'GET') return json(response, 200, executionProjects.preference(scope, id));
+        const body = await readJSON(request);
+        if (!Object.hasOwn(body, 'selection') || Object.keys(body).some(key => !['selection', 'clientId'].includes(key))) {
+          invalid('请选择已登记的项目目录或默认选项');
+        }
+        const result = store.idempotent(path, body.clientId, body, () => executionProjects.preference(scope, id, body));
+        notify(scope === 'threads' ? { threadId: id } : {});
+        return json(response, 200, result);
+      }
       if (method === 'GET' && path === '/api/roomie') return json(response, 200, roomie.snapshot(await localAgents()));
       if (method === 'POST' && ['/api/roomie/projects', '/api/roomie/links'].includes(path)) {
         const body = await readJSON(request), project = path.endsWith('/projects');
@@ -1163,7 +1179,10 @@ export async function createPersonalServer(options = {}) {
         const result = store.idempotent(`threads:${threadId}:messages`, body.clientId, body, () => {
           const thread = store.require('thread', threadId);
           const originalLength = thread.messages.length;
-          if (thread.kind) return recordChatSend(appendChatMessage(thread, body), originalLength, body.clientId);
+          if (thread.kind) {
+            const workingProject = Object.hasOwn(body, 'workingProjectId') ? executionProjects.accept(thread, body.workingProjectId) : null;
+            return recordChatSend(appendChatMessage(thread, body, { workingProject }), originalLength, body.clientId);
+          }
           const input = acceptedLocalInput(body, detected);
           store.appendRun(thread, input);
           return recordChatSend(store.put('thread', thread), originalLength, body.clientId);
@@ -1241,7 +1260,7 @@ export async function createPersonalServer(options = {}) {
               if (run.status === 'unknown' || ['sending', 'delivered', 'unknown'].includes(run.deliveryState)) throw new APIError(409, 'unknown_execution', '上次执行结果未知，不能重复提交；请先人工核查');
               const message = thread.messages.find((item) => item.id === run.messageId);
               const retry = store.appendRun(thread, { ...message, mode: run.mode, localAgentId: run.localAgentId || 'codex', connectionId: run.connectionId, action: run.action, memoryIds: run.memoryIds, reuseMessageId: message.id,
-                executionSnapshot: run.executionSnapshot, contactId: run.contactId, contactSnapshot: run.contactSnapshot, participantSnapshot: run.participantSnapshot, conversationSnapshot: run.conversationSnapshot,
+                executionSnapshot: run.executionSnapshot, workingProject: run.workingProject, contactId: run.contactId, contactSnapshot: run.contactSnapshot, participantSnapshot: run.participantSnapshot, conversationSnapshot: run.conversationSnapshot,
                 visibleAfterMessageId: run.visibleAfterMessageId, responsePolicy: run.responsePolicy, imPolicy: run.imPolicy, participantMemberships: run.participantMemberships, connectionIdentityId: run.id });
               messenger.workspaces.copySnapshot(thread, run, retry);
             }
@@ -1373,6 +1392,14 @@ export async function createPersonalServer(options = {}) {
       if (connection?.origin === discoveryMatrix?.origin && connection?.userId === discoveryMatrix?.userId) return;
       discoveryMatrix = connection;
       publishWorkspaceDiscovery();
+    },
+    registerExecutionProject: async (path, assertAccountCurrent = () => {}) => {
+      const project = await executionProjects.register(path, () => {
+        if (switchPrepared || shuttingDown) throw new APIError(409, 'workspace_switching', '工作区正在切换，请重新选择');
+        assertAccountCurrent();
+      });
+      notify();
+      return project;
     },
     managedMatrixAccount: () => ({ accountKey: friends.managedMatrixAccount() }),
     openManagedMatrix: deviceId => friends.openManagedMatrix(deviceId),

@@ -78,7 +78,7 @@ else if ((args[0] === 'login' || args[0] === 'auth') && args[1] === 'status') la
   }
 });
 else if (args[0] === '--help') {
-  setTimeout(() => write(mode === 'old-cli' ? '--print --output-format' : '--safe-mode --print --input-format --output-format --tools --strict-mcp-config --mcp-config --allowedTools --disallowedTools --permission-mode --disable-slash-commands --no-session-persistence --settings'), fixture.helpDelayMs || 0);
+  setTimeout(() => write(mode === 'old-cli' ? '--print --output-format' : '--safe-mode --print --input-format --output-format --tools --strict-mcp-config --mcp-config --allowedTools --disallowedTools --permission-mode --disable-slash-commands --no-session-persistence --settings --setting-sources'), fixture.helpDelayMs || 0);
 } else {
   let input = '';
   process.stdin.setEncoding('utf8'); process.stdin.on('data', chunk => input += chunk);
@@ -560,4 +560,32 @@ test('desktop requests only enable native shell when their grant allows tools', 
 test('provider model rejection is reported without disclosing the provider response', async t => {
   const f = await fixture(t, { mode: 'model-not-found' });
   await assert.rejects(f.execute('codex', { deviceAccess: 'tools' }), safeError('model_unavailable'));
+});
+
+test('Codex project execution disables project config and inventories MCP from the actual directory', async t => {
+  const f = await fixture(t, { mcpServers: [{ name: 'project-service', enabled: true }] });
+  await f.execute('codex', { workingProject: true,
+    toolSession: { endpoint: 'http://127.0.0.1:12345/s/abcdef', token: 'synthetic' } });
+  const cwd = await realpath(f.workspace);
+  const inventory = f.calls.find(call => call.args[0] === 'mcp');
+  const execution = f.calls.find(call => call.args[0] === 'exec');
+  const setting = `projects={${JSON.stringify(cwd)}={trust_level="untrusted"}}`;
+  assert.equal(inventory.options.cwd, cwd);
+  assert.ok(inventory.args.includes(setting));
+  assert.ok(execution.args.includes(setting));
+  assert.ok(inventory.args.includes('project_root_markers=[]'));
+  assert.ok(execution.args.includes('project_root_markers=[]'));
+  assert.ok(execution.args.includes('--ignore-rules'));
+  assert.ok(execution.args.includes('mcp_servers={"project-service"={enabled=false}}'));
+  assert.ok(execution.args.some((arg, index) => arg === '--disable' && execution.args[index + 1] === 'hooks'));
+});
+
+test('Claude project execution retains user settings and excludes repository settings', async t => {
+  const f = await fixture(t);
+  await f.execute('claude', { workingProject: true,
+    toolSession: { endpoint: 'http://127.0.0.1:12345/s/abcdef', token: 'synthetic', toolNames: ['project_read'] } });
+  const call = f.calls.find(item => item.args.includes('--print'));
+  assert.ok(call.args.some((arg, index) => arg === '--setting-sources' && call.args[index + 1] === 'user'));
+  assert.ok(call.args.includes('--strict-mcp-config'));
+  assert.ok(call.args.includes('{"disableAllHooks":true}'));
 });

@@ -350,19 +350,36 @@ test('remote direct chat followups send once per accepted message without approv
   const connection = (await f.api('/connections', { name: 'Synthetic Muse', type: 'a2a', url: `http://127.0.0.1:${server.address().port}/rpc` })).body;
   const contact = (await f.api('/contacts')).body.contacts.find(c => c.binding?.connectionId === connection.id);
   const chat = (await f.api('/chats', { kind: 'direct', memberIds: [contact.id], clientId: key() })).body;
-  const body = { text: 'Hello', clientId: key(), mode: 'local', action: { toolName: 'untrusted', arguments: {} } };
+  const material = { name: 'COMPOSE', text: 'current project material' };
+  const binary = { name: 'full-notes.txt', mimeType: 'text/plain', bytes: Buffer.from('complete synthetic document\n'.repeat(400)).toString('base64') };
+  const staged = await f.api(`/threads/${chat.id}/attachments`, { name: binary.name, mime: binary.mimeType, data: binary.bytes });
+  assert.equal(staged.status, 201);
+  const body = { text: 'Hello', clientId: key(), attachments: [material, { mediaId: staged.body.media.id }], mode: 'local', action: { toolName: 'untrusted', arguments: {} } };
   await f.api(`/threads/${chat.id}/messages`, body);
   const first = await f.wait(chat.id, x => ['completed', 'needs_input'].includes(x.runs[0]?.status));
   assert.equal(first.runs[0].status, 'completed');
   await f.api(`/threads/${chat.id}/messages`, body);
   assert.equal(submissions.length, 1);
   assert.equal(submissions[0].params.message.messageId, first.runs[0].id);
+  const submitted = JSON.parse(submissions[0].params.message.parts[0].text);
+  assert.deepEqual(submitted.sources, [material]);
+  assert.ok(!JSON.stringify(submitted.context).includes(material.text), 'the current file body is sent only once');
+  assert.deepEqual(submissions[0].params.message.parts[1], { kind: 'file', file: binary });
+  const historical = { id: 'old-import', name: 'legacy.log', text: 'old private file'.repeat(4_000) };
+  f.store.updateThread(chat.id, thread => { thread.messages[0].attachments.push(historical); });
   await f.api(`/threads/${chat.id}/messages`, { text: 'Follow up', clientId: key() });
   const done = await f.wait(chat.id, x => ['completed', 'needs_input'].includes(x.runs[1]?.status));
   assert.equal(done.runs[1].status, 'completed'); assert.equal(done.decisions.length, 0);
   assert.deepEqual(done.messages.filter(m => m.role === 'assistant').map(m => m.text), ['Synthetic reply 1', 'Synthetic reply 2']);
-  const context = JSON.parse(submissions[1].params.message.parts[0].text).context;
+  const { context, sources } = JSON.parse(submissions[1].params.message.parts[0].text);
   assert.deepEqual(context.messages.map(m => m.text), ['Hello', 'Synthetic reply 1', 'Follow up']);
+  assert.deepEqual(sources, []);
+  const references = context.messages[0].attachments;
+  assert.deepEqual(references.filter(reference => !reference.media).map(({ name, size }) => ({ name, size })), [material, historical]
+    .map(({ name, text }) => ({ name, size: Buffer.byteLength(text) })));
+  assert.deepEqual(references.find(reference => reference.media)?.media, { kind: 'file', mime: binary.mimeType, size: Buffer.from(binary.bytes, 'base64').length });
+  assert.equal(submissions[1].params.message.parts.length, 1);
+  assert.ok(!JSON.stringify(context).includes('old private file'));
   assert.equal(submissions.length, 2);
 });
 

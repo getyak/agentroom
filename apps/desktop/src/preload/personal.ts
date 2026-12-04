@@ -39,6 +39,7 @@ const api: AgentStudioPersonal = {
     return () => ipcRenderer.removeListener(PERSONAL_IPC.updateChanged, listener);
   },
   chooseProject: () => ipcRenderer.invoke(PERSONAL_IPC.chooseProject),
+  chooseExecutionProject: () => ipcRenderer.invoke(PERSONAL_IPC.chooseExecutionProject),
   testWorkspace: (action) => ipcRenderer.invoke(PERSONAL_IPC.testWorkspace, action),
   request: (input) => ipcRenderer.invoke(PERSONAL_IPC.request, input),
   matrix: (command) => ipcRenderer.invoke(MATRIX_IPC.action, command),

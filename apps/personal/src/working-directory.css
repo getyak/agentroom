@@ -1,0 +1,92 @@
+.im-working-directory-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 1px solid var(--im-line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--im-muted);
+  font-size: 12px;
+}
+
+.im-working-directory-trigger > :is(svg, span) { flex: none; }
+.im-working-directory-trigger strong {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--im-ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.im-working-directory-trigger:is(:hover, [aria-expanded="true"]):not(:disabled) {
+  background: var(--im-hover);
+  color: var(--im-blue);
+}
+
+.im-working-directory-default {
+  width: 100%;
+  min-height: 42px;
+  gap: 10px;
+  padding: 7px 11px;
+  font-size: 13px;
+}
+
+.im-working-directory-default strong { margin-left: auto; }
+
+.im-working-directory-popover {
+  z-index: 50;
+  display: grid;
+  gap: 3px;
+  width: min(335px, var(--radix-popover-content-available-width, calc(100vw - 20px)));
+  max-height: min(340px, var(--radix-popover-content-available-height, 50vh));
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 5px;
+  border: 1px solid var(--im-line);
+  border-radius: 10px;
+  background: var(--im-paper);
+  color: var(--im-ink);
+  box-shadow: 0 6px 20px rgb(25 41 49 / 14%);
+  font-size: 13px;
+}
+
+.im-working-directory-popover > button {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+
+.im-working-directory-popover > button:is(:hover, [aria-pressed="true"]):not(:disabled) { background: var(--im-hover); color: var(--im-blue); }
+.im-working-directory-popover > button:focus-visible { outline-offset: -2px; }
+.im-working-directory-popover > button > svg { flex: none; }
+.im-working-directory-popover :is(strong, small) { display: block; overflow-wrap: anywhere; }
+.im-working-directory-popover strong { font-weight: 600; }
+.im-working-directory-popover small { margin-top: 2px; color: var(--im-muted); }
+.im-working-directory-popover > p { padding: 7px 8px; overflow-wrap: anywhere; }
+
+.chat-composer .im-file-button.im-project-attach {
+  display: inline-flex;
+  gap: 6px;
+  width: auto;
+  padding: 0 7px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+@media (pointer: coarse) {
+  .im-working-directory-trigger, .im-working-directory-popover > button { min-height: 40px; }
+}

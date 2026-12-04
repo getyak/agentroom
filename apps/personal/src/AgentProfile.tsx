@@ -14,6 +14,8 @@ import { AgentToolAccess } from "./AgentToolAccess";
 import { AgentWorkspaceEditor, type WorkspaceFile } from "./AgentWorkspaceEditor";
 import { AgentSoul } from "./AgentSoul";
 import { AgentCardIdentity, ownedAgentCardPortrait } from "./SharedAgentProfile";
+import { desktopBridge } from "./native";
+import { supportsWorkingDirectory, useWorkingDirectory, WorkingDirectoryPicker } from "./WorkingDirectoryPicker";
 
 type Settings = { goal: AgentGoal; scheduler: AgentSchedule };
 const stateLabels: Record<AgentControl["state"], string> = {
@@ -28,11 +30,14 @@ const formatDate = (value: string, timeZone?: string) => {
   catch { return new Date(value).toLocaleString("zh-CN"); }
 };
 
-export function AgentProfile({ contact, onClose, onEdit, onChanged, onOpenThread, pendingApprovals, onApprovals, onShare, onGroupShare }: {
-  contact: Contact; onClose: () => void; onEdit: () => void; onChanged: () => Promise<void>; onOpenThread: (id: string) => void; pendingApprovals: number; onApprovals: () => void; onShare?: () => void; onGroupShare?: () => void;
+export function AgentProfile({ contact, onClose, onEdit, onChanged, onOpenThread, pendingApprovals, onApprovals, onShare, onGroupShare, onWorkingDirectoryChanged }: {
+  contact: Contact; onClose: () => void; onEdit: () => void; onChanged: () => Promise<void>; onOpenThread: (id: string) => void; pendingApprovals: number; onApprovals: () => void; onShare?: () => void; onGroupShare?: () => void; onWorkingDirectoryChanged?: () => void;
 }) {
   const description = contact.card?.description ?? contactDescription(contact);
   const workspace = contact.kind === "agent" && contact.binding?.type === "local" && !contact.systemRole && contact.added !== false;
+  const workingDirectoryPath = desktopBridge()?.chooseExecutionProject && supportsWorkingDirectory(contact) ? `/contacts/${contact.id}/working-directory` : undefined;
+  const workingDirectory = useWorkingDirectory(workingDirectoryPath,
+    contact.binding?.type === "local" ? contact.binding.localAgentId : undefined, onWorkingDirectoryChanged);
   const soulWorkspace = workspace || contact.systemRole === "guide";
   const [soulEditing, setSoulEditing] = useState(false);
   const [workspaceRevision, setWorkspaceRevision] = useState(0);
@@ -178,6 +183,7 @@ export function AgentProfile({ contact, onClose, onEdit, onChanged, onOpenThread
         {control && <section className="im-agent-section im-agent-history" data-testid="im-agent-history"><h3>最近运行</h3>{control.recentRuns.length ? control.recentRuns.map(run => <div className="im-agent-history-item" key={run.runId} data-testid={`im-agent-run-${run.runId}`}><div><span>{runLabels[run.status] || run.status}</span><time dateTime={run.createdAt}>{formatDate(run.createdAt)}</time>{run.error && <p>{run.error}</p>}</div><button type="button" className="im-text-button" data-testid={`im-agent-run-open-${run.runId}`} onClick={() => onOpenThread(run.threadId)}>查看对话<ChevronRight size={14} /></button></div>) : <p className="im-field-hint">还没有运行记录。</p>}</section>}
       </section>}
       <button type="button" className="im-agent-basic" data-testid="im-agent-basic" onClick={onEdit}><Settings2 size={17} /><span>基本设置<small>{contact.kind === "agent" ? `${contact.providerName || "助手"} · ${contact.execution?.model || "默认模型"}${contact.execution?.thinking ? ` · ${contact.execution.thinking}` : ""}` : "名称、简介与头像"}</small></span><ChevronRight size={16} /></button>
+      {workingDirectoryPath && <WorkingDirectoryPicker directory={workingDirectory} />}
       {workspace && <>
         <button type="button" className="im-agent-basic" data-testid="im-agent-workspace-open" aria-expanded={workspaceOpen}
           aria-controls="im-agent-workspace" onClick={() => setWorkspaceOpen(open => !open)}><FolderOpen size={17} aria-hidden="true" /><span>Agent 工作区<small>记忆、私有资料与自动化</small></span><ChevronRight size={16} /></button>

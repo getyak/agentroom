@@ -8,6 +8,7 @@ export type PersonalRequest = Parameters<PersonalDesktopBridge["request"]>[0];
 export type PersonalResponse = Awaited<ReturnType<PersonalDesktopBridge["request"]>>;
 export type PersonalChange = { threadId?: string; progressOnly?: boolean; agentCardInbox?: boolean; friendsAccountChanged?: boolean; agentCardPending?: boolean; previewCheck?: { workId: string; artifactId: string; revisionId: string } };
 export type PersonalSaveResult = Awaited<ReturnType<PersonalDesktopBridge["saveArtifact"]>>;
+export type ExecutionProjectChoice = Awaited<ReturnType<NonNullable<PersonalDesktopBridge["chooseExecutionProject"]>>>;
 
 export const PERSONAL_IPC = {
   info: "agentstudio:personal:info",
@@ -33,14 +34,17 @@ export const PERSONAL_IPC = {
   integration: "agentstudio:personal:integration",
   testWorkspace: "agentstudio:personal:test-workspace",
   chooseProject: "agentstudio:personal:choose-project",
+  chooseExecutionProject: "agentstudio:personal:choose-execution-project",
 } as const;
 
 const opaqueId = "[A-Za-z0-9_-]{1,160}";
 const chatAttachmentUpload = new RegExp(`^/api/threads/${opaqueId}/attachments$`);
 const chatAttachmentItem = new RegExp(`^/api/threads/${opaqueId}/attachments/[A-Za-z0-9_-]{16,100}$`);
+const executionProjectPreference = new RegExp(`^/api/(contacts|threads)/${opaqueId}/working-directory$`);
 const routes: Record<PersonalRequest["method"], RegExp[]> = {
   GET: [
     chatAttachmentItem,
+    executionProjectPreference,
     /^\/api\/friends$/,
     /^\/api\/assistants$/,
     /^\/api\/mcp\/access$/,
@@ -75,6 +79,7 @@ const routes: Record<PersonalRequest["method"], RegExp[]> = {
   ],
   POST: [
     chatAttachmentUpload,
+    executionProjectPreference,
     /^\/api\/friends$/,
     /^\/api\/friends\/(watch|group-codex|direct-image)$/,
     /^\/api\/assistants\/(refresh|install)$/,
