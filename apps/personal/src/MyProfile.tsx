@@ -93,7 +93,7 @@ export function MyProfile({ owner, agents, pending, matrix, matrixPending, start
   );
   return <Modal title="我" className="im-dialog im-my-dialog" onClose={onClose}>
     <div className="im-my-content" data-testid="im-me">
-      <Friends accountOnly shareProfile ownerName={owner.name === "你" ? "" : owner.name}
+      <Friends accountOnly shareProfile
         profileHome={{ owner, startSignIn, hasMatrix: Boolean(matrix), onAddFriend }}
         renderAgentList={props => matrixProfile && matrix
           ? renderAgentList({ publishedAgents: matrix.agents, otherAgents: matrix.agents?.filter(card => !agents.some(agent => agent.id === card.id)),

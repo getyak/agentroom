@@ -1,7 +1,7 @@
 import { AccountDraftConflict, useAccountConversationDraft } from "./account-conversation-draft";
 import type { ConversationRead, ConversationReadHead } from "./conversation-reading";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
-import { ArrowLeft, Check, ImagePlus, Link2, RefreshCw, UserPlus } from "lucide-react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
+import { ArrowLeft, Check, ContactRound, Hand, ImagePlus, Link2, RefreshCw, UserPlus } from "lucide-react";
 import { api, key, RequestError } from "./api";
 import { FriendMessageReactions, FriendRoom, FriendRooms, type FriendReaction, type FriendRoomSummary, type SourceAgent } from "./FriendsGroups";
 import { FriendReplyButton, FriendReplyPreview, FriendReplyQuote, jumpToFriendMessage, type FriendReplyTarget } from "./FriendReply";
@@ -197,8 +197,11 @@ type FriendChatMedia = {
   verifyAccess: (signal: AbortSignal) => Promise<boolean>;
 };
 
-function FriendChat({ profile, friend, social, revision, refreshCount, accountRefreshes, messageReactions, messageReplies, readPositions, onBack, handoff, media, contact, onConversationReady }: {
-  profile: Person; friend: Person; social: boolean; revision?: number; refreshCount: number;
+type WorkspaceFriendChat = { toolbar: ReactNode; onBack: () => void; covered: boolean };
+
+function FriendChat({ profile, friend, friendshipAt, workspace, social, revision, refreshCount, accountRefreshes, messageReactions, messageReplies, readPositions, onBack, handoff, media, contact, onConversationReady }: {
+  profile: Person; friend: Person; friendshipAt?: string; workspace?: WorkspaceFriendChat;
+  social: boolean; revision?: number; refreshCount: number;
   accountRefreshes?: boolean; messageReactions?: boolean; messageReplies?: boolean; readPositions?: boolean; onBack: () => void; handoff?: FriendChatDraft;
   media?: FriendChatMedia;
   onConversationReady?: (key: string) => void;
@@ -255,7 +258,8 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
       handoff.onDelivered?.();
     }
   }, [busy, handoff, head, messages, removePending, setDraft]);
-  useFriendReadPosition(readPositions && !contact?.hidden ? profile.code : undefined, { code: friend.code }, last?.id, list, refreshCount);
+  const visibleForReading = !contact?.hidden && !workspace?.covered;
+  useFriendReadPosition(readPositions && visibleForReading ? profile.code : undefined, { code: friend.code }, last?.id, list, refreshCount);
 
   useEffect(() => {
     active.current = true;
@@ -276,7 +280,7 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
       if (version === generation.current) {
         setAccessVerified(true);
         latest(result); setImageEligible(result.directImageEligible === true); setError("");
-        if (!contact?.hidden) onConversationReady?.(`direct/${friend.code}`);
+        if (visibleForReading) onConversationReady?.(`direct/${friend.code}`);
       }
     } catch (error) {
       if (version === generation.current) {
@@ -287,7 +291,7 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
         setError(errorText(error));
       }
     }
-  }, [actorCode, clear, clearAccess, contact?.hidden, friend.code, latest, onConversationReady, readPositions]);
+  }, [actorCode, clear, clearAccess, friend.code, latest, onConversationReady, readPositions, visibleForReading]);
 
   useEffect(() => {
     void refresh();
@@ -392,39 +396,63 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
     if (consumeAutomaticSend?.()) composerForm.current?.requestSubmit();
   }, [consumeAutomaticSend]);
 
-  return <section className="friends-chat" data-testid="friends-chat" hidden={contact?.hidden}>
-    <header className="friends-row"><button type="button" className="friends-button" onClick={onBack} disabled={busy} data-testid="friends-chat-back"><ArrowLeft size={16} />好友</button>
+  const acceptedTime = Date.parse(friendshipAt ?? "");
+  const welcomeInView = Number.isFinite(acceptedTime) &&
+    (!history.hasMore || acceptedTime >= Date.parse(messages[0]?.createdAt ?? ""));
+  const welcomeBefore = welcomeInView ? messages.findIndex(message => Date.parse(message.createdAt) >= acceptedTime) : -1;
+  const welcome = welcomeInView && <div className="friends-friendship-notice" data-testid="friends-friendship-notice">
+    <time dateTime={friendshipAt}>{new Date(acceptedTime).toLocaleString("zh-CN", {
+      year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit",
+    })}</time>
+    <span><Hand size={15} aria-hidden="true" />你们成为好友啦，打个招呼吧！</span>
+  </div>;
+  const openContact = () => { history.cancelOlder(); contact?.open(); };
+
+  return <section className={workspace ? "friends-chat friends-workspace-chat" : "friends-chat"} data-testid="friends-chat" hidden={contact?.hidden}>
+    {workspace ? <header className="im-header im-conversation-header">
+      <button type="button" className="im-icon" aria-label="返回聊天列表" data-testid="im-back" onClick={workspace.onBack}><ArrowLeft size={21} /></button>
+      {workspace.toolbar}
+      <Avatar contact={friendPersonPortrait(friend.code, friend.name)} size="small" />
+      <div className="im-header-copy"><strong dir="auto">{friend.name}</strong><small>私信</small></div>
+      {contact && <button type="button" className="im-icon" ref={contact.buttonRef} data-testid="friends-chat-contact"
+        aria-label="查看好友名片" title="查看好友名片" onClick={openContact}><ContactRound size={20} /></button>}
+    </header> : <header className="friends-row">
+      <button type="button" className="friends-button" onClick={onBack} disabled={busy} data-testid="friends-chat-back"><ArrowLeft size={16} />好友</button>
       <div className="friends-portrait-label"><Avatar contact={friendPersonPortrait(friend.code, friend.name)} size="small" /><span><strong>{friend.name}</strong><small>{friend.code}</small></span></div>
       {contact && <button type="button" className="friends-button friends-chat-contact" ref={contact.buttonRef}
-        data-testid="friends-chat-contact" onClick={() => { history.cancelOlder(); contact.open(); }}>查看名片</button>}
-    </header>
+        data-testid="friends-chat-contact" onClick={openContact}>查看名片</button>}
+    </header>}
     {lockedDraft && <p className="friends-muted" data-testid="friends-draft-confirmed-recipient">本次发送：{friend.name} · {friend.code}</p>}
-    <div className="friends-messages" role="log" aria-label="好友消息" ref={list} onScroll={event => {
+    <div className={workspace ? "im-timeline friends-workspace-timeline" : "friends-messages"} role="log" aria-label="好友消息" ref={list} onScroll={event => {
       const node = event.currentTarget;
       follow.current = node.scrollHeight - node.scrollTop - node.clientHeight < 60;
     }}>
       <FriendHistoryControl {...history} />
-      {messages.length ? messages.map(message => <div className={`friends-message ${message.from === profile.code ? "mine" : ""}`}
-        key={message.id} data-testid="friends-message" data-friend-message-id={message.id} tabIndex={-1}>
-        {message.replyTo && <FriendReplyQuote target={byMessageId.get(message.replyTo)}
-          onJump={id => jumpToFriendMessage(list.current, id)} />}
-        <span data-friend-message-body>{message.image ? message.text : <GroupInvitationMessage text={message.text} ownMessage={message.from === profile.code} />}</span>
-        {message.image && media && <FriendMessageImage key={media.relationshipVersion} image={message.image} messageId={message.id} actorCode={profile.code}
-          code={friend.code} isCurrent={media.isCurrent} verifyAccess={media.verifyAccess} />}
-        <time dateTime={message.createdAt}>{timestamp(message.createdAt)}</time>
-        <div className="friends-message-tools">
-          {messageReplies && <FriendReplyButton disabled={busy || lockedDraft} onReply={() => {
-            setReplyTarget(message);
-            composerInput.current?.focus();
-          }} />}
-          {messageReactions && <FriendMessageReactions message={message} profile={profile} name={() => friend.name}
-            submit={async (emoji, clientId) => {
-              await act("react", { code: friend.code, actorCode: profile.code, messageId: message.id, emoji, clientId });
-              history.react(message.id, emoji);
-              await refresh();
+      {messages.map((message, index) => <Fragment key={message.id}>
+        {index === welcomeBefore && welcome}
+        <div className={`friends-message ${message.from === profile.code ? "mine" : ""}`} data-testid="friends-message" data-friend-message-id={message.id} tabIndex={-1}>
+          {message.replyTo && <FriendReplyQuote target={byMessageId.get(message.replyTo)}
+            onJump={id => jumpToFriendMessage(list.current, id)} />}
+          <span data-friend-message-body>{message.image ? message.text : <GroupInvitationMessage text={message.text} ownMessage={message.from === profile.code} />}</span>
+          {message.image && media && <FriendMessageImage key={media.relationshipVersion} image={message.image} messageId={message.id} actorCode={profile.code}
+            code={friend.code} isCurrent={media.isCurrent} verifyAccess={media.verifyAccess} />}
+          <time dateTime={message.createdAt}>{timestamp(message.createdAt)}</time>
+          <div className="friends-message-tools">
+            {messageReplies && <FriendReplyButton disabled={busy || lockedDraft} onReply={() => {
+              setReplyTarget(message);
+              composerInput.current?.focus();
             }} />}
+            {messageReactions && <FriendMessageReactions message={message} profile={profile} name={() => friend.name}
+              submit={async (emoji, clientId) => {
+                await act("react", { code: friend.code, actorCode: profile.code, messageId: message.id, emoji, clientId });
+                history.react(message.id, emoji);
+                await refresh();
+              }} />}
+          </div>
         </div>
-      </div>) : !outgoing.length && <p className="friends-muted">还没有消息。</p>}
+      </Fragment>)}
+      {welcomeBefore === -1 && welcome}
+      {messages.length === 0 && !welcomeInView && !outgoing.length && <p className="friends-muted">还没有消息。</p>}
       {outgoing.map(item => <FriendPendingMessage key={item.clientId} send={item} sending={busy && item === head}
         reply={item.replyTo ? byMessageId.get(item.replyTo) : undefined} jump={id => jumpToFriendMessage(list.current, id)}
         retry={item === head ? () => void transmit(item) : undefined}
@@ -446,7 +474,7 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
     {preparingImage && <p role="status" className="friends-muted">正在准备图片…</p>}
     {imageUnavailable && media && <p role="status" className="friends-muted">当前服务暂停了图片发送。可保留图片，或移除图片后发送文字。</p>}
     <AccountDraftConflict draft={draftSync} />
-    <form ref={composerForm} onSubmit={send}>
+    <form className={workspace ? "im-composer-area" : undefined} ref={composerForm} onSubmit={send}>
       <ChatComposer tools={<>
         {canSendImage && <label className="im-icon im-file-button" title="选择好友图片">
           <ImagePlus size={18} aria-hidden="true" />
@@ -554,8 +582,8 @@ export function FriendDraftHandoff({ scope, threadId, text, send, onClose, onDel
   </section>;
 }
 
-export function Friends({ browser = false, accountOnly = false, shareProfile = false, ownerName = "", sourceAgents = [], shareTarget, shareAgentId, renderAgentList, matrix, initialChat, initialProfile, profileHome, focusAddFriend, initialLookupCode, webWorkspace, onConversationReady }: {
-  browser?: boolean; accountOnly?: boolean; shareProfile?: boolean; ownerName?: string; sourceAgents?: SourceAgent[];
+export function Friends({ browser = false, accountOnly = false, shareProfile = false, sourceAgents = [], shareTarget, shareAgentId, renderAgentList, matrix, initialChat, initialProfile, profileHome, focusAddFriend, initialLookupCode, webWorkspace, workspaceChat, onOpenChat, onConversationReady }: {
+  browser?: boolean; accountOnly?: boolean; shareProfile?: boolean; sourceAgents?: SourceAgent[];
   shareTarget?: FriendShareTarget; shareAgentId?: string;
   initialChat?: { actorCode: string; person: Person };
   initialProfile?: { actorCode: string; person: Person };
@@ -563,6 +591,8 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
   focusAddFriend?: boolean;
   initialLookupCode?: string;
   onConversationReady?: (key: string) => void;
+  workspaceChat?: WorkspaceFriendChat;
+  onOpenChat?: (person: Person) => void;
   webWorkspace?: { groupId?: string; onOpenChat?: (person: Person) => void; onOpenGroup?: (groupId: string) => void; onCloseChat?: () => void };
   renderAgentList?: (value: { publishedAgents?: ProfileAgent[]; otherAgents?: ProfileAgent[]; busy: boolean;
     onToggle: (contactId: string, visible: boolean) => void; onHide: (agentId: string) => void }) => ReactNode;
@@ -581,7 +611,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
   const offline = Boolean(accountError);
   const [localRefreshCount, setRefreshCount] = useState(0);
   const refreshCount = watchInWorkspace ? accountRefreshCount : localRefreshCount;
-  const [name, setName] = useState(ownerName);
+  const [name, setName] = useState("");
   const [query, setQuery] = useState(initialLookupCode ?? "");
   const [candidate, setCandidate] = useState<Candidate | null>(null);
   const [emailUnavailable, setEmailUnavailable] = useState(false);
@@ -991,10 +1021,10 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
   const hasHiddenContacts = [...accepted, ...socialContacts].some(item => preferences.get(item.person.code)?.hidden);
   const contactName = (person: Person) => preferences.get(person.code)?.alias || person.name;
   const socialEnabled = Boolean(state?.socialProfile);
-  const selectedFriend = selected && (accepted.some(item => item.person.code === selected.code) ||
-    socialContacts.some(item => item.person.code === selected.code && item.canMessage)) ? selected : null;
+  const imageRelationship = accepted.find(item => item.person.code === selected?.code);
+  const selectedFriend = imageRelationship?.person ??
+    socialContacts.find(item => item.person.code === selected?.code && item.canMessage)?.person;
   useEffect(() => { if (selected && !selectedFriend) setSelected(null); }, [selected, selectedFriend]);
-  const imageRelationship = accepted.find(item => item.person.code === selectedFriend?.code);
   const mayOpenImage = (snapshot: FriendsState | null) => Boolean(imageRelationship && snapshot?.auth?.signedIn &&
     accountKey(snapshot) === accountKey(state) && snapshot.relationships.some(item => item.person.code === imageRelationship.person.code &&
       item.state === "accepted" && item.version === imageRelationship.version));
@@ -1018,7 +1048,8 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
   const openMessage = (person: Person) => {
     setViewedProfile(null);
     setProfileFromChat(false);
-    if (webWorkspace?.onOpenChat) webWorkspace.onOpenChat(person);
+    const open = onOpenChat ?? webWorkspace?.onOpenChat;
+    if (open) open(person);
     else setSelected(person);
   };
   const closeProfile = () => {
@@ -1119,7 +1150,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
     {errorPanel}
   </div>;
 
-  const signIn = state?.auth?.required && <FriendsSignIn<FriendsState> available={state.auth.available} providers={state.auth.providers} origin={state.origin} ownerName={ownerName}
+  const signIn = state?.auth?.required && <FriendsSignIn<FriendsState> available={state.auth.available} providers={state.auth.providers} origin={state.origin}
     focusOnMount={onProfileHome || focusAddFriend} onSignedIn={updateAccount} />;
   const agentControls = renderAgentList?.({ publishedAgents: offline ? undefined : state?.localProfileAgents,
     otherAgents: offline ? undefined : state?.otherProfileAgents, busy,
@@ -1132,6 +1163,38 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
     {errorPanel}
     {notice && <p role="status" className="friends-notice" data-testid="friends-notice">{notice}</p>}
   </div>{agentControls}</>;
+
+  const directView = state?.profile && (profileFriend || selectedFriend) && <>
+    {profileFriend && <FriendProfile key={JSON.stringify([activeAccountKey, profileFriend.code])} person={profileFriend} viewer={state.profile}
+      revision={state.revision} busy={busy} social={socialEnabled} origin={origin} back={closeProfile}
+      serviceHost={contactHost(state.origin ?? (browser ? location.origin : undefined))} relationship={profileRelation}
+      friendVersion={offline ? undefined : profileRelationship?.version}
+      editable={Boolean(profileRelationship || profileSocialContact)}
+      labelTarget={state.contactPreferences === undefined && state.auth?.signedIn && profileRelation
+        ? friendLabelTarget(state.origin, state.profile.code, profileFriend.code) : undefined}
+      receivedInvitations={receivedInvitations(profileFriend)}
+      onFollow={following => followPerson(profileFriend, following)} onMessage={profileOverChat ? closeProfile : () => openMessage(profileFriend)} />}
+    {selectedFriend && (!profileFriend || profileOverChat) && <FriendChat key={JSON.stringify([activeAccountKey, selectedFriend.code])} profile={state.profile}
+      friend={{ ...selectedFriend, name: contactName(selectedFriend) }} friendshipAt={imageRelationship?.updatedAt}
+      workspace={workspaceChat} social={socialEnabled}
+      revision={state.revision} refreshCount={refreshCount} accountRefreshes={watchInWorkspace}
+      messageReactions={state.messageReactions} messageReplies={state.messageReplies} readPositions={state.readPositions} onConversationReady={onConversationReady}
+      contact={{ hidden: profileOverChat, buttonRef: chatContactButton, open: () => {
+        setViewedProfile(selectedFriend);
+        setProfileFromChat(true);
+      } }}
+      media={state.auth?.signedIn && imageRelationship ? {
+        relationshipVersion: imageRelationship.version,
+        canWrite: state.directImageWrites === true,
+        isCurrent: () => mayOpenImage(getSnapshot().state),
+        verifyAccess: async signal => mayOpenImage(await api<FriendsState>("/friends", undefined, "GET", signal)),
+      } : undefined}
+      onBack={webWorkspace?.onCloseChat ?? (() => setSelected(null))} />}
+  </>;
+  if (workspaceChat) return <div className="friends-panel friends-workspace-panel" data-testid="friends-panel">
+    {errorPanel}
+    {directView}
+  </div>;
 
   return <><div className="friends-panel" data-testid="friends-panel">
     {errorPanel}
@@ -1178,31 +1241,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
         onConversationReady={onConversationReady}
         onSwitchAccount={state.auth?.signedIn && room.agentId ? () => void signOut() : undefined}
         back={webWorkspace?.groupId && webWorkspace.onCloseChat ? webWorkspace.onCloseChat : () => setOpenedRoom(null)} refreshState={refresh} />
-      : (profileFriend || selectedFriend) ? <>
-        {profileFriend && <FriendProfile key={JSON.stringify([activeAccountKey, profileFriend.code])} person={profileFriend} viewer={state.profile}
-        revision={state.revision} busy={busy} social={socialEnabled} origin={origin} back={closeProfile}
-        serviceHost={contactHost(state.origin ?? (browser ? location.origin : undefined))} relationship={profileRelation}
-        friendVersion={offline ? undefined : profileRelationship?.version}
-        editable={Boolean(profileRelationship || profileSocialContact)}
-        labelTarget={state.contactPreferences === undefined && state.auth?.signedIn && profileRelation
-          ? friendLabelTarget(state.origin, state.profile.code, profileFriend.code) : undefined}
-        receivedInvitations={receivedInvitations(profileFriend)}
-        onFollow={following => followPerson(profileFriend, following)} onMessage={profileOverChat ? closeProfile : () => openMessage(profileFriend)} />}
-        {selectedFriend && (!profileFriend || profileOverChat) && <FriendChat key={JSON.stringify([activeAccountKey, selectedFriend.code])} profile={state.profile} friend={selectedFriend} social={socialEnabled}
-        revision={state.revision} refreshCount={refreshCount} accountRefreshes={watchInWorkspace}
-        messageReactions={state.messageReactions} messageReplies={state.messageReplies} readPositions={state.readPositions} onConversationReady={onConversationReady}
-        contact={{ hidden: profileOverChat, buttonRef: chatContactButton, open: () => {
-          setViewedProfile(selectedFriend);
-          setProfileFromChat(true);
-        } }}
-        media={state.auth?.signedIn && imageRelationship ? {
-          relationshipVersion: imageRelationship.version,
-          canWrite: state.directImageWrites === true,
-          isCurrent: () => mayOpenImage(getSnapshot().state),
-          verifyAccess: async signal => mayOpenImage(await api<FriendsState>("/friends", undefined, "GET", signal)),
-        } : undefined}
-        onBack={webWorkspace?.onCloseChat ?? (() => setSelected(null))} />}
-      </> : <>
+      : directView || <>
       {!sharedContactCode && !matrix && focusAddFriend && addFriend}
       {agentToShare ? <SharedAgentIdentity name={agentToShare.name} owner={state.profile.name}>
         <p>选择或新建好友群，在群内确认可以使用这位 Agent 的账号。</p>

@@ -210,7 +210,7 @@ export function AgentShareControls({ contact, openConfiguration }: { contact: Co
       <p>{contact.configurationError || "请先在本机配置可用于分享对话的模型。"}</p>
       <button type="button" className="im-secondary" onClick={openConfiguration}>打开模型设置</button>
     </div>}
-    {account?.enabled && !account.auth?.signedIn && <FriendsSignIn<Account> ownerName="" available={Boolean(account.auth?.available)} providers={account.auth?.providers} origin={account.origin} onSignedIn={recheck} />}
+    {account?.enabled && !account.auth?.signedIn && <FriendsSignIn<Account> available={Boolean(account.auth?.available)} providers={account.auth?.providers} origin={account.origin} onSignedIn={recheck} />}
     {account?.enabled && account.auth?.signedIn && ready && <form className="friends-form im-agent-sharing-form" onSubmit={submit}>
       <fieldset className="im-agent-sharing-audience"><legend>谁可以打开</legend>
         {(Object.keys(audiences) as Audience[]).map(value => <label key={value} data-selected={audience === value}>
