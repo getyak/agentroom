@@ -24,7 +24,7 @@ const action = <T,>(name: string, fields = {}) => api<T>("/friends", { action: n
 const describe = (error: unknown) => error instanceof Error ? error.message : "暂时无法连接，请重试。";
 const audiences: Record<Audience, string> = { friend: "指定好友", email: "指定邮箱", public: "持链接的访客" };
 const connectionLabels = { checking: "正在连接", connected: "已连接", unconfigured: "未配置", failed: "连接失败" };
-const friendsSetup = "https://github.com/getyak/agentroom/blob/main/docs/personal/friends.md#启动服务";
+const friendsSetup = "https://github.com/getyak/pile-in/blob/main/docs/personal/friends.md#启动服务";
 const choices: { value: Decision; label: string }[] = [
   { value: "once", label: "允许本次对话" }, { value: "1d", label: "允许 1 天" }, { value: "7d", label: "允许 7 天" },
   { value: "30d", label: "允许 30 天" }, { value: "deny", label: "不允许" },

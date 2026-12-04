@@ -2,17 +2,17 @@
 <h1 align="center">Pile In</h1>
 <p align="center">Bring your friends. Invite your AI.</p>
 <p align="center">A group chat for you, your friends, and the AI you already use.</p>
-<p align="center"><a href="https://getyak.github.io/agentroom/">官网</a> · <a href="https://github.com/getyak/agentroom/releases">下载 Mac 版</a> · <a href="README.md">English</a> · <a href="docs/README.md">文档</a></p>
+<p align="center"><a href="https://getyak.github.io/pile-in/">官网</a> · <a href="https://github.com/getyak/pile-in/releases">下载 Mac 版</a> · <a href="README.md">English</a> · <a href="docs/README.md">文档</a></p>
 
 Pile In 是一款以本机资料为中心的 Mac 应用。先认识向导 **阿屋 Roo**，找到电脑上已经配置的助手，为它们设置不同角色，再私聊或拉进群里一起做事。需要你决定的请求和做出的作品，都能回到对应对话里查看。
 
-**开发集中在 [Pile In 主仓库](https://github.com/getyak/agentroom)。** 仓库更名沿用现有 issue、PR 和发行记录。迁移顺序、地址和已有安装说明见 [仓库迁移](docs/repository.md)。
+**开发集中在 [Pile In 主仓库](https://github.com/getyak/pile-in)。** 仓库更名沿用现有 issue、PR 和发行记录。迁移顺序、地址和已有安装说明见 [仓库迁移](docs/repository.md)。
 
 ## 从 阿屋 Roo 开始
 
 阿屋 Roo 使用原来的 AgentRoom 头像，从本机符合条件的 Codex、Claude Code 或 Pi 中选择后端，说明选择依据，再带你完成接入。读到登录配置不代表模型已经运行成功；打开应用不会调用模型。暂时没有可用助手，也能先使用引导卡。
 
-1. 从 [Releases](https://github.com/getyak/agentroom/releases) 下载 Apple Silicon 压缩包，解压后将应用放进 Applications。
+1. 从 [Releases](https://github.com/getyak/pile-in/releases) 下载 Apple Silicon 压缩包，解压后将应用放进 Applications。
 2. 打开 阿屋 Roo 的首段会话，查看这台电脑，添加本机助手，或连接已有账号和设备。
 3. 发一条消息开始聊天；需要多位伙伴时再建群。角色建议经你查看并采用后，才会成为联系人。
 
@@ -52,7 +52,7 @@ flowchart LR
 使用 `package.json` 锁定的 pnpm 版本和 **Node 22.13+**：
 
 ```sh
-git clone https://github.com/getyak/agentroom.git
+git clone https://github.com/getyak/pile-in.git
 cd agentroom
 pnpm install --frozen-lockfile
 pnpm --filter @agentstudio/core build

@@ -4,7 +4,7 @@ import { ArrowUpRight, Bot, Check, Copy, Download, LockKeyhole, MessageCircle, S
 import "./friend-share.css";
 import { defaultFriendsOrigin, desktopFriendShareUrl, friendShareUrl, type FriendShareTarget } from "./friend-share-links";
 
-const macReleases = "https://github.com/getyak/agentroom/releases";
+const macReleases = "https://github.com/getyak/pile-in/releases";
 
 export function ShareField({ label, value, testId, onCopied, copyOnClick = false }: {
   label: string; value: string; testId: string; onCopied: (message: string) => void; copyOnClick?: boolean;

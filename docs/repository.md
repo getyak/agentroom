@@ -1,13 +1,13 @@
 # 仓库与开发入口
 
-Pile In 在[同一个 GitHub 主仓库](https://github.com/getyak/agentroom)继续开发。它的旧地址为 `getyak/agentroom`，品牌迁移目标为 `getyak/pile-in`，仓库 ID 为 `1454990006`。分支、issue、PR、CI 和 Release 随原仓库保留。
+Pile In 在[同一个 GitHub 主仓库](https://github.com/getyak/pile-in)继续开发。它的旧地址为 `getyak/agentroom`，品牌迁移目标为 `getyak/pile-in`，仓库 ID 为 `1454990006`。分支、issue、PR、CI 和 Release 随原仓库保留。
 
 切换仓库地址前，先完成[旧版 macOS 更新过渡与验收](branding.md#发布顺序)。下面的命令使用现有入口，GitHub 切换后仍会重定向到原仓库。新仓库地址可用后，可以将同一远端 URL 更新为 `https://github.com/getyak/pile-in.git`。
 
 ## 新工作区
 
 ```sh
-git clone https://github.com/getyak/agentroom.git
+git clone https://github.com/getyak/pile-in.git
 cd agentroom
 git config remote.pushDefault origin
 git config push.default simple
@@ -26,7 +26,7 @@ git switch -c codex/<issue-id>-<description> origin/main
 
 ```sh
 git remote rename origin agentstudio-history
-git remote add origin https://github.com/getyak/agentroom.git
+git remote add origin https://github.com/getyak/pile-in.git
 git fetch origin main
 git config remote.pushDefault origin
 gh repo set-default getyak/agentroom

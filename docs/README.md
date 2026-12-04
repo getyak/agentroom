@@ -1,6 +1,6 @@
 # Pile In 文档
 
-主仓库为 [getyak/agentroom](https://github.com/getyak/agentroom)。当前说明、接口契约和历史研究分别阅读。
+主仓库为 [getyak/agentroom](https://github.com/getyak/pile-in)。当前说明、接口契约和历史研究分别阅读。
 
 原生 iPhone 客户端的编译、账号服务、工作区配对和推送配置见 [iPhone 说明](../apps/ios/README.md)。
 
@@ -32,7 +32,7 @@
 
 接口字段和权限以 [API](api.md)、[client test IDs](clients.md)和 [AGENTS](../AGENTS.md)为准，宿主/打包见 [desktop README](../apps/desktop/README.md)，安全问题按 [SECURITY](../SECURITY.md)私下报告。
 
-验收要同时注明提交、对象和方式。CI、浏览器合成数据、真实 CLI、私人账号、实际包与物理设备分别说明。主要记录包括 [macOS](personal/macos-acceptance.md)、[连接](personal/connection-acceptance.md)、[共创](personal/artifact-coauthoring-acceptance-2026-11-11.md)和每次 [Release](https://github.com/getyak/agentroom/releases)。历史通过不自动证明当前版本全部通过。
+验收要同时注明提交、对象和方式。CI、浏览器合成数据、真实 CLI、私人账号、实际包与物理设备分别说明。主要记录包括 [macOS](personal/macos-acceptance.md)、[连接](personal/connection-acceptance.md)、[共创](personal/artifact-coauthoring-acceptance-2026-11-11.md)和每次 [Release](https://github.com/getyak/pile-in/releases)。历史通过不自动证明当前版本全部通过。
 
 ## 兼容与历史
 

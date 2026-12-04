@@ -1,6 +1,6 @@
 # Pile In 个人工作间：Mac 默认入口
 
-当前主仓库为 [getyak/agentroom](https://github.com/getyak/agentroom)。先读[产品入口](../../README.zh-CN.md)、[当前架构](../architecture.md)与[详细设计](../detailed-design.md)；历史验收按对应提交阅读。
+当前主仓库为 [getyak/agentroom](https://github.com/getyak/pile-in)。先读[产品入口](../../README.zh-CN.md)、[当前架构](../architecture.md)与[详细设计](../detailed-design.md)；历史验收按对应提交阅读。
 
 ## 首次使用与反复测试
 
