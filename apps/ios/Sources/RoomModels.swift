@@ -31,6 +31,10 @@ struct RoomChat: Identifiable, Hashable, Sendable {
     var avatarMembers: [String] = []
     var workspaceOnline: Bool? = nil
 
+    var listPreview: String {
+        summary.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
     var preferenceKey: String {
         switch kind {
         case .friend: "direct/" + id
@@ -339,6 +343,13 @@ struct RoomMessage: Identifiable, Hashable, Sendable {
     var friendReactions: [RoomFriendReaction] = []
     var ownedAgentReplyID: String? = nil
     var sharedRequestWithdrawn = false
+
+    var chatPreview: String {
+        if sharedRequestWithdrawn { return String(localized: "Message withdrawn") }
+        if text.contains(where: { !$0.isWhitespace }) { return text }
+        if friendImage != nil { return String(localized: "Photo") }
+        return textAttachments.first?.name ?? ""
+    }
 
     var formattedTimestamp: String? {
         time?.formatted(date: .abbreviated, time: .shortened)

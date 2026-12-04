@@ -48,7 +48,7 @@ The iPhone tab bar labels each root page. The top toolbar shows its frequent act
 
 Friends avatars use the same Friends code in chat lists, conversation titles, contact cards, group rosters and message authors. Group rows compose portraits from joined members. Agent appearance follows the authorized workspace, accepted card or group grant. The encrypted room roster and timeline display Matrix thumbnails when the active Matrix session can read them.
 
-Chats, Friends, and Agents align compact portraits and titles across their root lists. Row spacing and section titles provide grouping. Rows open on tap and keep their swipe and long-press actions. Chat timestamps and unread indicators sit at the trailing edge. Contacts with a direct chat also have a contact details button.
+Chats, Friends, and Agents align compact portraits and titles across their root lists. Row spacing and section titles provide grouping. Rows open on tap and keep their swipe and long-press actions. Chat rows show the latest available message on one line, with an ellipsis at the trailing edge if needed. Visible conversations that do not carry message text in the inbox fetch it through the existing authorized conversation read. Preview reads do not mark a conversation as read. Chat timestamps and unread indicators sit at the trailing edge. Contacts with a direct chat also have a contact details button.
 
 Known workspace connectivity and Agent availability appear on the lower-right corner of the portrait. A filled dot indicates online or ready, and a ring indicates offline. VoiceOver reads the status. Friends and rows with unknown connectivity have no presence mark. Setup, sign-in, and access states remain in the Agent subtitle.
 
