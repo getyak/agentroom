@@ -20,11 +20,12 @@ const account = /^AR-(?:[0-9A-F]{4}-){2}[0-9A-F]{4}$/;
 const retryable = error => error.status === 429 || error.status >= 500;
 
 export class FriendsAgentHost {
-  constructor(store, friends, messenger, deps) {
+  constructor(store, friends, messenger, deps, prepareContactPortrait = nativeContactPhoto) {
     this.store = store;
     this.friends = friends;
     this.messenger = messenger;
     this.deps = deps;
+    this.prepareContactPortrait = prepareContactPortrait;
     this.stop = new AbortController();
     this.sourceJobs = new Map();
     this.sourceShares = new Map();
@@ -477,7 +478,7 @@ export class FriendsAgentHost {
           if (appearance.avatar) appearance.avatar = agentCardAvatar(contact);
           const revision = JSON.stringify(appearance);
           if (this.publishedAppearances.get(id) === revision) continue;
-          const portraitPng = appearance.photo ? await nativeContactPhoto(contactPhoto(contact)) : undefined;
+          const portraitPng = appearance.photo ? await this.prepareContactPortrait(contactPhoto(contact)) : undefined;
           if (appearance.photo && !portraitPng) continue;
           if (this.suspended || this.stop.signal.aborted || this.friends.session?.credentialRef !== sessionRef) return;
           if (!this.store.get(bindings, id)?.active) continue;

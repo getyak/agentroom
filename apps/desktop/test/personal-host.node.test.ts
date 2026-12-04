@@ -28,7 +28,7 @@ class FakeUtility extends EventEmitter {
 }
 
 type Identity = { pid: number; creationTime: number; type: string; name: string };
-async function fixture(handler: (request: IncomingMessage, response: ServerResponse) => void, extras: { autoReady?: boolean; chooseSavePath?: () => Promise<string | null>; testExport?: boolean; processIdentity?: (pid: number) => Identity | null; forceKill?: (pid: number) => void } = {}) {
+async function fixture(handler: (request: IncomingMessage, response: ServerResponse) => void, extras: { autoReady?: boolean; chooseSavePath?: () => Promise<string | null>; testExport?: boolean; processIdentity?: (pid: number) => Identity | null; forceKill?: (pid: number) => void; prepareContactPortrait?: (png: Buffer) => string | undefined } = {}) {
   const directory = await mkdtemp(join(tmpdir(), "agentstudio-native-host-"));
   cleanups.push(() => rm(directory, { recursive: true, force: true }));
   const server = createServer(handler);
@@ -44,6 +44,7 @@ async function fixture(handler: (request: IncomingMessage, response: ServerRespo
       const child = new FakeUtility(port, extras.autoReady !== false); children.push(child); forks.emit("fork", child); return child as unknown as UtilityProcess;
     },
     chooseSavePath: extras.chooseSavePath || (async () => null), onChanged: changes,
+    prepareContactPortrait: extras.prepareContactPortrait,
     processIdentity: extras.processIdentity, forceKill: extras.forceKill,
     ...(extras.testExport ? { testExportDir: join(directory, "exports") } : {}),
   });
@@ -52,6 +53,29 @@ async function fixture(handler: (request: IncomingMessage, response: ServerRespo
 }
 
 describe("owned personal runtime", () => {
+  it("serves bounded contact portrait requests from the current utility", async () => {
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j0ioAAAAASUVORK5CYII=", "base64");
+    const prepareContactPortrait = vi.fn(() => png.toString("base64"));
+    const f = await fixture((_request, response) => response.end("{}"), { prepareContactPortrait });
+    await f.host.start();
+    const child = f.children[0]!;
+    const { ownerId } = child.commands[0] as { ownerId: string };
+    const request = { type: "contact-portrait", requestId: "be795c1c-7a82-48b6-b32c-4251dd39ca4b", png: new Uint8Array(png) };
+    child.emit("message", { ...request, ownerId: "stale-owner" });
+    expect(prepareContactPortrait).not.toHaveBeenCalled();
+    child.emit("message", { ...request, ownerId, png: new Uint8Array(512_001) });
+    expect(prepareContactPortrait).not.toHaveBeenCalled();
+    const badDimensions = Buffer.from(png);
+    badDimensions.writeUInt32BE(257, 16);
+    child.emit("message", { ...request, ownerId, png: new Uint8Array(badDimensions) });
+    expect(prepareContactPortrait).not.toHaveBeenCalled();
+    child.emit("message", { ...request, ownerId });
+    expect(prepareContactPortrait).toHaveBeenCalledWith(png);
+    expect(child.commands.at(-1)).toEqual({
+      type: "contact-portrait-reply", ownerId, requestId: request.requestId, portraitPng: png.toString("base64"),
+    });
+  });
+
   it("waits for the owned ready handshake and forwards one validated API request", async () => {
     let requests = 0;
     const f = await fixture((_request, response) => { requests++; response.setHeader("Content-Type", "application/json"); response.end(JSON.stringify({ ok: true })); });

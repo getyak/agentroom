@@ -18,6 +18,7 @@ import {
   dialog,
   ipcMain,
   Menu,
+  nativeImage,
   nativeTheme,
   Notification,
   net,
@@ -999,6 +1000,18 @@ if (!gotLock) {
           matrixHost?.pauseManagedSession();
         },
         onMobilePairingPrompt: showMobilePairingPrompt,
+        prepareContactPortrait(png) {
+          const image = nativeImage.createFromBuffer(png);
+          if (image.isEmpty()) return undefined;
+          const { width, height } = image.getSize();
+          // Leave room for lossless RGBA and PNG overhead under the mobile wire limit.
+          const scale = Math.min(1, 88 / Math.max(width, height));
+          const portrait = scale === 1 ? image : image.resize({
+            width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)),
+          });
+          const bytes = portrait.toPNG();
+          return bytes.length > 0 && bytes.length <= 32_000 ? bytes.toString("base64") : undefined;
+        },
         publishFederatedAgentReceipt: (receipt, signal) => {
           if (!matrixHost || switchingWorkspace) throw new Error("Matrix Agent 回执来源不可用");
           return matrixHost.publishAgentReceipt(receipt, signal);
