@@ -5,8 +5,9 @@
 .im-assistant-install { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-top: 13px; min-height: 25px; }
 .im-assistant-install.compact { margin-top: 0; }
 .im-assistant-version { color: var(--im-muted); font-size: 11px; line-height: 1.6; font-variant-numeric: tabular-nums; }
-.im-assistant-install > button { font-size: 11px; gap: 5px; }
+.im-assistant-install > :is(button, a) { font-size: 11px; gap: 5px; }
 .im-assistant-install > .im-secondary { padding: 8px 11px; min-height: 34px; }
+.im-assistant-install > .im-assistant-reason,
 .im-assistant-install > .im-error { width: 100%; padding: 0; font-size: 11px; line-height: 1.7; overflow-wrap: anywhere; }
 .im-assistant-progress { display: flex; align-items: center; gap: 6px; color: var(--im-blue); font-size: 11px; line-height: 1.6; overflow-wrap: anywhere; }
 .im-assistant-details { color: var(--im-muted); font-size: 10px; margin-top: 8px; }

@@ -9,6 +9,10 @@ import type { LocalAgentId } from "./types";
 import "./assistant-management.css";
 
 type Action = AssistantOperation["action"];
+const runtimeSetup = {
+  npm: { label: "安装 Node.js", url: "https://nodejs.org/en/download" },
+  uv: { label: "安装 uv", url: "https://docs.astral.sh/uv/getting-started/installation/" },
+};
 const catalogRank = { ready: 0, installed: 1, install: 2, unavailable: 3 };
 
 function catalogGroup(entry: AssistantEntry, choice?: LocalAgentChoice): keyof typeof catalogRank {
@@ -153,13 +157,19 @@ export function AssistantInstallStatus({ entry, management, compact = false }: {
   const failed = operation && (operation.state === "failed" || operation.state === "interrupted");
   const uncertain = management.uncertain.includes(entry.id);
   const action: Action = entry.installed ? "update" : "install";
+  const canInstall = entry.installSupported && entry.latestVersion;
+  const needsAction = !entry.installed || entry.updateAvailable || failed;
+  const setup = entry.runtimeRequired ? runtimeSetup[entry.runtimeRequired]
+    : entry.repository ? { label: "查看项目安装方式", url: entry.repository } : null;
   return <div className={`im-assistant-install ${compact ? "compact" : ""}`} data-testid={`im-assistant-install-${entry.id}`}>
     {entry.installed && <span className="im-assistant-version">{entry.installedVersion ? `v${entry.installedVersion}` : "版本待检查"}{entry.source && <span> · {entry.source === "managed" ? "Pile In 管理" : "本机已有"}</span>}</span>}
     {pending ? <p role="status" className="im-assistant-progress" data-testid={`im-assistant-progress-${entry.id}`}><Loader2 size={13} className="working" />{operation?.progress || "正在准备安装…"}</p>
       : uncertain ? <button type="button" className="im-text-button" data-testid={`im-assistant-retry-${entry.id}`} onClick={() => void management.request(entry, action)}><RefreshCw size={13} />核对原请求</button>
-      : failed ? <button type="button" className="im-text-button" disabled={!entry.installSupported || !entry.latestVersion} data-testid={`im-assistant-retry-${entry.id}`} onClick={() => void management.request(entry, action)}><RefreshCw size={13} />重试{operation.action === "update" ? "升级" : "安装"}</button>
-      : entry.installed && entry.updateAvailable ? <button type="button" className="im-text-button" disabled={!entry.installSupported || !entry.latestVersion} data-testid={`im-assistant-update-${entry.id}`} onClick={() => void management.request(entry, "update")}>升级至 v{entry.latestVersion}<ArrowUpRight size={12} /></button>
-      : !entry.installed && <button type="button" className="im-secondary" disabled={!entry.installSupported || !entry.latestVersion} data-testid={`im-assistant-install-action-${entry.id}`} onClick={() => void management.request(entry, "install")}><Download size={14} />{entry.latestVersion ? `安装 v${entry.latestVersion}` : "暂不可安装"}</button>}
+      : needsAction && !canInstall ? (setup && <a className="im-text-button" href={setup.url} target="_blank" rel="noopener noreferrer" data-testid={`im-assistant-setup-${entry.id}`}>{setup.label}<ArrowUpRight size={13} aria-hidden="true" /></a>)
+      : failed ? <button type="button" className="im-text-button" data-testid={`im-assistant-retry-${entry.id}`} onClick={() => void management.request(entry, action)}><RefreshCw size={13} />重试{operation.action === "update" ? "升级" : "安装"}</button>
+      : entry.installed && entry.updateAvailable ? <button type="button" className="im-text-button" data-testid={`im-assistant-update-${entry.id}`} onClick={() => void management.request(entry, "update")}>升级至 v{entry.latestVersion}<ArrowUpRight size={12} /></button>
+      : !entry.installed && <button type="button" className="im-secondary" data-testid={`im-assistant-install-action-${entry.id}`} onClick={() => void management.request(entry, "install")}><Download size={14} />安装 v{entry.latestVersion}</button>}
+    {entry.reason && (needsAction || !compact) && !pending && <p className="im-assistant-reason" data-testid={`im-assistant-reason-${entry.id}`}>{entry.reason}</p>}
     {(error || failed) && !pending && <p className="im-error" role="alert" data-testid={`im-assistant-error-${entry.id}`}>{error || operation?.error || "安装没有完成，请重试。"}</p>}
   </div>;
 }
@@ -203,7 +213,6 @@ export function AssistantManagement({ management, localChoices, query, onLocal, 
     <div className="im-assistant-catalog-heading"><Avatar contact={{ kind: "agent", name, color: entry.kind === "acp" ? "teal" : "blue", ...(entry.kind === "native" ? { avatarAgent: entry.localAgentId as LocalAgentId } : {}) }} size="small" /><div><h3>{name}</h3><span>{entry.kind === "acp" ? "ACP 适配器" : "原生助手"}{entry.installed && <> · <Check size={10} />已安装</>}</span></div>{entry.installed && <button type="button" className="im-text-button" disabled={blocked || management.busyFor(entry.id)} onClick={() => onOpen ? onOpen(entry.localAgentId) : onLocal()} data-testid={`im-assistant-open-${entry.id}`}>查看助手<ChevronRight size={14} /></button>}</div>
     <p className="im-assistant-description">{entry.description || "在 Pile In 中添加并使用这位助手。"}</p>
     <AssistantInstallStatus entry={entry} management={management} />
-    {entry.reason && !management.busyFor(entry.id) && <p className="im-assistant-reason" data-testid={`im-assistant-reason-${entry.id}`}>{entry.reason}</p>}
     <AssistantDetails entry={entry} displayName={name} />
   </article>;
   const groups = [["可用", available], ["已安装", installed], ["可安装", installable], ["暂不可用", unavailable]] as const;

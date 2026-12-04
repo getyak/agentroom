@@ -18,7 +18,7 @@ import { validateBearerToken } from './vault.mjs';
 import { discoverLocalAgents, readLocalCodexUsage } from './local-agents.mjs';
 import { publicAgentInfo } from './agent-info.mjs';
 import { readCcSwitch, ccSwitchNotFound } from './cc-switch.mjs';
-import { AssistantManager, AssistantManagerError } from './assistant-manager.mjs';
+import { AssistantManager, AssistantManagerError, assistantEnvironment } from './assistant-manager.mjs';
 import { assistantInventory } from './assistant-inventory.mjs';
 import { TOOL_PRESETS, connectionPreview, inspectAgentCard, integrationURL, presetConnection } from './integrations.mjs';
 import { Messenger } from './messenger.mjs';
@@ -229,7 +229,8 @@ export async function createPersonalServer(options = {}) {
   };
   const commands = Object.fromEntries(['codex', 'claude', 'pi', 'gemini', 'opencode'].map(agent => [agent, process.env[`AGENTSTUDIO_${agent.toUpperCase()}_BIN`] || agent]));
   commands.codex = options.codexCommand || commands.codex;
-  const localAgentDeps = { ...(options.localAgentDeps || {}), commands: { ...commands, ...options.localAgentDeps?.commands } };
+  const localAgentDeps = { ...(options.localAgentDeps || {}),
+    env: assistantEnvironment(options.localAgentDeps?.env, options.localAgentDeps?.home), commands: { ...commands, ...options.localAgentDeps?.commands } };
   Object.assign(messenger.workspaces.options, { deps: localAgentDeps, bindingIdentity: options.roomieBindingIdentity });
   const friends = new FriendsClient(store, {
     origin: options.friendsOrigin ?? process.env.AGENTROOM_FRIENDS_URL, fetch: options.friendsFetch,

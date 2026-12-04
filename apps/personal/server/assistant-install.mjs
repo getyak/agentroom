@@ -207,7 +207,7 @@ export async function runChild(command, args, {
       });
       observe(child);
     } catch {
-      finish(new AssistantManagerError(503, 'spawn_failed', '无法启动安装程序，请检查本机 Node/npm'));
+      finish(new AssistantManagerError(503, 'spawn_failed', '无法启动安装程序，请检查本机运行环境'));
       return;
     }
     const chunk = part => {
@@ -224,7 +224,7 @@ export async function runChild(command, args, {
     child.stdout?.on('data', chunk);
     child.stderr?.on('data', chunk);
     child.once('error', () => {
-      failure = new AssistantManagerError(503, 'spawn_failed', '无法启动安装程序，请检查本机 Node/npm');
+      failure = new AssistantManagerError(503, 'spawn_failed', '无法启动安装程序，请检查本机运行环境');
       if (child.pid) stop();else finish(failure);
     });
     child.once('close', (code, signalName) => {
@@ -446,4 +446,17 @@ export async function npmExecutable(directory, plan) {
   const command = join(pkgDir, relativeBin);
   await chmod(command, 0o755);
   return ownedExecutable(directory, command);
+}
+
+export async function uvExecutable(directory, plan, runInstaller, env) {
+  const options = {
+    UV_CACHE_DIR: env.npm_config_cache,
+    UV_PYTHON_INSTALL_DIR: join(env.HOME, 'python'),
+    UV_LINK_MODE: 'copy',
+    UV_NO_PROGRESS: '1'
+  };
+  await runInstaller(['venv', '--no-config', '--relocatable', '--python', '3.12', 'venv'], options);
+  await runInstaller(['pip', 'install', '--no-config', '--python', 'venv/bin/python',
+    '--default-index', 'https://pypi.org/simple', `${plan.package}==${plan.version}`], options);
+  return ownedExecutable(directory, join(directory, 'venv', 'bin', plan.package));
 }
