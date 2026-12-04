@@ -7,6 +7,7 @@ import { spawn as nativeSpawn } from 'node:child_process';
 import { AssistantManagerError, fail, boundedDownload, safeRelative, webURL, runChild, installBinary, npmExecutable, ownedExecutable, ownedDirectory, installerEnvironment, installedNpmOwner, processGroupAlive, uvExecutable } from './assistant-install.mjs';
 export { AssistantManagerError } from './assistant-install.mjs';
 export const ASSISTANT_REGISTRY_URL = 'https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json';
+const MINION_PYPI_URL = 'https://pypi.org/pypi/minion-code/json';
 const DAY = 24 * 60 * 60 * 1000;
 const LEGACY_UV_REASON = '这个助手需要 Python/uv 安装，暂请从项目主页安装';
 const runtimeMissing = {
@@ -186,6 +187,9 @@ function cleanRegistry(body, platform, arch) {
     });
   }
   return entries;
+}
+function isMinionPyPIEntry(entry) {
+  return entry.id === 'acp_minion-code' && entry.plan?.type === 'uv' && entry.plan.package === 'minion-code';
 }
 function publicOperation(op) {
   return Object.fromEntries(Object.entries(op).filter(([key]) => !key.startsWith('_')));
@@ -525,8 +529,25 @@ export class AssistantManager {
         const raw = await boundedDownload(this.fetch, ASSISTANT_REGISTRY_URL, {
           signal: controller.signal
         });
+        const previous = next.registry.find(isMinionPyPIEntry);
         next.registry = cleanRegistry(JSON.parse(raw.toString('utf8')), this.platform, this.arch);
         succeeded++;
+        const minion = next.registry.find(isMinionPyPIEntry);
+        if (!minion) return;
+        let version;
+        try {
+          const metadata = JSON.parse((await boundedDownload(this.fetch, MINION_PYPI_URL, { signal: controller.signal })).toString('utf8'));
+          if (metadata.info?.name !== 'minion-code' || !safeVersion(metadata.info.version)
+            || !/^\d+\.\d+\.\d+$/.test(metadata.info.version) || !metadata.urls?.some(file => file?.yanked === false)) throw Error('invalid PyPI release');
+          version = metadata.info.version;
+        } catch {
+          failed++;
+          version = previous?.latestVersion;
+        }
+        if (newer(version, minion.latestVersion)) {
+          minion.latestVersion = version;
+          minion.plan.version = version;
+        }
       }, ...NATIVE.map(item => async () => {
         const raw = await boundedDownload(this.fetch, `https://registry.npmjs.org/${encodeURIComponent(item.package)}/latest`, {
           signal: controller.signal

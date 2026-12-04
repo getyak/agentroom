@@ -6,7 +6,7 @@ GET-552 将添加联系人整合为“本机已有”和“发现更多”。它
 
 本机检测 Codex、Claude Code、Pi、Gemini CLI、OpenCode 的可执行程序和版本。沿用环境中的显式程序覆盖名，程序缺失不擅自回退到另一个账号或命令。显示系统已有安装与 AgentRoom 管理的安装来源，详细路径按需展开。
 
-五个原生程序的最新版本来自固定官方 npm 包：`@openai/codex`、`@anthropic-ai/claude-code`、`@mariozechner/pi-coding-agent`、`@google/gemini-cli`、`opencode-ai`。更多 ACP 适配器来自 [ACP 官方稳定目录](https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json)。适配器的版本和原生程序版本分别显示，不能据适配器升级声称原生程序已升级。
+五个原生程序的最新版本来自固定官方 npm 包：`@openai/codex`、`@anthropic-ai/claude-code`、`@mariozechner/pi-coding-agent`、`@google/gemini-cli`、`opencode-ai`。更多 ACP 适配器来自 [ACP 官方稳定目录](https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json)。适配器的版本和原生程序版本分别显示，不能据适配器升级声称原生程序已升级。Minion Code 的 ACP 启动参数来自目录，并通过 PyPI 核对同一包的新稳定版。PyPI 暂不可用时保留目录或上次核实的版本。
 
 目录在后台按日缓存刷新，界面可主动更新。目录返回 freshness、读取时间及失败信息；网络失败保留经过校验的本地目录，首次无缓存时仍显示本机发现。刷新元数据不安装、不启动模型、不改变账号。上游删除的条目仍保留已安装版本的启动信息。
 
