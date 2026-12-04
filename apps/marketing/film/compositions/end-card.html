@@ -1,0 +1,27 @@
+<template>
+  <style>
+    #root { justify-items: center; text-align: center; align-content: center; background: var(--cobalt); color: #fff; }
+    .end-lockup { display: grid; justify-items: center; gap: 31px; position: relative; }
+    .end-lockup .seat-mark { font-size: 120px; margin-bottom: 3px; color: var(--lime); }
+    .end-lockup .seat-mark i:nth-child(2) { color: var(--peach); }
+    .end-lockup .seat-mark i:nth-child(3) { color: var(--lilac); }
+    .end-brand { font-size: 187px; line-height: .9; letter-spacing: -.075em; word-spacing: .09em; font-weight: 900; }
+    .end-tagline { font-size: 49px; line-height: 1.11; letter-spacing: -.04em; font-weight: 700; }
+  </style>
+  <section data-hf-id="hf-v9sd" id="root" data-composition-id="end-card" data-width="1920" data-height="1080" class="scene" data-hold>
+    <div data-hf-id="hf-blgm" class="end-lockup">
+      <span data-hf-id="hf-prep" class="seat-mark" aria-hidden="true"><i data-hf-id="hf-slj4" id="end-seat-a"></i><i data-hf-id="hf-3h0r" id="end-seat-b"></i><i data-hf-id="hf-ziwq" id="end-seat-c"></i></span>
+      <h1 data-hf-id="hf-knd1" id="end-brand" class="end-brand">Pile In</h1>
+      <p data-hf-id="hf-ksfz" id="end-tagline" class="end-tagline">Bring your friends. Invite your AI.</p>
+    </div>
+  </section>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    tl.fromTo("#end-seat-a", { y: -38, scale: .7, opacity: 0 }, { y: 0, scale: 1, opacity: 1, duration: .36, ease: "back.out(1.15)" }, 0);
+    tl.fromTo("#end-seat-b", { x: -47, scale: .75, opacity: 0 }, { x: 0, scale: 1, opacity: 1, duration: .37, ease: "back.out(1.15)" }, .01);
+    tl.fromTo("#end-seat-c", { x: 47, scale: .75, opacity: 0 }, { x: 0, scale: 1, opacity: 1, duration: .38, ease: "back.out(1.15)" }, .02);
+    tl.fromTo("#end-brand", { clipPath: "inset(0 100% 0 0)" }, { clipPath: "inset(0 0% 0 0)", duration: .35, ease: "power4.out" }, .02);
+    tl.fromTo("#end-tagline", { opacity: 0 }, { opacity: 1, duration: .21 }, .18);
+    window.__timelines["end-card"] = tl;
+  </script>
+</template>

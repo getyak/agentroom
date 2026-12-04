@@ -1,5 +1,5 @@
 {
-  "name": "agentstudio",
+  "name": "pile-in",
   "private": true,
   "type": "module",
   "license": "Apache-2.0",
@@ -8,6 +8,8 @@
     "node": ">=22"
   },
   "scripts": {
+    "dev:site": "pnpm --filter @pile-in/marketing dev",
+    "build:site": "pnpm --filter @pile-in/marketing build",
     "dev:personal": "pnpm --filter @agentstudio/personal dev",
     "build:personal": "pnpm --filter @agentstudio/personal build",
     "start:personal": "pnpm --filter @agentstudio/personal start",
