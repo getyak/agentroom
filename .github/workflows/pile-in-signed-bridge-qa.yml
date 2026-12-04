@@ -1,0 +1,42 @@
+name: Pile In signed bridge acceptance
+on:
+  push:
+    branches: [codex/pile-in-signed-bridge-qa]
+permissions:
+  contents: read
+jobs:
+  signed-upgrade:
+    runs-on: macos-26
+    timeout-minutes: 16
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      BRIDGE_DIR: ${{ runner.temp }}/signed-bridge
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - uses: pnpm/action-setup@v4
+      - run: pnpm install --frozen-lockfile --filter '@agentstudio/desktop...'
+      - name: Verify the two public archives on an ephemeral Mac
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          for version in 16 17; do
+            folder="$BRIDGE_DIR/alpha.$version"
+            mkdir -p "$folder"
+            gh release download "v0.2.0-alpha.$version" --repo "$GITHUB_REPOSITORY" --dir "$folder" --pattern '*update.zip' --pattern SHA256SUMS.txt
+            (cd "$folder" && shasum -a 256 -c SHA256SUMS.txt)
+            ditto -x -k "$folder"/AgentRoom-*update.zip "$folder"
+            codesign --verify --deep --strict "$folder/AgentRoom.app"
+            xcrun stapler validate "$folder/AgentRoom.app"
+          done
+      - name: Upgrade the signed previous version through its own updater
+        run: node dev/pile-in-signed-bridge-qa.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bridge-readback
+          path: ${{ runner.temp }}/signed-bridge/*.json
