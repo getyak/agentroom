@@ -4,7 +4,7 @@
 
 ## 产品与运行范围
 
-Pile In 围绕同一份个人工作区组织联系人、对话、运行、决定与作品。Kit 是首次进入的向导，复用现有联系人和执行系统。工作区由一台 Mac 上的 Electron 应用持有；外部模型、个人服务和其他设备按明确连接参与。
+Pile In 围绕同一份个人工作区组织联系人、对话、运行、决定与作品。阿屋 Roo 是首次进入的向导，复用现有联系人和执行系统。工作区由一台 Mac 上的 Electron 应用持有；外部模型、个人服务和其他设备按明确连接参与。
 
 默认模式使用 Electron、React 与 Node/SQLite。桌面个人模式可以连接 Matrix 账号，在现有 Messenger 中收发加密的远程会话。独立的旧 Matrix 收件箱和 Go/PostgreSQL/Synapse 栈仍作为兼容入口。辅助 Web 便于开发和验收，其数据目录与桌面分开。 [个人模式的 Matrix 会话](matrix-events.md#个人模式的联邦会话) · [兼容入口](legacy-matrix.md)
 
@@ -142,7 +142,7 @@ Mac-to-Mac 目录共享和服务器执行已经存在。两者都不等于桌面
 
 The [merged-feature audit](migrations/agentstudio-merged-features.md) reconciles all old merged PRs with this architecture. `GroupSharing` projects reviewed public scope onto the existing Messenger thread; it creates no separate conversation ledger or general executor. Its separate guest listener cannot route owner APIs. Published Codex/Pi turns use isolated user context and a group-only tool catalog. `GroupArtifacts` reuses immutable ArtifactStore revisions for notes and games, retaining source permissions across later reads. `ProjectResources` provides bounded read-only selected-directory tools with audience/binding/authentication checks.
 
-Kit's sidebar, direct chat and inline setup share one persistent conversation and ordinary message queue; setup has no separate chat composer. Automatic first binding checks the saved default, Codex, Claude, Gemini ACP and Pi, without starting a model on discovery. Explicit role preparation remains a separate verified background job. Kit's setup panel reuses the restored `Roomie` job storage/API for compatibility, without inserting another default assistant or replacing the newer first-use flow. Modern ChatTools/Decisions still own model-initiated membership and cross-chat mutations. Group invitation preparation only creates a reviewable draft; publication remains an owner action. Project/group/chat provenance and publication epochs are checked at use and dispatch, including deferred MCP children.
+阿屋 Roo's sidebar, direct chat and inline setup share one persistent conversation and ordinary message queue; setup has no separate chat composer. Automatic first binding checks the saved default, Codex, Claude, Gemini ACP and Pi, without starting a model on discovery. Explicit role preparation remains a separate verified background job. 阿屋 Roo's setup panel reuses the restored `Roomie` job storage/API for compatibility, without inserting another default assistant or replacing the newer first-use flow. Modern ChatTools/Decisions still own model-initiated membership and cross-chat mutations. Group invitation preparation only creates a reviewable draft; publication remains an owner action. Project/group/chat provenance and publication epochs are checked at use and dispatch, including deferred MCP children.
 
 ## Assistant discovery and ACP (GET-552)
 

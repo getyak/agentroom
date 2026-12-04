@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { ArrowRight, Check, Search, Settings2, Sparkles, UserPlus, Users } from "lucide-react";
-import kitPortrait from "@agentstudio/brand/assets/kit.png";
+import guidePortrait from "@agentstudio/brand/assets/agentstudio.png";
 import { api, key } from "./api";
 import type { Bootstrap } from "./types";
 import "./workspace-guide.css";
@@ -22,7 +22,7 @@ export function WorkspaceGuide({ data, onDiscover, onLocal, onConnect, onRoles, 
     catch (e) { setError(e instanceof Error ? e.message : "还没有保存，请再试一次"); }
     finally { setBusy(false); }
   };
-  return <section className="kit-guide" data-testid="workspace-guide" aria-label="Kit 的引导卡">
+  return <section className="kit-guide" data-testid="workspace-guide" aria-label="工作区引导">
     <div className="kit-guide-hero">
       <div className="kit-guide-copy">
         <h3>给伙伴留个位。</h3>
@@ -33,7 +33,7 @@ export function WorkspaceGuide({ data, onDiscover, onLocal, onConnect, onRoles, 
         <span className="kit-guide-seat peach" />
         <span className="kit-guide-tabletop" />
         <span className="kit-guide-seat lilac" />
-        <img className="kit-guide-seat portrait" src={kitPortrait} width="38" height="38" alt="" />
+        <img className="kit-guide-seat portrait" src={guidePortrait} width="38" height="38" alt="" />
       </div>
     </div>
     {!data.workspace?.onboardingCompleted ? <form className="kit-guide-finish" onSubmit={event => { event.preventDefault(); void finish(); }}>

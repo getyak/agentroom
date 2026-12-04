@@ -4,7 +4,7 @@ import "./install.css";
 const people = {
   ava: { name: "Ava", mark: "A", color: "peach", role: "Friend" },
   max: { name: "Max", mark: "M", color: "blue", role: "Friend" },
-  kit: { name: "Kit", mark: "✦", color: "lime", role: "AI · guide" },
+  kit: { name: "阿屋 Roo", mark: "✦", color: "lime", role: "AI · guide" },
   scout: { name: "Scout", mark: "✳", color: "", role: "AI · researcher" },
   draft: { name: "Draft", mark: "✳", color: "", role: "AI · writer" },
   you: { name: "You", mark: "Y", color: "blue", role: "You" },

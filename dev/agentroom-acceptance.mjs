@@ -53,12 +53,12 @@ try{
  for(const [button,target] of [['workspace-guide-discover','im-host-discovery'],['workspace-guide-local','im-local-picker'],['workspace-guide-roles','im-onboarding'],['workspace-guide-connect','personal-tab-connections']]){
   await page.getByTestId(button).click();await expect(page.getByTestId(target)).toBeVisible();await page.getByTestId('personal-modal-close').click();
  }
- check('Kit opens first with its guide icon and all four working setup actions');
+ check('阿屋 Roo opens first with its guide icon and all four working setup actions');
  await page.screenshot({path:join(output,'welcome.png')});
  await page.getByTestId('workspace-owner-name').fill('原工作区测试人');await page.getByTestId('workspace-guide-finish').click();await expect(page.getByTestId('workspace-guide-completed')).toBeVisible();
 
  expect((await request('/contacts')).contacts.find(c=>c.id==='self').name).toBe('原工作区测试人');
- await page.reload();await expect(page.getByTestId('workspace-guide-completed')).toBeVisible();check('Kit saves owner identity and stays completed after reload');
+ await page.reload();await expect(page.getByTestId('workspace-guide-completed')).toBeVisible();check('阿屋 Roo saves owner identity and stays completed after reload');
  await request('/memories',{text:'原工作区独有的合成记忆',clientId:crypto.randomUUID()});
  await page.evaluate(()=>localStorage.setItem('agentroom-acceptance-marker','normal-marker'));
  await page.evaluate(()=>{const url=new URL(location.href);url.searchParams.set('artifact','synthetic-old-artifact');url.searchParams.set('revision','synthetic-old-revision');history.replaceState(null,'',url);});

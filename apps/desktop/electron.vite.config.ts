@@ -37,6 +37,7 @@ export default defineConfig({
         for (const file of federatedRuntimeFiles) this.addWatchFile(resolve(__dirname, "../personal/server", file));
         for (const file of friendsRuntimeFiles) this.addWatchFile(resolve(__dirname, "../personal/server", file));
         this.addWatchFile(resolve(__dirname, "../personal/server/workspace-guide.mjs"));
+        this.addWatchFile(resolve(__dirname, "../personal/server/guide-name.mjs"));
         this.addWatchFile(resolve(__dirname, "../personal/server/agent-workspaces.mjs"));
         this.addWatchFile(resolve(__dirname, "../personal/server/agent-execution-projects.mjs"));
         this.addWatchFile(resolve(__dirname, "../personal/server/cc-switch.mjs"));
@@ -55,6 +56,7 @@ export default defineConfig({
         for (const file of federatedRuntimeFiles) copyFileSync(resolve(__dirname, "../personal/server", file), resolve(output, file));
         for (const file of friendsRuntimeFiles) copyFileSync(resolve(__dirname, "../personal/server", file), resolve(output, file));
         copyFileSync(resolve(__dirname, "../personal/server/workspace-guide.mjs"), resolve(output, "workspace-guide.mjs"));
+        copyFileSync(resolve(__dirname, "../personal/server/guide-name.mjs"), resolve(output, "guide-name.mjs"));
         copyFileSync(resolve(__dirname, "../personal/server/agent-workspaces.mjs"), resolve(output, "agent-workspaces.mjs"));
         copyFileSync(resolve(__dirname, "../personal/server/agent-execution-projects.mjs"), resolve(output, "agent-execution-projects.mjs"));
         copyFileSync(resolve(__dirname, "../personal/server/cc-switch.mjs"), resolve(output, "cc-switch.mjs"));

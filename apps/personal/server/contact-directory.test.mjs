@@ -13,6 +13,16 @@ test('guest and legacy group identities stay out of the personal directory', () 
   const contacts = [{ id: 'guest', externalGuest: true, added: true }, { id: 'legacy', groupLegacy: true }, { id: 'own', added: false }];
   assert.deepEqual(directoryContacts(contacts).map(c => c.id), ['own']);
 });
+test('the directory shows the current guide once while people with the old name stay visible', () => {
+  const contacts = [
+    { id: 'agentroom_roomie', name: '阿屋 Roo', systemRole: 'guide' },
+    { id: 'agentroom_guide', name: '阿屋 Roo', systemRole: 'guide' },
+    { id: 'my-agent', name: 'Kit' },
+  ];
+  assert.deepEqual(directoryContacts(contacts, 'agentroom_guide').map(c => c.id), ['agentroom_guide', 'my-agent']);
+  assert.deepEqual(savedContacts(contacts, 'agentroom_roomie').map(c => c.id), ['agentroom_roomie', 'my-agent']);
+  assert.deepEqual(directoryContacts(contacts, 'missing'), contacts);
+});
 test('unavailable directory entries cannot start chat, while reconnect and login flows remain available', () => {
   assert.equal(canStartContactChat({ kind: 'agent', availability: 'unsupported' }), false);
   assert.equal(canStartContactChat({ kind: 'agent', availability: 'not_installed' }), false);

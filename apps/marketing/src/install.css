@@ -130,7 +130,7 @@
   height: 72px;
   transform: translate(-50%, -76%) rotate(4deg);
   border-radius: 23px;
-  background: url("../../../packages/brand/assets/kit.png") center / contain no-repeat;
+  background: url("../../../packages/brand/assets/agentstudio.png") center / contain no-repeat;
   filter: drop-shadow(0 6px 8px #2d224c30);
 }
 

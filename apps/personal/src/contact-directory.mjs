@@ -1,9 +1,17 @@
 import { suggestContactName } from '../server/contact-names.mjs';
 
-export function directoryContacts(contacts) {
-  return contacts.filter(contact => !contact.externalGuest && !contact.groupLegacy);
+const isGuide = contact => contact.systemRole === 'guide' || contact.systemRole === 'roomie';
+
+export function directoryContacts(contacts, guideContactId) {
+  const visible = contacts.filter(contact => !contact.externalGuest && !contact.groupLegacy);
+  const guide = guideContactId && visible.find(contact => contact.id === guideContactId && isGuide(contact));
+  // Older profiles can contain both built-in identities. Historical chats still resolve either ID.
+  return guide ? visible.filter(contact => contact === guide || !isGuide(contact) || contact.name !== guide.name) : visible;
 }
-export function savedContacts(contacts) { return directoryContacts(contacts).filter(contact => contact.added !== false); }
+
+export function savedContacts(contacts, guideContactId) {
+  return directoryContacts(contacts, guideContactId).filter(contact => contact.added !== false);
+}
 export function canStartContactChat(contact) { return contact.kind !== 'agent' || !['unsupported', 'not_installed'].includes(contact.availability); }
 
 const setupAvailability = new Set(['configuration_required', 'unsupported', 'not_installed', 'login_required']);

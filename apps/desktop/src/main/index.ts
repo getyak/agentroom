@@ -566,7 +566,7 @@ function registerPersonalIpc() {
       const projectOwner = matrix?.callerProjectOwner();
       const sameContext = () => fromPersonal(event) && !switchingWorkspace && !quitting && host === personalHost &&
         matrix === matrixHost && Boolean(matrix?.callerProjectOwner(projectOwner)) === Boolean(projectOwner);
-      const result = await dialog.showOpenDialog(mainWindow!, { title: "选择Kit可以读取的项目目录", properties: ["openDirectory"] });
+      const result = await dialog.showOpenDialog(mainWindow!, { title: "选择向导可以读取的项目目录", properties: ["openDirectory"] });
       if (result.canceled || !result.filePaths[0]) return { cancelled: true };
       if (!sameContext()) throw new Error("账号或工作区已变化，请重新选择项目");
       const reply = await host.registerProject(result.filePaths[0]);
