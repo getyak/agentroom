@@ -21,6 +21,7 @@ try {
   personal = await createPersonalServer({ dataDir: join(fixture, 'personal'), port: 0,
     staticDir, friendsOrigin: service.origin, codexCommand: '/agentroom-acceptance-no-codex' });
   personal.store.put('contact', { ...personal.store.require('contact', 'self'), name: 'Codex' });
+  personal.store.put('setting', { id: 'workspace-onboarding', completed: false });
   await personal.listen();
   browser = await chromium.launch({ headless: true, ...(process.platform === 'darwin' ? { channel: 'chrome' } : {}) });
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
@@ -28,9 +29,20 @@ try {
   page.on('pageerror', error => errors.push(error.message));
   const workspace = `http://127.0.0.1:${personal.address().port}`;
   const ownerEmail = 'main-chat-owner@example.test';
-  await page.goto(workspace);
+  // A fresh desktop can open Contacts before its first workspace snapshot.
+  const bootstrap = Promise.withResolvers();
+  await page.route('**/api/bootstrap', async route => {
+    await bootstrap.promise;
+    await route.continue();
+  });
+  try {
+    await page.goto(workspace);
+    await page.getByTestId('im-nav-contacts').click();
+  } finally {
+    bootstrap.resolve();
+  }
   await expect.poll(() => page.getByTestId('im-profile').ariaSnapshot()).toContain('Codex');
-  await page.getByTestId('im-nav-contacts').click();
+  await page.unroute('**/api/bootstrap');
   await page.getByTestId('im-friends-open').click();
   await page.getByTestId('friends-account-email').fill(ownerEmail);
   await page.getByTestId('friends-account-start').click();
@@ -77,6 +89,14 @@ try {
   await expect(welcome).toContainText('打个招呼');
   await expect(welcome.locator('time')).toHaveAttribute('datetime', accepted.updatedAt);
   await expect(chat.getByTestId('friends-message')).toHaveCount(0);
+  await page.setViewportSize({ width: 430, height: 800 });
+  await expect(chat.getByTestId('friends-message-input')).toBeInViewport();
+  await main.getByTestId('im-back').click();
+  await expect(row).toBeVisible();
+  await row.click();
+  await expect(chat).toBeVisible();
+
+  await page.setViewportSize({ width: 1280, height: 800 });
   await page.screenshot({ path: join(evidence, 'friends-main-chat.png') });
 
   await chat.getByTestId('friends-chat-contact').click();
@@ -151,13 +171,6 @@ try {
     releaseCreation.resolve();
     await page.unroute(threadEndpoint, holdCreation);
   }
-
-  await page.setViewportSize({ width: 430, height: 800 });
-  await expect(chat.getByTestId('friends-message-input')).toBeInViewport();
-  await main.getByTestId('im-back').click();
-  await expect(row).toBeVisible();
-  await row.click();
-  await expect(chat).toBeVisible();
 
   const peerPage = await peerContext.newPage();
   await peerPage.goto(service.origin + `/app?person=${ownerCode}`);

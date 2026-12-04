@@ -604,11 +604,11 @@ function Messenger() {
   useEffect(() => {
     const guide = data?.workspace?.guide;
     if (connected && guide && data.workspace?.onboardingCompleted === false && !currentId.current && screen === "chats" && !agentActivityOpen &&
-        !matrixRoomId && !matrixAgent && !roomieOpen && !new URL(location.href).searchParams.has("artifact")) {
+        !matrixRoomId && !matrixAgent && !friendsChat && !roomieOpen && !new URL(location.href).searchParams.has("artifact")) {
       openThread(guide.threadId, false);
       const url = new URL(location.href); url.searchParams.set("thread", guide.threadId); history.replaceState(null, "", url);
     }
-  }, [connected, data, openThread, screen, selected, roomieOpen, matrixRoomId, matrixAgent, agentActivityOpen]);
+  }, [connected, data, openThread, screen, selected, roomieOpen, matrixRoomId, matrixAgent, friendsChat, agentActivityOpen]);
 
   const openArtifact = (id: string, revisionId?: string) => {
     cancelNotificationRouting();
@@ -1529,7 +1529,7 @@ function Messenger() {
         key={JSON.stringify([friendsChat.origin, friendsChat.actorCode, friendsChat.code])}
         initialChat={{ actorCode: friendsChat.actorCode, person: activeFriend }} onConversationReady={conversationReady}
         workspaceChat={{ toolbar: focusControl, covered: Boolean(friendsOpen || meOpen || preferences || newChat || ownedWorkspace),
-          onBack: () => { pendingReadOpen.current = undefined; setFriendsChat(undefined); setMobileDetail(false); } }} />
+          onBack: () => { pendingReadOpen.current = undefined; setMobileDetail(false); } }} />
       : screen === "chats" && selected ? <>
         <header className="im-header im-conversation-header">
           <IconButton label="返回聊天列表" testId="im-back" onClick={() => setMobileDetail(false)}><ArrowLeft size={21} /></IconButton>{focusControl}
