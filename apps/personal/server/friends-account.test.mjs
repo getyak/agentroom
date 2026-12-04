@@ -766,7 +766,7 @@ test('turning off mail delivery keeps existing sessions and the sign-in requirem
   assert.equal((await f.raw('register', { name: '不同账号', clientId: randomUUID() })).status, 401);
 });
 
-test('signing into a different existing account preserves a browser’s unlinked card until it can be verified', async t => {
+test('the first valid code signs a browser into the existing account and preserves its unlinked card', async t => {
   const f = await fixture(t, true);
   const owner = f.desktop();
   const primary = await owner.client().act({ action: 'register', name: '桌面名片', clientId: randomUUID() });
@@ -778,17 +778,37 @@ test('signing into a different existing account preserves a browser’s unlinked
   f.advance(60_001);
 
   const challenge = await f.raw('auth-start', { email: 'owner@example.test' }, legacy);
-  const verify = { challengeId: challenge.body.challengeId, code: f.outbox.get('owner@example.test') };
-  const conflict = await f.raw('auth-verify', verify, legacy);
-  assert.equal(conflict.body.error.code, 'friend_login_link_conflict');
-  const loginResult = await f.raw('auth-verify', { ...verify, useExisting: true }, legacy);
+  const verify = { challengeId: challenge.body.challengeId, code: f.outbox.get('owner@example.test'), name: '新输入的昵称' };
+  const loginResult = await f.raw('auth-verify', verify, legacy);
+  assert.equal(loginResult.status, 200);
   assert.deepEqual(loginResult.body.profile, primary.profile);
   const signedIn = { Cookie: legacyCookie + '; ' + loginResult.cookie.split(';')[0] };
+  assert.deepEqual((await f.raw(null, {}, signedIn)).body.profile, primary.profile);
+  assert.equal((await f.raw('auth-verify', verify, legacy)).body.error.code, 'friend_login_invalid_code');
   assert.match((await f.raw('auth-logout', {}, signedIn)).cookie, /^agentroom_account=;/);
 
   const second = await f.raw('auth-start', { email: 'browser@example.test' }, legacy);
   const recovered = await f.raw('auth-verify', { challengeId: second.body.challengeId, code: f.outbox.get('browser@example.test') }, legacy);
   assert.deepEqual(recovered.body.profile, oldBrowser.body.profile);
+});
+
+test('desktop restores the existing account session and can still verify its unlinked card afterwards', async t => {
+  const f = await fixture(t, true);
+  const desktop = f.desktop();
+  const legacy = await desktop.client().act({ action: 'register', name: '本机旧名片', clientId: randomUUID() });
+  await f.restart(true);
+  const email = 'existing@example.test';
+  const existing = await login(f.desktop().client(), f.outbox, email, '已有账号');
+  f.advance(60_001);
+
+  const signedIn = await login(desktop.client(), f.outbox, email);
+  assert.deepEqual(signedIn.profile, existing.profile);
+  const reopened = desktop.client();
+  assert.deepEqual((await reopened.state()).profile, existing.profile);
+  await reopened.act({ action: 'auth-logout' });
+
+  const recovered = await login(desktop.client(), f.outbox, 'legacy@example.test');
+  assert.deepEqual(recovered.profile, legacy.profile);
 });
 
 test('a POST waiting for its body must authenticate after logout', async t => {

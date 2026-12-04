@@ -6,7 +6,7 @@
 
 桌面「设置 → 账号」、「我」和「加好友」共用 Pile In 账号状态。应用启动时恢复本机的会话。好友页使用已加载的账号和好友状态，后台刷新时仍可输入搜索内容。暂时断网会保留当前账号和输入，退出或会话失效后才重新显示登录。用户可在好友页完成登录，并继续原本的搜索或邀请。
 
-首次登录会自动拥有好友码。当前设备已有旧名片时，会优先绑定原名片，保留好友码、好友关系、群和消息。Pile In 按标准化后的已验证邮箱识别唯一账号。在 Mac、iPhone 或网页版用 Apple、Google 或邮箱验证码登录同一个邮箱，会读取同一张名片及好友关系。Apple 的「隐藏邮件地址」会提供独立邮箱。已有账号时，可共享与旧账号一致的邮箱，或用旧账号原来的方式登录。Apple 自有邮箱和中继地址，以及 Gmail 和对应的 Workspace 邮箱，可以直接登录。使用提供方以外的邮箱时，先用验证码确认同一个地址。若提供方已返回邮箱，可以直接向该地址发送验证码。完成绑定后可以继续通过已绑定的方式直接登录。若邮箱已绑定别的名片，可以明确选择登录该账号并保留当前设备的旧名片。
+首次登录会自动拥有好友码。验证尚未注册的邮箱时，如果当前设备有未绑定的旧名片，系统会绑定该名片，保留好友码、好友关系、群和消息。Pile In 按标准化后的已验证邮箱识别唯一账号。在 Mac、iPhone 或网页版用 Apple、Google 或邮箱验证码登录同一个邮箱，会读取同一张名片及好友关系。Apple 的「隐藏邮件地址」会提供独立邮箱。已有账号时，可共享与旧账号一致的邮箱，或用旧账号原来的方式登录。Apple 自有邮箱和中继地址，以及 Gmail 和对应的 Workspace 邮箱，可以直接登录。使用提供方以外的邮箱时，先用验证码确认同一个地址。若提供方已返回邮箱，可以直接向该地址发送验证码。完成绑定后可以继续通过已绑定的方式直接登录。如果邮箱已有账号，验证通过后会直接登录该账号。当前设备上未绑定的旧名片仍可在退出后用另一个尚未注册的邮箱绑定。
 
 Mac、iPhone 和 Web 登录页均先显示服务已配置的 Apple 和 Google 入口。选择「使用邮箱验证码」进入邮箱步骤，也可返回选择其他登录方式。发送验证码后，登录页显示接收邮箱、有效期与重发状态，可更换邮箱或重新发送。
 
@@ -105,9 +105,9 @@ Synapse 使用 `jwt_config.enabled: true`、`algorithm: HS256`、`issuer: agentr
 | POST action | 参数 |
 | --- | --- |
 | `auth-start` | `email`，或使用 `providerReceipt, providerVerifier` 向提供方返回的地址发送验证码。返回 `challengeId, retryAt, expiresAt`，后者也返回接收邮箱 |
-| `auth-verify` | `challengeId, code, name?, useExisting?`，验证邮箱并建立会话。首次用外部邮箱绑定提供方时附加 `providerReceipt, providerVerifier` |
+| `auth-verify` | `challengeId, code, name?`，验证邮箱并建立会话。首次用外部邮箱绑定提供方时附加 `providerReceipt, providerVerifier` |
 | `auth-provider-start` | `provider, client, verifierHash`，返回短期登录页及 `state`。可直接向提供方地址发送验证码时公布 `providerEmailCode` |
-| `auth-provider-finish` | `receipt, verifier, name?, useExisting?`，兑换一次性回执并建立同样的账号会话 |
+| `auth-provider-finish` | `receipt, verifier, name?`，兑换一次性回执并建立同样的账号会话 |
 | `auth-logout` | 撤销当前会话，可用 `actorCode` 核对显示的已验证账号 |
 | `register` | `name, clientId`，仅用于未启用账号登录的旧服务 |
 | `lookup` | `code` |
@@ -132,6 +132,8 @@ Synapse 使用 `jwt_config.enabled: true`、`algorithm: HS256`、`issuer: agentr
 | `conversation-read` | `actorCode, key, operation, version?, messageId?, sequence?`，同步会话的手动未读和 Agent 阅读位置，返回 `{read,revision}` |
 | `react` | `code, actorCode, messageId, emoji, clientId`，设置私信回应 |
 | `group-react` | `groupId, actorCode, messageId, emoji, clientId`，设置好友群消息回应 |
+
+`auth-verify` 和 `auth-provider-finish` 以已验证邮箱为准。服务仍接受旧客户端发送的 `useExisting: true`。
 
 新好友关系的 `version` 为 0，已有关系的版本来自 GET 或查找结果。每次读写私信时重新核对好友或互关权限。`actorCode` 与当前会话账号一致。登录后的 GET 和登录响应附带本人的 `socialProfile` 与 `socialContacts`，并用 `profileNameEditing` 告知客户端是否支持编辑昵称。桌面代理确认本机旧会话已失效后，会用 `sessionExpired` 提供重新登录状态。好友模块使用独立 SQLite 数据库，不将正文送入本机 Agent 上下文。
 
