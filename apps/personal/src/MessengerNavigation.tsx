@@ -101,14 +101,14 @@ const attentionLabel = (chat: ConversationEntry) => {
   return chat.attentionKind === undefined && (chat.pendingApprovals || chat.status === "needs_input") ? "等待你审批" : "";
 };
 
-export function ConversationList({ threads, contacts, otherConversations = [], search, filter, selected, loading, onOpen, onNew, notifications, organization, reading, localReading, detailOpen }: {
+export function ConversationList({ threads, contacts, otherConversations = [], search, filter, selected, loading, onOpen, onNew, notifications, organization, reading, localReading, detailOpen = true }: {
   threads: ThreadSummary[]; contacts: Contact[]; otherConversations?: ConversationEntry[];
   search: string; filter: string; selected: string | null; loading: boolean;
-  onOpen: (id: string) => Promise<boolean>; onNew: () => void; notifications?: ConversationNotifications;
+  onOpen: (id: string) => Promise<boolean> | void; onNew: () => void; notifications?: ConversationNotifications;
   organization?: ConversationOrganization;
-  reading: ConversationReading;
-  localReading: LocalConversationUnread;
-  detailOpen: boolean;
+  reading?: ConversationReading;
+  localReading?: LocalConversationUnread;
+  detailOpen?: boolean;
 }) {
   const [pins, setPins] = useState(readPins);
   const [saveError, setSaveError] = useState(false);
@@ -134,17 +134,18 @@ export function ConversationList({ threads, contacts, otherConversations = [], s
       contact, participantKinds: participants.map(person => person.kind),
       members: chat.kind === "group" ? groupAvatarMembers(chat.memberIds, contacts) : undefined,
       preview: chat.lastMessage?.text, fallback: "开始这段聊天", status: chat.status,
-      unreadCount: reading.unreadCount(chat.conversationPreferenceKey, chat.readSequence, chat.readBaseline, chat.unreadCount),
+      unreadCount: reading?.unreadCount(chat.conversationPreferenceKey, chat.readSequence, chat.readBaseline, chat.unreadCount) ?? chat.unreadCount,
       readSequence: chat.readSequence, readHeadMessageId: chat.readHeadMessageId, localRead: true,
       pendingApprovals: chat.pendingApprovals, attentionKind: chat.attentionKind,
-      selected: selected === chat.id, onOpen: onReady => { void onOpen(chat.id).then(opened => { if (opened) onReady?.(); }); },
+      selected: selected === chat.id,
+      onOpen: onReady => { void Promise.resolve(onOpen(chat.id)).then(opened => { if (opened !== false) onReady?.(); }); },
     };
   });
   const readKey = (chat: ConversationEntry) =>
-    chat.preferenceReady !== false && reading.available(chat.preferenceKey) ? chat.preferenceKey : undefined;
+    chat.preferenceReady !== false && reading?.available(chat.preferenceKey) ? chat.preferenceKey : undefined;
   const allConversations = [...local, ...otherConversations].map(chat => {
     const key = readKey(chat);
-    return { ...chat, manualUnread: Boolean(reading.read(key)?.manualUnread || chat.localRead && localReading.marks.has(chat.id)) };
+    return { ...chat, manualUnread: Boolean(reading?.read(key)?.manualUnread || chat.localRead && localReading?.marks.has(chat.id)) };
   });
   const syncedKey = (chat: ConversationEntry) => organization?.available(chat.preferenceKey) ? chat.preferenceKey : undefined;
   const preference = (chat: ConversationEntry) => {
@@ -247,11 +248,11 @@ export function ConversationList({ threads, contacts, otherConversations = [], s
         aria-current={chat.selected || undefined} onClick={() => {
           const key = readKey(chat);
           const entering = !chat.selected || !detailOpen;
-          const prepared = entering && !key?.startsWith("shared/") ? reading.prepareOpen(key) : undefined;
-          const localMarked = entering && chat.localRead && localReading.marks.has(chat.id);
+          const prepared = entering && !key?.startsWith("shared/") ? reading?.prepareOpen(key) : undefined;
+          const localMarked = entering && chat.localRead && localReading?.marks.has(chat.id);
           chat.onOpen(prepared || localMarked ? () => {
             void prepared?.();
-            if (localMarked) void localReading.mark(chat.id, false);
+            if (localMarked) void localReading?.mark(chat.id, false);
           } : undefined);
         }} onKeyDown={e => {
           if (pinnedRow && !syncedKey(chat) && e.altKey && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) {
@@ -296,11 +297,12 @@ export function ConversationList({ threads, contacts, otherConversations = [], s
   const menuChat = menu && byId.get(menu.id);
   const menuKey = menuChat ? syncedKey(menuChat) : undefined;
   const menuReadKey = menuChat ? readKey(menuChat) : undefined;
+  const readError = reading?.error || localReading?.error;
   return <>
     {saveError && <p className="im-list-note" role="status">置顶更改暂未保存，关闭窗口后可能丢失。</p>}
     {notificationError && <p className="im-list-note" role="status">会话通知设置暂未保存。</p>}
     {organization?.error && <p className="im-list-note" role="alert">{organization.error}</p>}
-    {(reading.error || localReading.error) && <p className="im-list-note" role="alert">{reading.error || localReading.error}</p>}
+    {readError && <p className="im-list-note" role="alert">{readError}</p>}
     {(archiveAvailable || showArchive) && <button type="button" className="im-secondary im-chat-archive-toggle"
       data-testid="im-chat-archive" aria-pressed={showArchive} onClick={() => setShowArchive(current => !current)}>
       <Archive size={16} aria-hidden="true" />{showArchive ? "全部会话" : "已归档"}
@@ -318,14 +320,14 @@ export function ConversationList({ threads, contacts, otherConversations = [], s
       if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
       e.preventDefault(); const buttons = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")]; const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
       buttons[e.key === "Home" ? 0 : e.key === "End" ? buttons.length - 1 : (index + (e.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length]?.focus();
-    }}>{(menuReadKey || menuChat.localRead) && <button role="menuitem" data-testid={chatHasUnread(menuChat) ? "im-menu-mark-read" : "im-menu-mark-unread"}
-      disabled={reading.pending.has(menuReadKey ?? "")} onClick={() => {
+    }}>{(menuReadKey || menuChat.localRead && localReading) && <button role="menuitem" data-testid={chatHasUnread(menuChat) ? "im-menu-mark-read" : "im-menu-mark-unread"}
+      disabled={reading?.pending.has(menuReadKey ?? "")} onClick={() => {
         const unread = !chatHasUnread(menuChat);
-        if (menuReadKey) {
+        if (menuReadKey && reading) {
           void reading.mark(menuReadKey, unread, menuChat.readSequence).then(saved => {
-            if (saved && !unread && menuChat.localRead) void localReading.mark(menuChat.id, false, menuChat.readHeadMessageId);
+            if (saved && !unread && menuChat.localRead) void localReading?.mark(menuChat.id, false, menuChat.readHeadMessageId);
           });
-        } else void localReading.mark(menuChat.id, unread, menuChat.readHeadMessageId);
+        } else void localReading?.mark(menuChat.id, unread, menuChat.readHeadMessageId);
         closeMenu(true);
       }}>{chatHasUnread(menuChat) ? <><MailOpen size={16} aria-hidden="true" />标为已读</> : <><Mail size={16} aria-hidden="true" />标为未读</>}</button>}
     <button role="menuitem" data-testid="im-menu-pin" disabled={awaitingRegistration(menuChat) || organization?.pending.has(menuKey ?? "")}
