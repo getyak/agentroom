@@ -182,6 +182,8 @@ try {
     const recordedAt = Date.now();
     await chat.getByTestId('web-owned-chat-input').fill(question(webMarker));
     await chat.getByTestId('web-owned-chat-send').click();
+    await expect(chat.getByTestId('web-owned-chat-input')).toHaveValue('');
+    await expect(chat.getByTestId('web-owned-chat-pending-message')).toContainText(question(webMarker));
     await expect.poll(() => submitStatus, { message: 'The relay accepted the send before the browser lost its response', timeout: 12_000 }).toBe(200);
     const [clientId] = webSends;
     const scope = { actorCode: owner.profile.code, sourceId: source.id, agentId, threadId: original.id, clientId };

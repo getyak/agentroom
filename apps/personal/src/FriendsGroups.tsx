@@ -1,4 +1,4 @@
-import { AccountDraftConflict, useAccountConversationDraft, type AccountDraftDelivery } from "./account-conversation-draft";
+import { AccountDraftConflict, useAccountConversationDraft } from "./account-conversation-draft";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ArrowLeft, AtSign, Link2, Plus, Users } from "lucide-react";
 import { api, key, RequestError } from "./api";
@@ -14,13 +14,16 @@ import { friendAction, friendError } from "./friend-api";
 import { FriendDining, type DiningPlan, type DiningArea } from "./FriendDining";
 import { friendShareUrl } from "./friend-share-links";
 import { useFriendReadPosition } from "./use-friend-read-position";
+import { pendingChatRow, type ChatSend } from "./chat-outbox";
+import { useFriendSendQueue } from "./use-friend-send-queue";
+import { FriendPendingMessage } from "./FriendPendingMessage";
 import { FriendHistoryControl, useFriendHistory, type FriendHistoryPage } from "./FriendHistory";
 
 export type FriendPerson = { code: string; name: string };
 export type FriendRoomSummary = { id: string; title: string; owner: string; membership: "joined" | "invited"; avatarMembers?: string[] };
 type RoomAgent = { id: string; name: string; owner: string; access?: "source"; canCall?: boolean; appearance?: SyncedAgentAppearance };
 export type FriendReaction = { from: string; emoji: string };
-type RoomMessage = { id: string; name: string; from: string; text: string; createdAt: string; agentId?: string; jobState?: "queued" | "running" | "finished" | "failed"; reactions?: FriendReaction[]; replyTo?: string };
+type RoomMessage = { id: string; outgoingClientId?: string; name: string; from: string; text: string; createdAt: string; agentId?: string; jobState?: "queued" | "running" | "finished" | "failed"; reactions?: FriendReaction[]; replyTo?: string };
 type RoomDetail = { room: FriendRoomSummary; people: FriendPerson[]; agents: RoomAgent[]; shareRecipients?: string[] | null;
   dining?: DiningPlan | null; diningAreas?: DiningArea[] };
 export type SourceAgent = { id: string; name: string };
@@ -131,21 +134,30 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, li
   const [error, setError] = useState("");
   const [leaving, setLeaving] = useState(false);
   const epoch = useRef(0);
-  const pending = useRef<{ text: string; target: string; clientId: string; replyTo?: string; draft: AccountDraftDelivery }>(null);
+  const outboxScope = JSON.stringify([profile.code, "group", groupId]);
+  const outbox = useFriendSendQueue(outboxScope);
+  const { queued, current: pending, clear: clearPending, remove: removePending } = outbox;
+  const [sending, setSending] = useState(false);
+  const transmitting = useRef(false);
   const timeline = useRef<HTMLDivElement>(null);
   const composerInput = useRef<HTMLTextAreaElement>(null);
   const follow = useRef(true);
   const clearAccess = useCallback(() => {
     setView(null);
     setReplyTarget(null);
-    pending.current = null;
-  }, []);
+    clearPending();
+  }, [clearPending]);
   const history = useFriendHistory<RoomMessage>(profile.code, { groupId }, timeline, problem => {
     epoch.current++;
     clearAccess();
     setError(friendError(problem));
   });
   const { messages, latest, clear, cancelOlder } = history;
+  const head = queued[0];
+  const outgoing = queued.filter(send => pendingChatRow(messages, send));
+  useEffect(() => {
+    if (!sending && head && !pendingChatRow(messages, head)) removePending(head.clientId);
+  }, [head, messages, removePending, sending]);
   const wasListed = useRef(listed);
   useLayoutEffect(() => {
     if (listed === false) {
@@ -174,7 +186,8 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, li
   const refresh = useCallback(async () => {
     const turn = ++epoch.current;
     try {
-      const room = await friendAction<RoomDetail & FriendHistoryPage<RoomMessage>>("group-view", { groupId, ...(messageReactions && { actorCode: profile.code }) });
+      const room = await friendAction<RoomDetail & FriendHistoryPage<RoomMessage>>("group-view", { groupId, ...(messageReactions && { actorCode: profile.code }),
+        ...(readPositions && { includeOutgoingReceipts: true }) });
       if (turn === epoch.current) {
         setView(room); latest(room);
         if (!requestedAgent || room.agents?.some(agent => agent.id === requestedAgent && agent.access === "source" && agent.canCall)) {
@@ -190,13 +203,13 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, li
         setError(friendError(error));
       }
     }
-  }, [clear, clearAccess, groupId, latest, messageReactions, onConversationReady, profile.code, requestedAgent]);
+  }, [clear, clearAccess, groupId, latest, messageReactions, onConversationReady, profile.code, readPositions, requestedAgent]);
   const refreshBindings = useCallback(async () => {
     if (!browser) setBindings((await api<{ bindings: typeof bindings }>("/friends/group-codex", { groupId, action: "list" })).bindings);
   }, [browser, groupId]);
   useEffect(() => { void refresh(); return () => { epoch.current++; }; }, [listed, refresh, revision, refreshCount]);
   useEffect(() => { void refreshBindings().catch(error => setError(friendError(error))); }, [refreshBindings, revision]);
-  useEffect(() => { if (timeline.current && follow.current) timeline.current.scrollTop = timeline.current.scrollHeight; }, [messages.at(-1)?.id]);
+  useEffect(() => { if (timeline.current && follow.current) timeline.current.scrollTop = timeline.current.scrollHeight; }, [messages.at(-1)?.id, outgoing.at(-1)?.clientId]);
 
   const run = async (operation: () => Promise<void>) => {
     if (busy) return;
@@ -205,26 +218,52 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, li
     catch (error) { setError(friendError(error)); }
     finally { setBusy(false); }
   };
+  const transmit = async (submission: ChatSend) => {
+    if (!showRoom || transmitting.current || pending.current[0]?.clientId !== submission.clientId) return;
+    const { clientId, text, target: destination, replyTo } = submission;
+    if (destination && !targets.some(agent => agent.id === destination) || replyTo && !messageReplies) {
+      setError("当前无法发送这条消息，请检查引用或 Agent 权限。");
+      return;
+    }
+    if (!outbox.markAttempted(submission)) { setError("无法更新待发送消息。"); return; }
+    transmitting.current = true;
+    setSending(true);
+    setError("");
+    try {
+      const { message } = await friendAction<{ message: RoomMessage }>("group-send", { groupId, text, clientId,
+        ...(destination && { targetAgentId: destination }), ...(replyTo && { replyTo }),
+        ...((requestActors || replyTo) && { actorCode: profile.code }),
+        ...(!browser && { expectedProfileCode: profile.code }),
+      });
+      if (pending.current[0]?.clientId !== submission.clientId) return;
+      epoch.current++;
+      removePending(clientId);
+      history.append(message);
+      void refresh();
+    } catch (failure) {
+      if (pending.current[0]?.clientId === submission.clientId) setError(friendError(failure));
+    } finally {
+      transmitting.current = false;
+      setSending(false);
+    }
+  };
   const send = (e: FormEvent) => {
     e.preventDefault();
     const text = draft.trim();
     if (!text || busy || targetUnavailable || replyUnavailable) return;
-    const destination = target;
-    const replyTo = messageReplies ? replyTarget?.id : undefined;
-    if (pending.current?.text !== text || pending.current.target !== destination || pending.current.replyTo !== replyTo) {
-      pending.current = { text, target: destination, clientId: key(), replyTo, draft: draftSync.captureDelivery() };
+    const submission = { text, target, clientId: key(), replyTo: messageReplies ? replyTarget?.id : undefined,
+      createdAt: new Date().toISOString() };
+    if (!outbox.enqueue(submission)) {
+      setError("无法在此设备保存待发消息，草稿已保留。");
+      return;
     }
-    const { clientId, draft: submittedDraft } = pending.current;
-    void run(async () => {
-      await friendAction("group-send", { groupId, text, clientId,
-        ...(destination && { targetAgentId: destination }), ...(replyTo && { replyTo, actorCode: profile.code }) });
-      pending.current = null;
-      draftSync.clearSent(submittedDraft);
-      setReplyTarget(current => current?.id === replyTo ? null : current);
-      follow.current = true;
-      await refresh();
-    });
+    follow.current = true;
+    draftSync.clearSent(draftSync.captureDelivery());
+    setReplyTarget(null);
   };
+  useEffect(() => {
+    if (showRoom && head && !head.attempted && !sending && pendingChatRow(messages, head)) void transmit(head);
+  });
   const add = () => void run(async () => {
     if (!selectedAgent || !recipients?.length || recipientPeople.length !== recipients.length) return;
     const { agentId } = await api<{ agentId: string }>("/friends/group-codex", { action: "add", groupId, contactId: selectedAgent.id, recipients });
@@ -327,7 +366,11 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, li
                 await refresh();
               }} />}
           </div>
-        </div>) : <p className="friends-muted">还没有消息。</p>}
+        </div>) : !outgoing.length && <p className="friends-muted">还没有消息。</p>}
+        {outgoing.map(item => <FriendPendingMessage key={item.clientId} send={item} sending={sending && item === head}
+          reply={item.replyTo ? byMessageId.get(item.replyTo) : undefined} jump={id => jumpToFriendMessage(timeline.current, id)}
+          retry={item === head ? () => void transmit(item) : undefined}
+          discard={() => { if (removePending(item.clientId)) setError(""); }} />)}
       </div>
       <AccountDraftConflict draft={draftSync} />
       <form className="friends-field" onSubmit={send}>
@@ -347,7 +390,7 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, li
             </select>
           </label>}
           <ComposerEmojiButton input={composerInput} onChange={setDraft} />
-        </>} send={<ChatSendButton testId="friends-group-send" sending={busy} disabled={busy || targetUnavailable || replyUnavailable || !draft.trim()} />}>
+        </>} send={<ChatSendButton testId="friends-group-send" sending={sending} disabled={busy || targetUnavailable || replyUnavailable || !draft.trim()} />}>
           <textarea ref={composerInput} aria-label="发送好友群消息" onKeyDown={submitComposerOnEnter} data-testid="friends-group-input"
             placeholder="发送消息…" value={draft} maxLength={4000} rows={1} onChange={e => setDraft(e.target.value)} />
         </ChatComposer>

@@ -5,7 +5,7 @@ import { friendError } from "./friend-api";
 import { friendImageLimit, type FriendImageDescriptor } from "./friend-image-contract";
 import { friendImageDimensions } from "./friend-image-dimensions";
 
-const previewSource = (base64: string) => `data:image/jpeg;base64,${base64}`;
+export const friendImagePreviewSource = (base64: string) => `data:image/jpeg;base64,${base64}`;
 
 function jpegBase64(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -49,7 +49,7 @@ export async function prepareFriendImage(file: File): Promise<string> {
 
 export function FriendImageDraft({ base64, disabled, onRemove }: { base64: string; disabled: boolean; onRemove: () => void }) {
   return <div className="friends-image-draft" data-testid="friends-image-draft">
-    <img src={previewSource(base64)} alt="待发送的图片" />
+    <img src={friendImagePreviewSource(base64)} alt="待发送的图片" />
     <button type="button" className="friends-text" data-testid="friends-image-draft-remove" disabled={disabled} onClick={onRemove}>移除图片</button>
   </div>;
 }
@@ -116,9 +116,9 @@ export function FriendMessageImage({ image, messageId, actorCode, code, isCurren
 
   return <div className="friends-image-message">
     {base64 ? <>
-      <img className="friends-image-preview" data-testid="friends-image-preview" src={previewSource(base64)} alt="好友私信图片" />
+      <img className="friends-image-preview" data-testid="friends-image-preview" src={friendImagePreviewSource(base64)} alt="好友私信图片" />
       <div className="friends-actions">
-        <a ref={download} className="friends-button" data-testid="friends-image-download" href={previewSource(base64)} download={`AgentRoom-${messageId}.jpg`}>
+        <a ref={download} className="friends-button" data-testid="friends-image-download" href={friendImagePreviewSource(base64)} download={`AgentRoom-${messageId}.jpg`}>
           <Download size={14} />保存图片
         </a>
         <button type="button" className="friends-text" onClick={() => { focusOnChange.current = true; setBase64(undefined); }}>收起</button>

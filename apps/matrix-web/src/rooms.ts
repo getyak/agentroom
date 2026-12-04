@@ -8,7 +8,7 @@ import { isMXID } from './transport.ts';
 const megolm = 'm.megolm.v1.aes-sha2';
 export type RoomRow = { id: string; name: string };
 export type MessageRow = { id: string; from: string; time?: number; text?: string; image?: true; fileName?: string; audio?: true; unsupportedAttachment?: true;
-  original?: boolean; replyTo?: string; quote?: ReplyQuote };
+  original?: boolean; ownTransactionId?: string; replyTo?: string; quote?: ReplyQuote };
 type TextFileAnchor = EncryptedEventAnchor & { generation: RoomGeneration; attachment: EncryptedTextFile };
 type AudioAnchor = EncryptedEventAnchor & { generation: RoomGeneration; attachment: EncryptedAudio };
 export const timelineLimit = 150;

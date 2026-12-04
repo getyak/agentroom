@@ -419,7 +419,7 @@ private struct RoomMatrixChatView: View {
         .onChange(of: matrix.account) { _, _ in composer = RoomMatrixComposerState() }
         .onChange(of: matrix.owner) { _, _ in composer = RoomMatrixComposerState() }
         .onChange(of: store.accountSessionID) { _, current in
-            if composer.replyTarget != nil { composer = RoomMatrixComposerState() }
+            composer = RoomMatrixComposerState()
             friendsSessionID = current
         }
         .onChange(of: scenePhase) { _, phase in
@@ -547,6 +547,12 @@ private struct RoomMatrixChatView: View {
                             quoteFocus = focusRequest.targetID
                         }
                     }
+                }
+                ForEach(composer.unconfirmedSubmissions, id: \.id) { submission in
+                    localSendRow(submission, status: "Send unconfirmed")
+                }
+                if let submission = composer.sendingSubmission {
+                    localSendRow(submission, status: "Sending…")
                 }
             }
             .padding()
@@ -793,6 +799,19 @@ private struct RoomMatrixChatView: View {
               target.original(in: messages, timelineID: timelineID) != nil else { return }
         composer.selectReply(target)
         composerFocused = true
+    }
+
+    private func localSendRow(_ submission: RoomMatrixComposerState.Submission, status: LocalizedStringKey) -> some View {
+        VStack(alignment: .trailing, spacing: 4) {
+            Text(submission.text)
+                .padding(10)
+                .background(RoomTheme.accent.opacity(0.12), in: .rect(cornerRadius: 16))
+            Text(status)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .accessibilityIdentifier("room-matrix-local-send")
     }
 
     private func send() {

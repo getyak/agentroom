@@ -187,6 +187,12 @@ final class RoomStore {
         let requiresReview: Bool
     }
 
+    private struct AgentTextSubmission: Codable {
+        let text: String
+        let accountBinding: String
+        let createdAt: Date
+    }
+
     private struct Receipt: Codable {
         let fingerprint: String
         let requestId: String
@@ -194,6 +200,7 @@ final class RoomStore {
         var sourceApproval: RoomSourceApprovalSubmission? = nil
         var shareRenewal: ShareRenewalIntent? = nil
         var shareCreate: RoomAgentShareDraft? = nil
+        var agentText: AgentTextSubmission? = nil
     }
 
     private struct CachedSharedCard {
@@ -2568,7 +2575,8 @@ final class RoomStore {
             guard result.message.image?.isSupported == true, result.message.from == current.profile.code,
                   UUID(uuidString: result.message.id)?.uuidString.lowercased() == result.message.id else { throw RoomFriendPhoto.unreadable }
             friendLoads.removeValue(forKey: chat.id)
-            let message = friendMessage(result.message, chat: chat, account: current)
+            var message = friendMessage(result.message, chat: chat, account: current)
+            message.outgoingClientID = upload.clientID
             if messages[chat.id]?.contains(where: { $0.id == message.id }) != true {
                 messages[chat.id, default: []].append(message)
             }
@@ -2959,23 +2967,49 @@ final class RoomStore {
         }
     }
 
+    func pendingAgentMessage(in chat: RoomChat) -> RoomMessage? {
+        guard chat.kind == .agent, let account, let session, messages[chat.id] != nil,
+              sharedReadOnlyNotice(chat) == nil,
+              let receipt = receipts["message/" + chat.id], let submission = receipt.agentText,
+              submission.accountBinding == friendsTextAccountBinding(account) else { return nil }
+        return RoomMessage(id: receipt.requestId, text: submission.text, sender: session.name, isMine: true,
+                           time: submission.createdAt, outgoingClientID: receipt.requestId)
+    }
+
     func prepareAgentMessage(chat: RoomChat, text: String) -> RoomMessage? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !busy, chat.kind == .agent, !trimmed.isEmpty, let session,
+        guard chat.kind == .agent, !trimmed.isEmpty, let account, messages[chat.id] != nil,
               sharedReadOnlyNotice(chat) == nil else { return nil }
-        let previous = receipts["message/" + chat.id]
-        if let previous, previous.fingerprint != Self.fingerprint(trimmed) {
+        let key = "message/" + chat.id
+        let previous = receipts[key]
+        let fingerprint = Self.fingerprint(trimmed)
+        guard previous == nil || previous?.fingerprint == fingerprint && previous?.agentText == nil else {
             errorMessage = String(localized: "The previous request is unconfirmed. Retry the same request first.")
             return nil
         }
-        let clientID = previous?.requestId ?? UUID().uuidString
-        return RoomMessage(id: clientID, text: trimmed, sender: session.name, isMine: true,
-                           time: .now, outgoingClientID: clientID)
+        let submission = AgentTextSubmission(text: trimmed, accountBinding: friendsTextAccountBinding(account), createdAt: .now)
+        let receipt = Receipt(fingerprint: fingerprint, requestId: previous?.requestId ?? UUID().uuidString, agentText: submission)
+        var next = receipts
+        next[key] = receipt
+        do {
+            try RoomKeychain.save(next, key: "receipts")
+            receipts = next
+            return pendingAgentMessage(in: chat)
+        } catch {
+            errorMessage = String(localized: "Couldn’t save the pending message. Your draft is still here.")
+            return nil
+        }
+    }
+
+    func discardAgentMessage(in chat: RoomChat, id: String) {
+        guard pendingAgentMessage(in: chat)?.id == id else { return }
+        finishReceipt("message/" + chat.id)
     }
 
     func sendAgentMessage(chat: RoomChat, text: String, proposedID: String) async -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard chat.kind == .agent, !trimmed.isEmpty, let current = account else { return false }
+        guard chat.kind == .agent, !trimmed.isEmpty, let current = account,
+              pendingAgentMessage(in: chat)?.id == proposedID else { return false }
         let shared = sharedCards[chat.id].flatMap { $0.canRead ? $0 : nil }
         guard !chat.id.hasPrefix("shared/") || (shared != nil && sharedReadOnlyNotice(chat) == nil) else { return false }
         let sharedRevision = sharedCardRevision

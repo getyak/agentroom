@@ -16,6 +16,10 @@ export type OutboundPermit = {
   noteResponse?(status: number): void;
 };
 
+export function matrixSendTransaction(draftId: string) {
+  return 'agentroom-web-' + draftId;
+}
+
 export function matrixEncryptedSendPath(roomId: string, transaction: string) {
   return '/_matrix/client/v3/rooms/' + encodeURIComponent(roomId) + '/send/m.room.encrypted/' + encodeURIComponent(transaction);
 }

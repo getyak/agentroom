@@ -22,7 +22,8 @@ struct RoomChatView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.calendar) private var calendar
     @State private var sending = false
-    @State private var agentSendPreview: RoomMessage?
+    @State private var sendingAgentID: String?
+    @State private var uncertainAgentRemoval: String?
     @State private var uncertainTextRemoval: String?
     @State private var nearBottom = true
     @State private var timestampReveal: CGFloat = 0
@@ -234,6 +235,17 @@ struct RoomChatView: View {
                 } message: {
                     Text("The message may already have reached the conversation. Removing it only clears this iPhone’s pending copy.")
                 }
+                .confirmationDialog("Remove this pending message?", isPresented: Binding(
+                    get: { uncertainAgentRemoval != nil },
+                    set: { if !$0 { uncertainAgentRemoval = nil } }
+                ), titleVisibility: .visible) {
+                    Button("Remove from queue", role: .destructive) {
+                        if let id = uncertainAgentRemoval { store.discardAgentMessage(in: chat, id: id) }
+                        uncertainAgentRemoval = nil
+                    }
+                } message: {
+                    Text("The message may already have reached the conversation. Removing it only clears this iPhone’s pending copy.")
+                }
                 .accessibilityIdentifier("room-chat-detail")
                 .overlay(alignment: .bottomTrailing) {
                     if !nearBottom, tailID != nil {
@@ -302,6 +314,8 @@ struct RoomChatView: View {
                 excerptSubmission = outcome.pending(after: submission, previous: excerptSubmission)
                 if case .sent = outcome {
                     clearExcerpt(submission.route)
+                } else if case .notSent = outcome, excerptSubmission == nil, draft.isEmpty {
+                    draft = submission.text
                 }
             }
         }
@@ -360,6 +374,8 @@ struct RoomChatView: View {
             }
         }
         .onChange(of: store.accountSessionID) { _, _ in
+            sendingAgentID = nil
+            uncertainAgentRemoval = nil
             opensFilesAfterPanel = false
             composerSheet = nil
         }
@@ -521,10 +537,21 @@ struct RoomChatView: View {
                             .background(RoomTheme.accent.opacity(0.12), in: .rect(cornerRadius: 16))
                             .accessibilityIdentifier("room-message-" + entry.message.id)
                             .frame(maxWidth: .infinity, alignment: .trailing)
-                        Text("Sending…")
+                        if sendingAgentID == entry.message.id {
+                            Text("Sending…")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .trailing)
+                        } else {
+                            HStack {
+                                Text("Send unconfirmed")
+                                Button("Retry") { transmitAgentMessage(entry.message) }
+                                    .accessibilityIdentifier("room-agent-send-retry")
+                                Button("Remove") { uncertainAgentRemoval = entry.message.id }
+                            }
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, alignment: .trailing)
+                        }
                     } else {
                         messageRow(entry.message, previous: entry.previous, scroll: scroll)
                         if entry.message.id == tailID {
@@ -545,6 +572,7 @@ struct RoomChatView: View {
                     else { visibleAgentReplies.remove(entry.message.id) }
                 }
             }
+            pendingAttachmentAndExcerptRows
             ForEach(pending, id: \.id) { approval in
                 NavigationLink {
                     RoomApprovalView(store: store, initialApproval: approval)
@@ -564,6 +592,41 @@ struct RoomChatView: View {
         .scrollTargetLayout()
     }
 
+    @ViewBuilder
+    private var pendingAttachmentAndExcerptRows: some View {
+        if let scope = photoScope, photoDraftScope == scope, let request = photoSend.request,
+           !messages.contains(where: { $0.outgoingClientID == request.clientID }) {
+            localSendPreview(status: sending ? "Sending…" : "Send unconfirmed") {
+                if let preview = UIImage(data: request.photo.jpeg) {
+                    Image(uiImage: preview).resizable().scaledToFit().frame(maxWidth: 180, maxHeight: 180)
+                        .accessibilityLabel("Pending photo")
+                }
+                if !request.caption.isEmpty { Text(request.caption) }
+            }
+        }
+        if let scope = textAttachmentScope, textAttachmentDraftScope == scope, let request = textAttachmentDraft.pending {
+            localSendPreview(status: sending ? "Sending…" : "Send unconfirmed") {
+                Text(request.text)
+                ForEach(request.files, id: \.name) { file in RoomTextAttachmentLabel(file: file.summary) }
+            }
+        }
+        if let submission = excerptAttempt?.submission ?? excerptSubmission, isExcerptActive(submission.route) {
+            localSendPreview(status: sending ? "Sending…" : "Send unconfirmed") {
+                Text(submission.text)
+            }
+        }
+    }
+
+    private func localSendPreview<Content: View>(status: LocalizedStringKey, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .trailing, spacing: 4) {
+            VStack(alignment: .trailing, spacing: 6, content: content)
+                .padding(10)
+                .background(RoomTheme.accent.opacity(0.12), in: .rect(cornerRadius: 16))
+            Text(status).font(.footnote).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+
     private func timelineRows(pendingText: [RoomStore.PendingFriendsText]) -> [TimelineRow] {
         var previous: RoomMessage?
         var previousTime: Date?
@@ -573,7 +636,7 @@ struct RoomChatView: View {
             if let date = message.time { previousTime = date }
             return entry
         }
-        if let preview = agentSendPreview, !rows.contains(where: { $0.id == preview.timelineID }) {
+        if let preview = store.pendingAgentMessage(in: chat), !rows.contains(where: { $0.id == preview.timelineID }) {
             rows.append(TimelineRow(message: preview, previous: previous, previousTime: previousTime,
                                     waitingForAgentReceipt: true))
         }
@@ -921,7 +984,7 @@ struct RoomChatView: View {
             Spacer(minLength: 4)
             Button {
                 // An explicit removal restores the caption to the ordinary draft.
-                draft = photoCaption
+                draft = photoSend.request?.caption ?? photoCaption
                 discardPhotoDraft()
                 composerFocused = true
             } label: {
@@ -1101,8 +1164,8 @@ struct RoomChatView: View {
               targetAvailable, store.messages[chat.id] != nil,
               replyTarget == nil || store.supportsFriendReplies else { return false }
         if let excerpt {
-            return isExcerptActive(excerpt) &&
-                (1...RoomAgentExcerptDraft.maximumDraftLength).contains(draft.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count)
+            return isExcerptActive(excerpt) && (excerptSubmission != nil ||
+                (1...RoomAgentExcerptDraft.maximumDraftLength).contains(draft.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count))
         }
         if photoDraft != nil {
             return photoWriteEligible && photoScope == photoDraftScope &&
@@ -1112,7 +1175,8 @@ struct RoomChatView: View {
             guard textAttachmentsAvailable, textAttachmentDraftScope == textAttachmentScope else { return false }
             if textAttachmentDraft.pending != nil { return true }
         }
-        return !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return store.pendingAgentMessage(in: chat) == nil &&
+            !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private func send() {
@@ -1121,6 +1185,7 @@ struct RoomChatView: View {
             sending = true
             let submission = excerptSubmission ?? RoomAgentExcerptSubmission(route: excerpt, text: draft)
             excerptAttempt = ExcerptAttempt(submission: submission)
+            draft = ""
             return
         }
         if let photoDraft {
@@ -1129,12 +1194,15 @@ struct RoomChatView: View {
             if photoSend.request == nil {
                 photoSend.request = RoomFriendImageSend(photo: photoDraft,
                     caption: photoCaption.trimmingCharacters(in: .whitespacesAndNewlines), replyTo: replyTarget?.id)
+                photoCaption = ""
+                replyTarget = nil
             }
             photoSend.attempt = UUID()
             return
         }
         if !textAttachmentDraft.files.isEmpty {
             guard textAttachmentDraft.request(text: draft) != nil else { return }
+            draft = ""
             sending = true
             textAttachmentError = nil
             textAttachmentSendAttempt = UUID()
@@ -1150,16 +1218,17 @@ struct RoomChatView: View {
             return
         }
         guard let preview = store.prepareAgentMessage(chat: chat, text: outgoing) else { return }
-        sending = true
-        agentSendPreview = preview
-        let outgoingRevision = draftActions.editNumber()
+        draft = ""
+        transmitAgentMessage(preview)
+    }
+
+    private func transmitAgentMessage(_ preview: RoomMessage) {
+        guard isActiveChat, sendingAgentID == nil, store.pendingAgentMessage(in: chat)?.id == preview.id else { return }
+        sendingAgentID = preview.id
         let accountSession = store.accountSessionID
         Task {
-            let sent = await store.sendAgentMessage(chat: chat, text: outgoing, proposedID: preview.id)
-            guard store.accountSessionID == accountSession else { return }
-            if sent, draft == outgoing, draftActions.editNumber() == outgoingRevision { draft = "" }
-            agentSendPreview = nil
-            sending = false
+            _ = await store.sendAgentMessage(chat: chat, text: preview.text, proposedID: preview.id)
+            if store.accountSessionID == accountSession, sendingAgentID == preview.id { sendingAgentID = nil }
         }
     }
 
@@ -1212,8 +1281,6 @@ struct RoomChatView: View {
     private func sendTextAttachments(scroll: ScrollViewProxy) async {
         guard let attempt = textAttachmentSendAttempt, let request = textAttachmentDraft.pending,
               let scope = textAttachmentDraftScope, textAttachmentScope == scope else { return }
-        let submittedDraft = draft
-        let submittedRevision = draftActions.editNumber()
         defer {
             if textAttachmentSendAttempt == attempt {
                 textAttachmentSendAttempt = nil
@@ -1223,9 +1290,6 @@ struct RoomChatView: View {
         do {
             try await store.sendOwnedTextAttachments(request, chat: chat, scope: scope)
             guard !Task.isCancelled, textAttachmentScope == scope, textAttachmentSendAttempt == attempt else { return }
-            if draft == submittedDraft, draftActions.editNumber() == submittedRevision, request.matchesDraft(submittedDraft) {
-                draft = ""
-            }
             clearTextAttachmentDraft()
             withAnimation(reduceMotion ? nil : .snappy) { scroll.scrollTo("timeline-bottom", anchor: .bottom) }
         } catch {

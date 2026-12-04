@@ -5,7 +5,7 @@ type MatrixDraftFields = {
   text: string; agentId?: string; includeHistory?: boolean; replyTo?: string;
   agentCard?: MatrixAgentCard; contactCard?: MatrixContactCard; cardContactId?: string; cardSelectionId?: string;
 };
-export type MatrixSendAttempt = MatrixDraftFields & { transactionId: string; revision: number; deviceId: string };
+export type MatrixSendAttempt = MatrixDraftFields & { transactionId: string; revision: number; deviceId: string; detached?: true };
 export type MatrixDraft = MatrixDraftFields & { revision: number; attempt?: MatrixSendAttempt; recoveryError?: string };
 
 const emptyDraft: MatrixDraft = { text: "", revision: 0 };
@@ -64,7 +64,8 @@ function restore(key: string): MatrixDraft {
     return { ...draft, recoveryError: unreadableDraft };
   return { ...draft, attempt: { text: attempt.text, agentId: attempt.agentId, includeHistory: attempt.includeHistory,
     replyTo: attempt.replyTo, agentCard: attempt.agentCard, contactCard: attempt.contactCard, cardContactId: attempt.cardContactId, cardSelectionId: attempt.cardSelectionId,
-    transactionId: attempt.transactionId, revision: attempt.revision, deviceId: attempt.deviceId } };
+    transactionId: attempt.transactionId, revision: attempt.revision, deviceId: attempt.deviceId,
+    ...(attempt.detached === true && { detached: true }) } };
 }
 
 function read(key: string): MatrixDraft {
@@ -104,14 +105,16 @@ export function beginMatrixSend(key: string, deviceId: string): MatrixSendAttemp
   const current = read(key);
   const { attempt, text, agentId, replyTo, agentCard, contactCard, cardContactId, cardSelectionId, revision } = current;
   if (current.recoveryError || (attempt ? attempt.deviceId !== deviceId : !text.trim() && !agentCard && !contactCard)) return;
-  const request = attempt ?? { text: agentId ? text.trim() : text, agentId, replyTo, agentCard, contactCard, cardContactId, cardSelectionId,
-    includeHistory: Boolean(agentId && current.includeHistory), revision, deviceId, transactionId: crypto.randomUUID() };
-  return persist(key, { ...current, attempt: request, includeHistory: undefined }, true) ? request : undefined;
+  if (attempt) return attempt;
+  const request: MatrixSendAttempt = { text: agentId ? text.trim() : text, agentId, replyTo, agentCard, contactCard, cardContactId, cardSelectionId,
+    includeHistory: Boolean(agentId && current.includeHistory), revision, deviceId, transactionId: crypto.randomUUID(), detached: true };
+  return persist(key, { text: "", revision, attempt: request }, true) ? request : undefined;
 }
 
 export function finishMatrixSend(key: string, attempt: MatrixSendAttempt) {
   const current = read(key);
   if (current.attempt?.transactionId !== attempt.transactionId) return true;
+  if (attempt.detached) return persist(key, { ...current, attempt: undefined }, false);
   const sameCard = current.cardSelectionId || attempt.cardSelectionId
     ? current.cardSelectionId === attempt.cardSelectionId
     : current.cardContactId === attempt.cardContactId && JSON.stringify(current.agentCard ?? current.contactCard) === JSON.stringify(attempt.agentCard ?? attempt.contactCard);
@@ -124,6 +127,11 @@ export function finishMatrixSend(key: string, attempt: MatrixSendAttempt) {
 export function rejectMatrixSend(key: string, attempt: MatrixSendAttempt) {
   const current = read(key);
   if (current.attempt?.transactionId !== attempt.transactionId) return true;
+  if (attempt.detached && current.revision === attempt.revision) {
+    const { text, agentId, replyTo, agentCard, contactCard, cardContactId, cardSelectionId } = attempt;
+    return persist(key, { text, agentId, replyTo, agentCard, contactCard, cardContactId, cardSelectionId,
+      revision: current.revision }, false);
+  }
   return persist(key, { ...current, attempt: undefined }, false);
 }
 

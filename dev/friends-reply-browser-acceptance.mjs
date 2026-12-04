@@ -104,6 +104,41 @@ try {
     read: () => act(peer, 'messages', { code: viewerCode, actorCode: peerCode }),
   });
 
+  const delayed = 'A message visible before the server receives it';
+  const nextMessage = 'A second message queued before the first is confirmed';
+  const nextDraft = 'New text typed while two sends are pending';
+  const allowSend = Promise.withResolvers();
+  const sendSeen = Promise.withResolvers();
+  const holdSend = async route => {
+    if (route.request().method() !== 'POST' || route.request().postDataJSON()?.text !== delayed) return route.fallback();
+    sendSeen.resolve();
+    await allowSend.promise;
+    await route.continue();
+  };
+  await page.route(service.origin + '/api/friends', holdSend);
+  try {
+    const directComposer = page.getByTestId('friends-message-input');
+    await directComposer.fill(delayed);
+    await page.getByTestId('friends-send').click();
+    await sendSeen.promise;
+    await expect(directComposer).toHaveValue('');
+    await expect(page.getByTestId('friends-pending-message')).toContainText(delayed);
+    await directComposer.fill(nextMessage);
+    await page.getByTestId('friends-send').click();
+    await expect(directComposer).toHaveValue('');
+    await expect(page.getByTestId('friends-pending-message').filter({ hasText: nextMessage })).toBeVisible();
+    await directComposer.fill(nextDraft);
+    allowSend.resolve();
+    await expect(page.getByTestId('friends-message').filter({ hasText: delayed })).toHaveCount(1);
+    await expect(page.getByTestId('friends-message').filter({ hasText: nextMessage })).toHaveCount(1);
+    await expect(page.getByTestId('friends-pending-message')).toHaveCount(0);
+    await expect(directComposer).toHaveValue(nextDraft);
+    console.log('PASS local message and empty composer precede the network response; confirmation preserves the next draft');
+  } finally {
+    allowSend.resolve();
+    await page.unroute(service.origin + '/api/friends', holdSend);
+  }
+
   const groupRow = page.getByTestId('web-group-conversation').filter({ hasText: title });
   await expect(groupRow).toHaveAttribute('data-group-id', room.id);
   await groupRow.click();
@@ -154,8 +189,10 @@ try {
     const { error } = await rejected.json();
     assert.equal(error.code, 'friend_state_changed');
     await expect(page.getByTestId('friends-group-error')).toContainText(error.message);
-    await expect(groupComposer).toHaveValue(stale);
-    await expect(preview).toContainText(groupCancel.text);
+    await expect(groupComposer).toHaveValue('');
+    const queued = page.getByTestId('friends-pending-message');
+    await expect(queued).toContainText(stale);
+    await expect(queued.getByTestId('friends-reply-quote')).toContainText(groupCancel.text);
     assert.equal((await peerView()).messages.some(message => message.text === stale), false);
   } finally {
     try {
@@ -166,7 +203,7 @@ try {
     }
   }
   assert.equal(await browserProfile(), viewerCode);
-  await groupSend.click();
+  await page.getByTestId('friends-pending-message').getByTestId('friends-pending-retry').click();
   await expect(groupMessage(stale).getByTestId('friends-reply-quote')).toContainText(groupCancel.text);
   assert.deepEqual((await peerView()).messages.filter(message => message.text === stale).map(({ from, replyTo }) => ({ from, replyTo })),
     [{ from: viewerCode, replyTo: groupCancel.id }]);

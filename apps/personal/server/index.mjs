@@ -471,24 +471,12 @@ export async function createPersonalServer(options = {}) {
     if (binary) bindChatAttachments(store, threadId, result.messages.findLast(message => message.role === 'user'));
     return result;
   };
-  const localDirectPeer = thread => {
-    if (thread.kind !== 'direct' || thread.purpose || thread.sharedAgent || thread.federatedAgentScope || thread.memberIds?.length !== 2 ||
-        !thread.memberIds.includes('self')) return null;
-    const peerId = thread.memberIds.find(id => id !== 'self');
-    const peer = peerId && store.get('contact', peerId);
-    return peer && !peer.externalGuest && !peer.systemRole && peer.added !== false &&
-      (peer.kind === 'human' && !peer.binding || peer.kind === 'agent' && peer.binding?.type === 'local') ? peer : null;
-  };
   const localTextSendReceipt = 'local_text_send_receipt';
-  const appendLocalChatMessage = (thread, body) => {
-    const originalLength = thread.messages.length;
-    const result = appendChatMessage(thread, body);
-    const message = result.messages[originalLength];
-    if (localDirectPeer(thread) && typeof body.text === 'string' && body.text.trim() && body.mode === undefined &&
-        body.replyTo == null && !body.attachments?.length && !body.workspaceFiles?.length &&
-        message?.role === 'user' && message.contactId === 'self') {
-      const links = store.get(localTextSendReceipt, thread.id)?.byMessage ?? {};
-      store.put(localTextSendReceipt, { id: thread.id, byMessage: { ...links, [message.id]: body.clientId } });
+  const recordChatSend = (result, originalLength, clientId) => {
+    const message = result.messages.slice(originalLength).find(item => item.role === 'user');
+    if (message && typeof clientId === 'string') {
+      const links = store.get(localTextSendReceipt, result.id)?.byMessage ?? {};
+      store.put(localTextSendReceipt, { id: result.id, byMessage: { ...links, [message.id]: clientId } });
     }
     return result;
   };
@@ -673,7 +661,7 @@ export async function createPersonalServer(options = {}) {
           if (expectedProfileCode !== undefined && (typeof expectedProfileCode !== 'string' ||
               !((body.action === 'respond' && ['accept', 'decline', 'withdraw'].includes(body.decision)) ||
                 (body.action === 'group-answer' && ['join', 'decline'].includes(body.decision)) ||
-                ['send', 'auth-logout', 'invite', 'revoke', 'lookup', 'request', 'join', 'lookup-email', 'set-email-discovery', 'contact-preferences-set', 'card-list', 'card-revoke', 'card-renew']
+                ['send', 'group-send', 'auth-logout', 'invite', 'revoke', 'lookup', 'request', 'join', 'lookup-email', 'set-email-discovery', 'contact-preferences-set', 'card-list', 'card-revoke', 'card-renew']
                   .includes(body.action)))) invalid('无效的好友账号请求');
 
           if (['watch', 'group-agent-add', 'group-agent-remove', 'group-agent-appearance', 'group-work', 'group-claim', 'group-finish', 'group-dining-search', 'group-share-excerpt'].includes(body.action)) invalid('请通过好友群的本机授权操作');
@@ -1133,7 +1121,7 @@ export async function createPersonalServer(options = {}) {
       if (method === 'GET' && (match = path.match(/^\/api\/threads\/([^/]+)$/))) {
         const thread = store.require('thread', match[1]);
         const { attention } = attentionFor(thread);
-        const links = localDirectPeer(thread) && store.get(localTextSendReceipt, thread.id)?.byMessage;
+        const links = store.get(localTextSendReceipt, thread.id)?.byMessage;
         const localTextSendClientIds = links && thread.messages.flatMap(message => links[message.id] ? [links[message.id]] : []);
         return json(response, 200, { ...decisionThread(store, thread, decisions.clock), ...unread.projection(thread),
           attentionKind: attention[0]?.kind ?? null, attentionTargets: attention, creation: creation.forThread(match[1]),
@@ -1174,9 +1162,11 @@ export async function createPersonalServer(options = {}) {
         if (store.require('thread', threadId).kind) messenger.sync(detected);
         const result = store.idempotent(`threads:${threadId}:messages`, body.clientId, body, () => {
           const thread = store.require('thread', threadId);
-          if (thread.kind) return appendLocalChatMessage(thread, body);
+          const originalLength = thread.messages.length;
+          if (thread.kind) return recordChatSend(appendChatMessage(thread, body), originalLength, body.clientId);
           const input = acceptedLocalInput(body, detected);
-          store.appendRun(thread, input); return store.put('thread', thread);
+          store.appendRun(thread, input);
+          return recordChatSend(store.put('thread', thread), originalLength, body.clientId);
         });
         notify({ threadId }); worker.kick();
         return json(response, 200, result.ownedMessageId ? store.require('thread', threadId) : result);

@@ -123,6 +123,8 @@ try {
     });
     await page.getByTestId('im-message-input').fill('合成迟到回包：创建一段新对话');
     await page.getByTestId('im-send').click(); await captured;
+    await expect(page.getByTestId('im-message-input')).toHaveValue('');
+    await expect(page.getByTestId('im-pending-chat-send')).toHaveText('发送中');
     await page.getByTestId(`im-chat-${created.id}`).click();
     await page.getByTestId('im-message-input').fill('先打开新会话后补写的草稿');
     release();
