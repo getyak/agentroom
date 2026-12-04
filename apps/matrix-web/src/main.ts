@@ -65,9 +65,11 @@ const pendingStatus = document.createElement('small');
 pendingStatus.setAttribute('role', 'status');
 const retryPending = document.createElement('button');
 retryPending.type = 'button';
+retryPending.dataset.testid = 'matrix-web-pending-retry';
 retryPending.textContent = '重试发送';
 const discardPending = document.createElement('button');
 discardPending.type = 'button';
+discardPending.dataset.testid = 'matrix-web-pending-remove';
 discardPending.textContent = '移除待发送消息';
 pendingRow.append(pendingBody, pendingStatus, retryPending, discardPending);
 let replyTarget: string | undefined;
@@ -120,7 +122,6 @@ function showPendingSend() {
   setText(pendingBody, attempt.text);
   setText(pendingStatus, attempt.sending ? '正在加密发送…' : '发送尚未确认');
   retryPending.hidden = attempt.sending || !attempt.retryable;
-  discardPending.hidden = attempt.sending;
   if (!pendingRow.isConnected) timeline.append(pendingRow);
 }
 
