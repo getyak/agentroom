@@ -456,8 +456,8 @@ control = createServer(async (request, response) => {
       if (!pendingPairingPrompt || pendingPairingPrompt.expiresAt <= Date.now()) return responseJSON(response, {}, 404);
       return responseJSON(response, { code: pendingPairingPrompt.code });
     }
-    if (command === 'disconnect-source') {
-      sourceUnavailable = true;
+    if (command === 'disconnect-source' || command === 'reconnect-source') {
+      sourceUnavailable = command === 'disconnect-source';
       return responseJSON(response, { ok: true });
     }
     if (command === 'hold-account-state' && !accountStateGate) {

@@ -974,6 +974,11 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         wait(identified("room-open-agent-chat", in: app))
         back(in: app)
 
+        guard fixture.accountWorkspace != true else { return }
+        addTeardownBlock {
+            let (_, response) = try await URLSession.shared.data(from: endpoint.appending(path: "reconnect-source"))
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+        }
         let disconnected: Status = try await read("disconnect-source", at: endpoint)
         XCTAssertTrue(disconnected.ok)
         app.swipeDown(velocity: .slow)
