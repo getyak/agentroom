@@ -390,7 +390,7 @@ export class FriendGroups {
   mobileHistoryTail(code, groupId, afterMessageId) {
     const group = this.joined(code, groupId);
     const after = this.visibleMessage(group, afterMessageId);
-    if (!after) return { reset: true };
+    if (!after) return { reset: true, historyScope: this.historyScope(group, code) };
     const rows = this.history(group.id, group.joined_after, 51, undefined, code, after.seq);
     const messages = rows.slice(0, 50);
     this.directory.attachReactions('group', messages);

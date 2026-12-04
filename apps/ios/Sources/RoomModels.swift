@@ -550,6 +550,7 @@ struct RoomFriendsHistoryContext: Equatable, Sendable {
         case accepted(version: Int)
         case mutualContact
         case group(UUID)
+        case workspace(String)
     }
 
     let chatID: String
@@ -1127,6 +1128,7 @@ struct SourceState: Decodable, Sendable {
         let messages: [Message]?
         let trackedRuns: [RoomAgentRunStatus]?
         let sentMessageId: String?
+        let historyCursor: String?
     }
 
     struct Approval: Decodable, Sendable {
@@ -1223,6 +1225,7 @@ struct AccountSourceDirectory: Decodable, Sendable {
 enum RoomAccountWorkspaceCommand {
     case open(clientID: String)
     case read(threadID: String, clientID: String)
+    case history(threadID: String, before: String, clientID: String)
     case send(threadID: String, clientID: String, text: String)
 
     var isSend: Bool {
@@ -1233,7 +1236,7 @@ enum RoomAccountWorkspaceCommand {
     var threadID: String? {
         switch self {
         case .open: nil
-        case .read(let threadID, _), .send(let threadID, _, _): threadID
+        case .read(let threadID, _), .send(let threadID, _, _), .history(let threadID, _, _): threadID
         }
     }
 
@@ -1243,6 +1246,8 @@ enum RoomAccountWorkspaceCommand {
             ["operation": "open", "clientId": clientID]
         case .read(let threadID, let clientID):
             ["operation": "read", "threadId": threadID, "clientId": clientID]
+        case .history(let threadID, let before, let clientID):
+            ["operation": "history", "threadId": threadID, "beforeMessageId": before, "clientId": clientID]
         case .send(let threadID, let clientID, let text):
             ["operation": "send", "threadId": threadID, "clientId": clientID, "text": text]
         }

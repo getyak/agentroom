@@ -4,7 +4,9 @@ import { maximumWorkspaceResultBytes } from './owned-workspace-relay.mjs';
 function boundedResult(value) {
   const { id, title, agentId, messages } = value.thread;
   const thread = { id, title, agentId, messages: [], truncated: value.thread.truncated === true };
-  let remaining = maximumWorkspaceResultBytes - Buffer.byteLength(JSON.stringify({ thread })) - 32;
+  const { sentMessageId } = value.thread;
+  // Reserve response space for the optional history cursor and send acknowledgement.
+  let remaining = maximumWorkspaceResultBytes - Buffer.byteLength(JSON.stringify({ thread })) - 320;
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index];
     const size = Buffer.byteLength(JSON.stringify(message)) + 1;
@@ -19,6 +21,8 @@ function boundedResult(value) {
     thread.messages.unshift(message);
     remaining -= size;
   }
+  if (thread.truncated && thread.messages.length) thread.historyCursor = thread.messages[0].id;
+  if (sentMessageId && thread.messages.some(message => message.id === sentMessageId)) thread.sentMessageId = sentMessageId;
   return { thread };
 }
 

@@ -343,8 +343,8 @@ export function createMobileCompanion({
         message.contactId !== 'self' || store.get('mcp_request', run.id)) return null;
     return projectRunStatus(run, thread.decisions);
   };
-  const mobileThreadDetail = (thread, includeTrackedRuns = false) => {
-    const { thread: detail } = threadDetail(thread);
+  const mobileThreadDetail = (thread, includeTrackedRuns = false, beforeMessageId) => {
+    const { thread: detail } = threadDetail(thread, beforeMessageId);
     const visibleIds = new Set(detail.messages.map(message => message.id));
     const byId = new Map((thread.messages || []).filter(message => visibleIds.has(message.id)).map(message => [message.id, message]));
     const messages = detail.messages.map(message => {
@@ -837,6 +837,8 @@ export function createMobileCompanion({
     if (!match) throw missing();
     const [, type, id, suffix] = match;
     if (type === 'threads' && !suffix && method === 'GET') return mobileThreadDetail(requireThread(id), true);
+    const historyPath = type === 'threads' && method === 'GET' && suffix?.match(/^history\/([A-Za-z0-9_-]{1,128})$/);
+    if (historyPath) return mobileThreadDetail(requireThread(id), false, historyPath[1]);
     const runPath = type === 'threads' && method === 'GET' && suffix?.match(/^runs\/([A-Za-z0-9_-]+)$/);
     if (runPath) return runStatus(id, runPath[1]);
     if (type === 'threads' && suffix === 'messages' && method === 'POST') return sendMessage(request, id, access);

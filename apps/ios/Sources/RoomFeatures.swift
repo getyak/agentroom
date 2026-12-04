@@ -481,6 +481,15 @@ struct RoomChatView: View {
                             .frame(maxWidth: .infinity, alignment: .trailing)
                     } else {
                         messageRow(entry.message, previous: entry.previous, scroll: scroll)
+                        if entry.message.id == tailID {
+                            Color.clear.frame(height: 1)
+                                .onScrollVisibilityChange(threshold: 0.5) { visible in
+                                    guard messages.last?.id == tailID else { return }
+                                    visibleTailID = visible ? tailID : nil
+                                }
+                                .id("timeline-read-" + entry.message.id)
+                                .accessibilityHidden(true)
+                        }
                     }
                 }
                 .id(entry.id)
@@ -497,18 +506,11 @@ struct RoomChatView: View {
                 .accessibilityIdentifier("room-chat-approval-\(approval.id)")
             }
             Color.clear.frame(height: 1)
-                .onScrollVisibilityChange(threshold: 0.5) { visible in
-                    guard messages.last?.id == tailID else { return }
-                    visibleTailID = visible ? tailID : nil
-                }
-                .id("timeline-read-" + (tailID ?? "empty"))
-                .accessibilityHidden(true)
-            Color.clear.frame(height: 1)
                 .onScrollVisibilityChange(threshold: 0.5) { nearBottom = $0 }
                 .id("timeline-bottom")
                 .accessibilityHidden(true)
         }
-        .scrollTargetLayout(isEnabled: chat.kind != .agent)
+        .scrollTargetLayout()
     }
 
     private func timelineRows(pendingText: [RoomStore.PendingFriendsText]) -> [TimelineRow] {
@@ -1102,7 +1104,7 @@ struct RoomChatView: View {
         let outgoingRevision = draftActions.editNumber()
         let accountSession = store.accountSessionID
         Task {
-            let sent = await store.sendAgentMessage(chat: chat, text: outgoing)
+            let sent = await store.sendAgentMessage(chat: chat, text: outgoing, proposedID: preview.id)
             guard store.accountSessionID == accountSession else { return }
             if sent, draft == outgoing, draftActions.editNumber() == outgoingRevision { draft = "" }
             agentSendPreview = nil

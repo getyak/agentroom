@@ -558,7 +558,9 @@ test('mobile history resumes from an authorized message in insertion order', asy
   const { message: hidden } = await sender.act('group-send', { groupId: room.id, text: 'Hidden', clientId: randomUUID() });
   assert.equal((await reader.call('mobile-history-tail', { ...group, afterMessageId: hidden.id })).status, 403);
   await reader.act('group-answer', { groupId: room.id, decision: 'join' });
-  assert.deepEqual(await reader.act('mobile-history-tail', { ...group, afterMessageId: hidden.id }), { reset: true });
+  const reset = await reader.act('mobile-history-tail', { ...group, afterMessageId: hidden.id });
+  assert.equal(reset.reset, true);
+  assert.equal(typeof reset.historyScope, 'string');
   const { message: joined } = await sender.act('group-send', { groupId: room.id, text: 'Joined', clientId: randomUUID() });
   const { message: after } = await sender.act('group-send', { groupId: room.id, text: 'After', clientId: randomUUID() });
   const groupPage = await reader.act('mobile-history-tail', { ...group, afterMessageId: joined.id });

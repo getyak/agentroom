@@ -77,6 +77,18 @@ actor RoomLocalHistory {
         }
     }
 
+    func remove(partition: String, keyPrefix: String) throws {
+        guard FileManager.default.fileExists(atPath: databaseURL.path) else { return }
+        try withDatabase { db in
+            try withStatement(db, "DELETE FROM cache WHERE partition=? AND substr(key,1,length(?))=?") { statement in
+                try bind(partition, to: statement, index: 1)
+                try bind(keyPrefix, to: statement, index: 2)
+                try bind(keyPrefix, to: statement, index: 3)
+                try checked(sqlite3_step(statement), expected: SQLITE_DONE)
+            }
+        }
+    }
+
     private var databaseURL: URL { directory.appendingPathComponent("history-v1.sqlite") }
     private var transient: sqlite3_destructor_type { unsafeBitCast(-1, to: sqlite3_destructor_type.self) }
 

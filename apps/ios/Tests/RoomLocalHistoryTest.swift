@@ -31,6 +31,12 @@ enum RoomLocalHistoryTest {
         let removed = try await reopen.read([String].self, partition: "session-a", key: "group/room")
         let independent = try await reopen.read([String].self, partition: "session-b", key: "direct/bob")
         precondition(removed == nil && independent == ["independent"])
+        try await store.write(["revocable"], partition: "session-b", key: "workspace/first/thread")
+        try await store.write(["retained"], partition: "session-b", key: "workspace/second/thread")
+        try await store.remove(partition: "session-b", keyPrefix: "workspace/first/")
+        let removedSource = try await reopen.read([String].self, partition: "session-b", key: "workspace/first/thread")
+        let otherSource = try await reopen.read([String].self, partition: "session-b", key: "workspace/second/thread")
+        precondition(removedSource == nil && otherSource == ["retained"])
         print("Local history persistence, isolation, eviction and cleanup passed")
     }
 }
