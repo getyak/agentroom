@@ -461,6 +461,38 @@ final class AgentRoomAcceptanceTests: XCTestCase {
     }
 
     @MainActor
+    func testFriendConfirmationDoesNotWaitForAccountRefresh() async throws {
+        continueAfterFailure = false
+        let endpoint = try fixtureEndpoint()
+        let fixture: Contract = try await read("contract", at: endpoint)
+        let app = XCUIApplication()
+        app.launchArguments = ["-friends-origin", fixture.friendsOrigin, "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchEnvironment["AGENTROOM_UI_TEST_SCOPE"] = fixture.run
+        app.launch()
+        defer { app.terminate() }
+
+        try await signIn(fixture, at: endpoint, in: app)
+        let request: Status = try await read("request-friend-on-iphone", at: endpoint)
+        XCTAssertTrue(request.ok)
+        tap(tab("Inbox", in: app))
+        tap(identified("room-approval-request/" + fixture.peerCode, in: app))
+        tap(app.buttons["room-choice-accept"])
+        let held: Status = try await read("hold-account-state", at: endpoint,
+                                          queryItems: [.init(name: "authenticated", value: "1")])
+        XCTAssertTrue(held.ok)
+        tap(app.sheets.buttons["room-confirm-choice"].firstMatch)
+        let refreshing: Status = try await read("account-state-arrived", at: endpoint)
+        XCTAssertTrue(refreshing.ok)
+        wait(app.staticTexts["Friend added"], timeout: 5)
+        let accepted: Status = try await read("iphone-friend-accepted", at: endpoint)
+        XCTAssertTrue(accepted.ok)
+        let released: Status = try await read("release-account-state", at: endpoint)
+        XCTAssertTrue(released.ok)
+        tap(tab("Friends", in: app))
+        wait(identified("room-friend-" + fixture.peerCode, in: app))
+    }
+
+    @MainActor
     func testFriendsAndSourceJourney() async throws {
         continueAfterFailure = false
         let endpoint = try fixtureEndpoint()

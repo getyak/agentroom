@@ -220,6 +220,7 @@ final class RoomStore {
     }
 
     private struct Success: Decodable {}
+    private struct FriendDecisionReply: Decodable { let relationship: FriendState.Relationship }
     private struct FriendsRevision: Decodable { let revision: Int }
     private struct PrivateReadPosition: Decodable { let messageId: String? }
     private struct ConversationPreferenceReply: Decodable {
@@ -395,6 +396,7 @@ final class RoomStore {
     @ObservationIgnored private var threadRoutes: [String: SourceRoute] = [:]
     @ObservationIgnored private var decisionRoutes: [String: DecisionRoute] = [:]
     @ObservationIgnored private var friendRequests: [String: FriendState.Relationship] = [:]
+    @ObservationIgnored private var friendDecisionRevision = 0
     @ObservationIgnored private var challenge: Challenge?
     @ObservationIgnored private var providerLink: ProviderLink?
     @ObservationIgnored private var pendingInvite: PendingInvite?
@@ -750,15 +752,20 @@ final class RoomStore {
     }
 
     @discardableResult
-    private func refreshFriendsState(_ current: AccountCredentials) async -> FriendState? {
+    private func refreshFriendsState(_ current: AccountCredentials, retryAfterDecision: Bool = true) async -> FriendState? {
         let service = FriendsTransport(http: http, origin: current.origin)
         let priorGroupRevision = groupAccess.revision
         let priorDirectDenials = deniedDirectHistory
         let sessionID = accountSessionID
         let observedDenials = sharedCardDenialGeneration
+        let decisionRevision = friendDecisionRevision
         do {
             let state = try await service.state(current.token)
             guard !Task.isCancelled, accountSessionID == sessionID, account?.token == current.token else { return nil }
+            // Retry a read that overlaps a decision so other callers still get fresh authority.
+            if decisionRevision != friendDecisionRevision {
+                return retryAfterDecision ? await refreshFriendsState(current, retryAfterDecision: false) : nil
+            }
             guard state.auth?.signedIn == true, let profile = state.profile, profile.code == current.profile.code else {
                 clearAccount()
                 errorMessage = "Your account session expired. Sign in again to continue."
@@ -839,7 +846,8 @@ final class RoomStore {
             }
             return state
         } catch {
-            guard !Task.isCancelled, accountSessionID == sessionID, account?.token == current.token else { return nil }
+            guard !Task.isCancelled, accountSessionID == sessionID, account?.token == current.token,
+                  decisionRevision == friendDecisionRevision else { return nil }
             if (error as? RoomServerError)?.status == 401 {
                 clearAccount()
                 errorMessage = "Your account session expired. Sign in again to continue."
@@ -3672,8 +3680,18 @@ final class RoomStore {
                 case .friend(let code):
                     guard let version = approval.version else { throw Self.staleApproval() }
                     let service = FriendsTransport(http: self.http, origin: current.origin)
-                    _ = try await service.action(Success.self, "respond", token: current.token,
+                    let result = try await service.action(FriendDecisionReply.self, "respond", token: current.token,
                         fields: ["code": code, "decision": choice], numbers: ["version": version])
+                    guard self.accountSessionID == consent.sessionID, self.account?.token == current.token else { return false }
+                    guard result.relationship.confirmsDecision(peer: code, version: version, choice: choice) else {
+                        throw RoomServerError(status: 502, message: String(localized: "Could not confirm the friend request decision."))
+                    }
+                    if var next = self.contactState, next.applyDecision(result.relationship, peer: code, version: version, choice: choice) {
+                        self.friendDecisionRevision += 1
+                        self.discardChangedFriendTimelines(from: self.contactState, to: next)
+                        self.contactState = next
+                        self.rebuild()
+                    }
                 case .source(let sourceID, _, _, _):
                     guard let submission = consent.sourceSubmission(accountOrigin: current.origin, accountCode: current.profile.code),
                           let transport = self.source(sourceID) else { throw Self.staleApproval() }
@@ -3717,7 +3735,16 @@ final class RoomStore {
                 throw error
             }
         }
-        if accountSessionID == consent.sessionID, !Task.isCancelled { await refresh() }
+        if accountSessionID == consent.sessionID, !Task.isCancelled {
+            if case .friend = consent.scope {
+                Task {
+                    guard accountSessionID == consent.sessionID else { return }
+                    await refreshFriendsState(current)
+                }
+            } else {
+                await refresh()
+            }
+        }
         return completed ? .recorded : changed ? .changed : .failed
     }
 

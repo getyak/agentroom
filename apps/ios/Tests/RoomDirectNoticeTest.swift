@@ -13,6 +13,18 @@ struct RoomDirectNoticeTest {
         precondition(state.directMessageAccess(for: "mutual") == .mutualFollow)
         precondition(state.directMessageAccess(for: "former-friend") == nil)
 
+        var pending = try JSONDecoder().decode(FriendState.self, from: Data("""
+            {"relationships":[{"person":{"code":"\(peer)","name":"Friend"},"direction":"incoming","state":"pending","version":6}]}
+            """.utf8))
+        let receipt = state.relationships![0]
+        precondition(!pending.applyDecision(receipt, peer: "wrong-peer", version: 6, choice: "accept"))
+        precondition(!pending.applyDecision(receipt, peer: peer, version: 5, choice: "accept"))
+        precondition(!pending.applyDecision(receipt, peer: peer, version: 6, choice: "decline"))
+        precondition(pending.directMessageAccess(for: peer) == nil)
+        precondition(pending.applyDecision(receipt, peer: peer, version: 6, choice: "accept"))
+        precondition(pending.directMessageAccess(for: peer) == .accepted(version: 7))
+        precondition(!pending.applyDecision(receipt, peer: peer, version: 6, choice: "accept"))
+
         let target = RoomDirectNoticeRequest(presentationID: UUID(), actorCode: owner, peerCode: peer, access: .accepted(version: 7))
         let cached = ["Already cached message"]
         var navigation: [String]?

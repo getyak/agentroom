@@ -18,8 +18,8 @@ import type { FriendsProvider } from "./friends-provider";
 import { FriendsSignIn, focusFriendsInput } from "./FriendsSignIn";
 import { FriendShareEntry, ShareField, SharedAgentIdentity } from "./FriendShare";
 import { SyncedFriendContactPreferences } from "./FriendContactPreferences";
-import type { FriendContactPreference } from "./friends-account-state";
-import { friendAction as act, friendError as errorText } from "./friend-api";
+import { applyFriendDecision, type FriendContactPreference } from "./friends-account-state";
+import { friendAction as act, friendError as errorText, readFriendDecision, type FriendDecision, type FriendDecisionReply } from "./friend-api";
 import { confirmFriendDraftTarget, friendDraftRecipients, friendDraftScope, friendDraftTargetKey, readFriendDraftTarget } from "./friend-draft-handoff";
 import { friendShareUrl, readFriendShareHash, readFriendShareUrl, type FriendShareTarget } from "./friend-share-links";
 import { desktopBridge } from "./native";
@@ -102,7 +102,7 @@ export type FriendsState = {
 type Invite = { id: string; url: string; expiresAt: string };
 type FriendMessage = { id: string; outgoingClientId?: string; from: string; text: string; createdAt: string; reactions?: FriendReaction[]; replyTo?: string; image?: FriendImageDescriptor };
 type Candidate = { person: Person; socialProfile?: SocialProfile; relationship?: Relationship | null; self?: boolean; token?: string; managedMatrixId?: string; foundByEmail?: boolean };
-type Decision = "accept" | "decline" | "withdraw" | "remove";
+
 
 const timestamp = (value: string) => new Date(value).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
 const fullEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/u;
@@ -634,6 +634,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
   const showShareEntry = browser && Boolean(shareTarget) && !sharedContactCode && !continueInBrowser;
   const [shareRetry, setShareRetry] = useState(0);
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
+  const [responding, setResponding] = useState(false);
   const [showHiddenContacts, setShowHiddenContacts] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<{ error: unknown; step: string; retryQuery?: string }>();
@@ -958,14 +959,24 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
     await refresh({ fresh: true });
   }, "发送好友申请");
 
-  const respond = (item: Relationship, decision: Decision) => run(async () => {
-    await act("respond", { code: item.person.code, version: item.version, decision,
-      ...(state?.requestActors && profileCode && { actorCode: profileCode }) });
+  const respond = (item: Relationship, decision: FriendDecision) => run(async () => {
+    if (!profileCode) return;
+    setResponding(true);
+    try {
+      const reply = await act<FriendDecisionReply>("respond", { code: item.person.code, version: item.version, decision,
+        ...(!browser && expectedProfileCode && decision !== "remove" && { expectedProfileCode }),
+        ...(state?.requestActors && { actorCode: profileCode }) });
+      if (!isCurrentAccount()) return;
+      const receipt = readFriendDecision(reply, item.person.code, item.version, decision);
+      setState(current => applyFriendDecision(current, profileCode, receipt));
+    } finally {
+      setResponding(false);
+      if (isCurrentAccount()) void refresh({ fresh: true });
+    }
     if (!isCurrentAccount()) return;
     setNotice({ accept: "已添加好友", decline: "已拒绝申请", withdraw: "已撤回申请", remove: "已移除好友" }[decision]);
     setConfirmRemove(null);
     if (decision === "remove" && selected?.code === item.person.code) setSelected(null);
-    await refresh({ fresh: true });
   });
 
   const copyInvitation = async (url: string) => {
@@ -1198,6 +1209,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
 
   return <><div className="friends-panel" data-testid="friends-panel">
     {errorPanel}
+    {responding && <p role="status" className="friends-notice">正在处理好友请求…</p>}
     {notice && !profileFriend && <p role="status" className="friends-notice" data-testid="friends-notice">{notice}</p>}
     {matrixDirectory && <>
       {(state?.profile || matrix.request) && addFriend}

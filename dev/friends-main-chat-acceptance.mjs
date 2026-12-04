@@ -69,7 +69,22 @@ try {
   const { relationship } = await act('request', { code: ownerCode, version: 0 });
   clock += 60_000;
   await page.getByTestId('friends-refresh').click();
-  await page.getByTestId(`friends-accept-${peer.code}`).click();
+  const delayedSnapshot = Promise.withResolvers();
+  const holdSnapshot = async route => {
+    if (route.request().method() === 'GET') await delayedSnapshot.promise;
+    await route.continue();
+  };
+  await expect(page.getByTestId(`friends-accept-${peer.code}`)).toBeVisible();
+  await page.route('**/api/friends', holdSnapshot);
+  try {
+    await page.getByTestId(`friends-accept-${peer.code}`).click();
+    await expect(page.getByTestId('friends-notice')).toHaveText('已添加好友');
+    await expect(page.getByTestId(`friends-incoming-${peer.code}`)).toHaveCount(0);
+    await expect(page.getByTestId(`friends-open-${peer.code}`)).toBeVisible();
+  } finally {
+    delayedSnapshot.resolve();
+    await page.unrouteAll({ behavior: 'wait' });
+  }
   const main = page.getByTestId('im-main');
   const chat = main.getByTestId('friends-chat');
   const welcome = chat.getByTestId('friends-friendship-notice');

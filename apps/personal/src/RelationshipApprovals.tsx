@@ -5,6 +5,9 @@ import { ProposalCard } from "./CreationCard";
 import { MatrixApprovalCard, MatrixApprovalHistory, MatrixArtifactCard, MatrixWorkspaceEditCard } from "./MatrixAgents";
 import { MatrixInvitationCard, matrixRoomName, type MatrixAction } from "./MatrixConversations";
 import type { FriendsState } from "./Friends";
+import { useFriendsAccount } from "./FriendsAccount";
+import { readFriendDecision, type FriendDecision, type FriendDecisionReply } from "./friend-api";
+import { applyFriendDecision } from "./friends-account-state";
 import type { FederatedApproval } from "./federated-agent-contract";
 import { isMatrixInvitation, isMatrixOutgoingRequest, type MatrixCommand, type MatrixRoomSummary, type MatrixSnapshot } from "./matrix-contract";
 import type { CapabilityRequest, Contact, CreationProposal } from "./types";
@@ -17,7 +20,8 @@ export type CollaborationApprovals = {
   permissionRequests: (Pick<CapabilityRequest, "id" | "requestedBy"> & { state?: string; createdAt?: string; decidedAt?: string; revokedAt?: string })[];
 };
 type Origin =
-  | { source: "friends"; action?: Record<string, unknown> }
+  | { source: "friends"; action?:
+      { action: "respond"; code: string; version: number } | { action: "group-answer"; groupId: string } }
   | { source: "invitation"; room: MatrixRoomSummary }
   | { source: "federated"; request: FederatedApproval }
   | { source: "proposal"; threadId: string; proposal: CollaborationApprovals["proposals"][number] }
@@ -116,25 +120,39 @@ export function RelationshipApprovalDetail({ entry, contacts, matrix, refresh, o
   const [permissionOpen, setPermissionOpen] = useState(false);
   const [error, setError] = useState("");
   const act = (command: MatrixCommand) => matrix({ ...command, expectedAccount: entry.account });
-  async function perform(work: () => Promise<string>) {
+  const { getSnapshot, setState, refresh: refreshFriends } = useFriendsAccount();
+  async function perform(work: () => Promise<string | undefined>, reconcile: () => unknown = refresh) {
     setPending(true);
     setError("");
     try {
       const message = await work();
-      onResolved(message);
-      await refresh();
+      if (message) onResolved(message);
     }
     catch (failure) {
       setError(failure instanceof Error ? failure.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, "") : "暂时无法处理，请重试");
-      await refresh();
-    } finally { setPending(false); }
+    } finally {
+      try { await reconcile(); }
+      finally { setPending(false); }
+    }
   }
-  const post = (decision: string) => {
-    if (entry.source === "friends" && entry.action) {
-      const action = entry.action;
+  const post = (decision: Exclude<FriendDecision, "remove"> | "join") => {
+    if (entry.source !== "friends" || !entry.action) return;
+    const action = entry.action;
+    if (action.action === "respond" && decision !== "join") {
+      const before = getSnapshot();
+      void perform(async () => {
+        const reply = await api<FriendDecisionReply>("/friends", { ...action, decision, expectedProfileCode: entry.account });
+        const { state: current, browserAuthEpoch } = getSnapshot();
+        if (!current || current.profile?.code !== entry.account || current.origin !== before.state?.origin ||
+            browserAuthEpoch !== before.browserAuthEpoch || (current.auth?.required && !current.auth.signedIn)) return;
+        const receipt = readFriendDecision(reply, action.code, action.version, decision);
+        setState(state => applyFriendDecision(state, entry.account, receipt));
+        return decision === "accept" ? "已添加好友" : decision === "withdraw" ? "已撤回申请" : "已拒绝请求";
+      }, () => { void refreshFriends({ fresh: true }); });
+    } else {
       void perform(async () => {
         await api("/friends", { ...action, decision, expectedProfileCode: entry.account });
-        return decision === "join" ? "已加入群聊" : decision === "accept" ? "已添加好友" : decision === "withdraw" ? "已撤回申请" : "已拒绝请求";
+        return decision === "join" ? "已加入群聊" : "已拒绝请求";
       });
     }
   };
@@ -188,6 +206,8 @@ export function RelationshipApprovalDetail({ entry, contacts, matrix, refresh, o
         {permissionOpen && <OwnerPermissionReview requestId={entry.requestId} contacts={contacts} onClose={() => setPermissionOpen(false)} onChanged={refresh} onResolved={onResolved} />}
       </>}
       {entry.source === "federated" && <FederatedReview entry={entry.request} pending={pending} act={act} respond={respond} />}
+      {pending && entry.source === "friends" && entry.category === "people" &&
+        <p className="friends-notice" role="status">正在处理好友请求…</p>}
       {error && <p className="friends-error" role="alert" data-testid="im-approval-error">{error}</p>}
     </div>
   </div>;

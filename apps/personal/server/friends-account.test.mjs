@@ -866,6 +866,29 @@ test('an inbox decision bound to another profile leaves the pending friendship i
   assert.equal(accepted.relationship.state, 'accepted');
 });
 
+test('verified desktop friend decisions use one write and no account snapshot', async t => {
+  const f = await fixture(t);
+  const alice = f.desktop().client();
+  const bob = f.desktop().client();
+  const a = await login(alice, f.outbox, 'alice@example.test', 'Alice');
+  const b = await login(bob, f.outbox, 'bob@example.test', 'Bob');
+  const { relationship } = await alice.act({ action: 'request', code: b.profile.code, version: 0 });
+  const command = { action: 'respond', code: a.profile.code, version: relationship.version, decision: 'accept' };
+
+  const requests = [];
+  const send = bob.fetch;
+  bob.fetch = (url, options) => {
+    requests.push({ method: options.method, body: options.body && JSON.parse(options.body) });
+    return send(url, options);
+  };
+  await assert.rejects(bob.actForProfile(command, a.profile.code), { code: 'friend_login_changed' });
+  await assert.rejects(bob.actForProfile({ ...command, actorCode: a.profile.code }, b.profile.code), { code: 'friend_login_changed' });
+  assert.deepEqual(requests, []);
+  const result = await bob.actForProfile(command, b.profile.code);
+  assert.equal(result.relationship.state, 'accepted');
+  assert.deepEqual(requests, [{ method: 'POST', body: command }]);
+});
+
 test('email discovery requires explicit opt-in and returns only an exact public identity and friendship', async t => {
   const f = await fixture(t);
   const alice = f.desktop().client();
