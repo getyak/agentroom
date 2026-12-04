@@ -215,6 +215,37 @@ const minion = {
   distribution: { uvx: { package: 'minion-code@0.1.44', args: ['acp'] } }
 };
 
+test('Minion Code uses its official stable PyPI update without losing the ACP launch arguments', async () => {
+  const f = await fixture({ agents: [minion] });
+  try {
+    let usePyPI = true;
+    const manager = new AssistantManager({
+      ...f.options,
+      dataDir: join(f.root, 'minion-pypi'),
+      fetch: async (input, options) => {
+        if (String(input) !== 'https://pypi.org/pypi/minion-code/json') return f.options.fetch(input, options);
+        if (!usePyPI) throw Error('PyPI temporarily unreachable');
+        return Response.json({ info: { name: 'minion-code', version: '0.1.45' }, urls: [{ yanked: false }] });
+      }
+    });
+    try {
+      let snapshot = await manager.snapshot({ refresh: true });
+      assert.equal(snapshot.entries.find(x => x.id === 'acp_minion-code').latestVersion, '0.1.45');
+      assert.deepEqual(manager.descriptor('acp_minion-code'), {
+        type: 'uv', package: 'minion-code', version: '0.1.45', args: ['acp'], protocol: 'acp'
+      });
+      usePyPI = false;
+      snapshot = await manager.snapshot({ refresh: true });
+      assert.equal(snapshot.entries.find(x => x.id === 'acp_minion-code').latestVersion, '0.1.45');
+      assert.equal(snapshot.source.status, 'cached');
+    } finally {
+      await manager.close();
+    }
+  } finally {
+    await f.manager.close();
+  }
+});
+
 test('desktop PATH finds npm under the pnpm bin subdirectory and passes it to installers', async () => {
   const i = installer();
   const f = await fixture({ spawn: i.spawn });
