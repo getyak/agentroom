@@ -412,10 +412,12 @@ export async function createPersonalServer(options = {}) {
     const fingerprint = token ? store.vault.fingerprint(token, body.type, urlValue) : null;
     const matching = () => store.list('connection').find(item => item.url === urlValue && item.type === body.type &&
       (token ? item.credentialFingerprint === fingerprint : !item.credentialRef));
+    const project = connection => ({ ...publicConnection(connection),
+      ...(mcpSession && { quickBinding: quickMCPBinding(connection) }) });
     const existing = matching();
     // A preview opens its own discovery session. Reusing a saved connection
     // must preserve the session that its existing approvals bind to.
-    if (existing && mcpSession) return publicConnection(existing);
+    if (existing && mcpSession) return project(existing);
     let candidate = existing || { id: id('con'), name, url: urlValue, type: body.type, createdAt: now(), credentialVersion: token ? 1 : 0 };
     try {
       if (!existing && token) candidate = { ...candidate, credentialRef: store.vault.create(token, candidate), credentialFingerprint: fingerprint };
@@ -444,7 +446,7 @@ export async function createPersonalServer(options = {}) {
       const safeInput = token ? { ...body, token: undefined, authFingerprint: fingerprint } : body;
       const connection = body.clientId ? store.idempotent('connections:create', body.clientId, safeInput, make) : store.transaction(make);
       if (!existing && connection.id !== candidate.id) store.vault.removeForConnection(candidate.id);
-      notify(); return publicConnection(connection);
+      notify(); return project(connection);
     } catch (error) {
       if (!existing && !store.get('connection', candidate.id)) store.vault.removeForConnection(candidate.id);
       throw error;
@@ -1104,7 +1106,6 @@ export async function createPersonalServer(options = {}) {
             const credentials = token ? { token } : {};
             connection = info.type === 'a2a' ? await saveDiscoveredAgent(info, url, credentials)
               : await saveConnection({ name: info.name, type: 'mcp', url: info.url, ...credentials }, { checkedAt: now(), mcpSession: info.session });
-            if (info.type === 'mcp') connection = { ...connection, quickBinding: quickMCPBinding(store.require('connection', connection.id)) };
           } else if (body.presetId) {
             if (body.url || body.token) invalid('预设连接不接受另外的地址或凭据');
             const preset = presetConnection(body.presetId, presets);

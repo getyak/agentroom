@@ -256,6 +256,36 @@ test('MCP preview authenticates read-only and confirms against fresh discovery w
   assert.deepEqual(new Set(methods), new Set(['initialize', 'notifications/initialized', 'tools/list']));
 });
 
+test('MCP confirmation returns the binding of the reviewed save even when a subsequent update replaces it', async t => {
+  const base = await provider(t, async (req, res) => {
+    let body = ''; for await (const chunk of req) body += chunk;
+    const rpc = JSON.parse(body);
+    if (rpc.method === 'notifications/initialized') return res.writeHead(202).end();
+    const result = rpc.method === 'initialize'
+      ? { protocolVersion: '2025-11-25', capabilities: { tools: {} }, serverInfo: { name: 'Reviewed presence', version: '1.0.0' } }
+      : { tools: [] };
+    sendJSON(res, { jsonrpc: '2.0', id: rpc.id, result });
+  });
+  const url = base + '/mcp';
+  let workspace;
+  let original;
+  const { app, request } = await fixture(t, { onChange: () => {
+    const saved = workspace?.store.list('connection').find(connection => connection.url === url);
+    if (!saved || original) return;
+    original = saved;
+    workspace.store.put('connection', { ...saved, url: base + '/replacement', credentialVersion: 1 });
+  } });
+  workspace = app;
+  const preview = await request('/integrations/preview', { url });
+  assert.equal(preview.status, 200);
+  const confirmed = await request('/integrations/connect', { url, previewKey: preview.body.previewKey });
+  assert.equal(confirmed.status, 201);
+  assert.equal(confirmed.body.url, original.url);
+  assert.match(confirmed.body.quickBinding, /^[0-9a-f]{64}$/);
+  const catalog = await request('/mcp/access');
+  assert.notEqual(confirmed.body.quickBinding, catalog.body.connections[0].quickBinding);
+});
+
 test('selecting a discovered local agent persists, and accepted work keeps the original executor', async t => {
   let finish; const called = [];
   const { app, request } = await fixture(t, { executeLocalAgent: async input => {
