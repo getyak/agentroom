@@ -353,7 +353,10 @@ private struct RoomMatrixChatView: View {
     let room: RoomMatrixRoom
     let store: RoomStore
 
-    @State private var composer = RoomMatrixComposerState()
+    private var composer: RoomMatrixComposerState {
+        get { matrix.composer(in: room.id, owner: owner) }
+        nonmutating set { matrix.setComposer(newValue, in: room.id, owner: owner) }
+    }
     @State private var friendsSessionID: UUID
     @State private var replyForegroundGeneration = UUID()
     @State private var composerFocused = false
@@ -410,16 +413,15 @@ private struct RoomMatrixChatView: View {
             }
         }
         .onDisappear {
-            composer = RoomMatrixComposerState()
             composerFocused = false
             pendingQuoteFocus = nil
             quoteFocus = nil
             matrix.closeMessages(roomId: room.id, owner: owner)
         }
-        .onChange(of: matrix.account) { _, _ in composer = RoomMatrixComposerState() }
-        .onChange(of: matrix.owner) { _, _ in composer = RoomMatrixComposerState() }
         .onChange(of: store.accountSessionID) { _, current in
-            composer = RoomMatrixComposerState()
+            if composer.replyTarget != nil || composer.sendingSubmission?.replyTarget != nil {
+                composer = RoomMatrixComposerState()
+            }
             friendsSessionID = current
         }
         .onChange(of: scenePhase) { _, phase in

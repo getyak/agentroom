@@ -764,7 +764,7 @@ function Messenger() {
         if (ownsView) openThread(result.id);
       } else persistDraft(id, remaining);
       if (currentId.current === result.id) { setThread(result); write(`thread.${result.id}`, result); }
-      await refresh();
+      refreshSafely();
     } catch (e) {
       const rejected = e instanceof RequestError && e.status >= 400 && e.status < 500 && e.status !== 408 && e.code !== "idempotency_conflict";
       if (rejected) {

@@ -15,16 +15,15 @@ export function useFriendSendQueue(scope: string) {
     return () => { queue.listeners.delete(listener); };
   }, [queue]);
   const queued = useSyncExternalStore(subscribe, () => queue.current);
-  const update = useCallback((next: ChatSend[], clearInMemory = false) => {
-    if (!saveChatQueue(scope, next) && !clearInMemory) return false;
+  const update = useCallback((next: ChatSend[]) => {
+    if (!saveChatQueue(scope, next)) return false;
     queue.current = next;
     for (const listener of queue.listeners) listener();
     return true;
   }, [queue, scope]);
-  const clear = useCallback(() => { if (queue.current.length) update([], true); }, [queue, update]);
   const enqueue = (send: ChatSend) => update([...queue.current, send]);
   const remove = useCallback((id: string) => update(queue.current.filter(send => send.clientId !== id)), [queue, update]);
   const markAttempted = (send: ChatSend) =>
     send.attempted || update(queue.current.map(item => item === send ? { ...item, attempted: true } : item));
-  return { queued, current: queue, enqueue, remove, markAttempted, clear };
+  return { queued, current: queue, enqueue, remove, markAttempted };
 }

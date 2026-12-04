@@ -314,8 +314,6 @@ struct RoomChatView: View {
                 excerptSubmission = outcome.pending(after: submission, previous: excerptSubmission)
                 if case .sent = outcome {
                     clearExcerpt(submission.route)
-                } else if case .notSent = outcome, excerptSubmission == nil, draft.isEmpty {
-                    draft = submission.text
                 }
             }
         }
@@ -412,6 +410,18 @@ struct RoomChatView: View {
                 clearTextAttachmentDraft()
             }
         }
+        .task(id: photoScope) {
+            guard let scope = photoScope, photoDraft == nil, let request = store.pendingPhoto(in: chat, scope: scope) else { return }
+            photoDraft = request.photo
+            photoDraftScope = scope
+            photoSend.request = request
+        }
+        .task(id: textAttachmentScope) {
+            guard let scope = textAttachmentScope, textAttachmentDraft.files.isEmpty,
+                  let pending = store.pendingTextAttachmentDraft(in: chat, scope: scope) else { return }
+            textAttachmentDraft = pending
+            textAttachmentDraftScope = scope
+        }
         .onDisappear {
             clearTextAttachmentDraft()
             excerptReview = nil
@@ -424,7 +434,10 @@ struct RoomChatView: View {
         }
         .task(id: textFileImport?.id) { await importTextFiles() }
         .confirmationDialog("Discard attachment retry?", isPresented: $confirmsDiscardingAttachmentRetry) {
-            Button("Discard files", role: .destructive) { clearTextAttachmentDraft() }
+            Button("Discard files", role: .destructive) {
+                if let id = textAttachmentDraft.pending?.clientId { store.finishPendingTextAttachments(id, in: chat) }
+                clearTextAttachmentDraft()
+            }
         } message: {
             Text("The previous send may already have reached the Agent.")
         }
@@ -985,6 +998,7 @@ struct RoomChatView: View {
             Button {
                 // An explicit removal restores the caption to the ordinary draft.
                 draft = photoSend.request?.caption ?? photoCaption
+                if let id = photoSend.request?.clientID { store.finishPendingPhoto(id, in: chat) }
                 discardPhotoDraft()
                 composerFocused = true
             } label: {
@@ -1023,7 +1037,8 @@ struct RoomChatView: View {
 
     private var messageComposer: some View {
         let sessionID = store.accountSessionID
-        let text = photoDraft == nil ? $draft : $photoCaption
+        let excerptSending = excerptAttempt != nil || excerptSubmission != nil
+        let text = excerptSending ? Binding.constant("") : photoDraft == nil ? $draft : $photoCaption
         let editable = photoSend.request == nil && textAttachmentDraft.pending == nil && excerptSubmission == nil && excerptAttempt == nil
         return HStack(alignment: .bottom, spacing: 6) {
             if showsAttachmentOffers {
@@ -1185,15 +1200,16 @@ struct RoomChatView: View {
             sending = true
             let submission = excerptSubmission ?? RoomAgentExcerptSubmission(route: excerpt, text: draft)
             excerptAttempt = ExcerptAttempt(submission: submission)
-            draft = ""
             return
         }
-        if let photoDraft {
+        if let photoDraft, let scope = photoScope {
             sending = true
             photoError = nil
             if photoSend.request == nil {
-                photoSend.request = RoomFriendImageSend(photo: photoDraft,
+                let request = RoomFriendImageSend(photo: photoDraft,
                     caption: photoCaption.trimmingCharacters(in: .whitespacesAndNewlines), replyTo: replyTarget?.id)
+                store.retainPendingPhoto(request, in: chat, scope: scope)
+                photoSend.request = request
                 photoCaption = ""
                 replyTarget = nil
             }
@@ -1201,7 +1217,8 @@ struct RoomChatView: View {
             return
         }
         if !textAttachmentDraft.files.isEmpty {
-            guard textAttachmentDraft.request(text: draft) != nil else { return }
+            guard let scope = textAttachmentScope, textAttachmentDraft.request(text: draft) != nil else { return }
+            store.retainPendingTextAttachments(textAttachmentDraft, in: chat, scope: scope)
             draft = ""
             sending = true
             textAttachmentError = nil
@@ -1289,6 +1306,7 @@ struct RoomChatView: View {
         }
         do {
             try await store.sendOwnedTextAttachments(request, chat: chat, scope: scope)
+            store.finishPendingTextAttachments(request.clientId, in: chat)
             guard !Task.isCancelled, textAttachmentScope == scope, textAttachmentSendAttempt == attempt else { return }
             clearTextAttachmentDraft()
             withAnimation(reduceMotion ? nil : .snappy) { scroll.scrollTo("timeline-bottom", anchor: .bottom) }
@@ -1350,6 +1368,7 @@ struct RoomChatView: View {
         }
         do {
             try await store.sendFriendImage(request, chat: chat, scope: scope)
+            store.finishPendingPhoto(request.clientID, in: chat)
             guard !Task.isCancelled, photoScope == scope, photoSend.attempt == attempt else { return }
             discardPhotoDraft()
             replyTarget = nil

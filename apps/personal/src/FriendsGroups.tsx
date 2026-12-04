@@ -136,7 +136,7 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, li
   const epoch = useRef(0);
   const outboxScope = JSON.stringify([profile.code, "group", groupId]);
   const outbox = useFriendSendQueue(outboxScope);
-  const { queued, current: pending, clear: clearPending, remove: removePending } = outbox;
+  const { queued, current: pending, remove: removePending } = outbox;
   const [sending, setSending] = useState(false);
   const transmitting = useRef(false);
   const timeline = useRef<HTMLDivElement>(null);
@@ -145,8 +145,7 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, li
   const clearAccess = useCallback(() => {
     setView(null);
     setReplyTarget(null);
-    clearPending();
-  }, [clearPending]);
+  }, []);
   const history = useFriendHistory<RoomMessage>(profile.code, { groupId }, timeline, problem => {
     epoch.current++;
     clearAccess();

@@ -47,7 +47,7 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, sourceName, agentId
   const submittedDraft = useRef<{ clientId: string; delivery: AccountDraftDelivery } | undefined>(undefined);
   const [pending, setPending] = useState<PendingSend | undefined>(() => {
     const scope = { actorCode, sourceId, agentId, threadId: initialThreadId };
-    const saved = desktop ? readDesktopOwnedSendReceipt(scope) : readOwnedSendReceipt(history.state, scope);
+    const saved = (desktop ? undefined : readOwnedSendReceipt(history.state, scope)) ?? readDesktopOwnedSendReceipt(scope);
     return saved ? { receipt: saved, text: readChatSend(ownedSendScope(saved))?.text, state: ownedSendReceiptExpired(saved) ? "unknown" : "checking" } : undefined;
   });
   const [sending, setSending] = useState(false);
@@ -86,8 +86,8 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, sourceName, agentId
     const previous = pendingRef.current;
     if (previous) {
       saveChatSend(ownedSendScope(previous.receipt), undefined);
-      if (desktop) clearDesktopOwnedSendReceipt(previous.receipt);
-      else clearOwnedSendReceipt(history, previous.receipt.clientId);
+      clearDesktopOwnedSendReceipt(previous.receipt);
+      if (!desktop) clearOwnedSendReceipt(history, previous.receipt.clientId);
     }
     const submitted = submittedDraft.current;
     if (confirmed && previous) clearSent(submitted?.clientId === previous.receipt.clientId
@@ -196,13 +196,17 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, sourceName, agentId
       setError("无法在此设备保存待发消息，草稿已保留。");
       return;
     }
+    if (!storeDesktopOwnedSendReceipt(attempt)) {
+      saveChatSend(ownedSendScope(attempt), undefined);
+      setError("无法在此设备保存发送回执，草稿已保留。");
+      return;
+    }
     stickToBottom.current = true;
     busy.current = true;
     mutation.current++;
     setSending(true);
     submittedDraft.current = { clientId: attempt.clientId, delivery };
-    if (desktop) storeDesktopOwnedSendReceipt(attempt);
-    else storeOwnedSendReceipt(history, attempt);
+    if (!desktop) storeOwnedSendReceipt(history, attempt);
     updatePending({ receipt: attempt, text, state: "checking" });
     clearSent(delivery);
     setError("");

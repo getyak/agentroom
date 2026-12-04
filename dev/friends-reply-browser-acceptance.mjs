@@ -110,7 +110,8 @@ try {
   const allowSend = Promise.withResolvers();
   const sendSeen = Promise.withResolvers();
   const holdSend = async route => {
-    if (route.request().method() !== 'POST' || route.request().postDataJSON()?.text !== delayed) return route.fallback();
+    const input = route.request().method() === 'POST' ? route.request().postDataJSON() : undefined;
+    if (input?.action !== 'send' || input.text !== delayed) return route.fallback();
     sendSeen.resolve();
     await allowSend.promise;
     await route.continue();

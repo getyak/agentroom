@@ -127,7 +127,8 @@ export function finishMatrixSend(key: string, attempt: MatrixSendAttempt) {
 export function rejectMatrixSend(key: string, attempt: MatrixSendAttempt) {
   const current = read(key);
   if (current.attempt?.transactionId !== attempt.transactionId) return true;
-  if (attempt.detached && current.revision === attempt.revision) {
+  if (attempt.detached) {
+    if (current.revision !== attempt.revision) return true;
     const { text, agentId, replyTo, agentCard, contactCard, cardContactId, cardSelectionId } = attempt;
     return persist(key, { text, agentId, replyTo, agentCard, contactCard, cardContactId, cardSelectionId,
       revision: current.revision }, false);
@@ -137,5 +138,6 @@ export function rejectMatrixSend(key: string, attempt: MatrixSendAttempt) {
 
 export function discardMatrixAttempt(key: string) {
   const current = read(key);
-  return persist(key, { ...current, attempt: undefined, includeHistory: undefined, recoveryError: undefined }, true);
+  return persist(key, { ...current, attempt: undefined,
+    ...(current.attempt?.detached ? {} : { includeHistory: undefined }), recoveryError: undefined }, true);
 }

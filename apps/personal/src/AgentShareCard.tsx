@@ -3,6 +3,7 @@ import { ArrowDown, ArrowDownToLine, ArrowUpRight, ChevronRight, MessageCircle, 
 import { ComposerEmojiButton, submitComposerOnEnter } from "./ComposerEmojiButton";
 import { ChatComposer } from "./ChatComposer";
 import { ChatBubble, ChatSendButton } from "./ChatMessage";
+import { readChatSend, saveChatSend } from "./chat-outbox";
 import { AgentShareMessages } from "./AgentShareMessages";
 import { Modal } from "./ConversationPanels";
 import { Avatar } from "./ContactAvatar";
@@ -32,6 +33,7 @@ type CardPreview = {
   macDownloadUrl?: string;
 };
 type DraftAttempt = { conversationId: string; text: string; clientId: string };
+const cardSendScope = (conversationId: string) => JSON.stringify(["agent-card", conversationId]);
 const releaseUrl = "https://github.com/getyak/agentroom/releases";
 const errorCode = (error: unknown) => error instanceof RequestError ? error.code : "";
 const accessErrors = ["card_conversation_required", "card_login_required", "card_recipient_mismatch"];
@@ -99,7 +101,19 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
 
   const replaceView = useCallback((next: CardConversation | null) => {
     const conversationId = next?.conversation.id ?? null;
-    if (draftConversation.current !== conversationId || next?.access === "denied") clearDraft();
+    if (draftConversation.current !== conversationId || next?.access === "denied") {
+      clearDraft();
+      if (conversationId && next?.access !== "denied" && !next?.shareExpired) {
+        const stored = readChatSend(cardSendScope(conversationId));
+        if (stored) {
+          pending.current = { conversationId, clientId: stored.clientId, text: stored.text };
+          setOutgoing(pending.current);
+        }
+      }
+    }
+    if (conversationId && (next?.access === "denied" || next?.shareExpired)) {
+      saveChatSend(cardSendScope(conversationId), undefined);
+    }
     draftConversation.current = conversationId;
     setView(next);
   }, [clearDraft]);
@@ -115,6 +129,7 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
   const handleFailure = useCallback((error: unknown) => {
     const code = errorCode(error);
     if (code === "card_share_expired") {
+      if (draftConversation.current) saveChatSend(cardSendScope(draftConversation.current), undefined);
       clearDraft();
       setView(current => current && { ...current, access: "denied", shareExpired: true, busy: false });
       return;
@@ -279,6 +294,7 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
       const next = await cardAction<CardConversation>("card-send", { token, conversationId, text, clientId }, signal);
       if (signal.aborted || pending.current !== attempt) return;
       if (next.conversation.id !== conversationId) throw new RequestError("原 Agent 对话已改变。", "card_conversation_changed", 409);
+      saveChatSend(cardSendScope(conversationId), undefined);
       setCopyNotice("");
       replaceView(next);
       pending.current = null;
@@ -291,6 +307,10 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
     const text = draft.trim();
     if (!text || !view || action.current || pending.current || view.busy || view.access === "pending" || view.access === "denied") return;
     const attempt = { conversationId: view.conversation.id, text, clientId: key() };
+    if (!saveChatSend(cardSendScope(attempt.conversationId), { text, clientId: attempt.clientId, createdAt: new Date().toISOString() })) {
+      setProblem("无法在此设备保存待发消息，草稿已保留。");
+      return;
+    }
     pending.current = attempt;
     nearBottom.current = true;
     setNewMessages(false);
@@ -383,7 +403,9 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
           <p className="im-message-notice" role="status">{busy ? "发送中…" : "发送尚未确认"}</p>
           {!busy && !locked && <>
             <button className="im-text-button" type="button" onClick={() => transmit(outgoing)}>重试发送</button>
-            <button className="im-text-button" type="button" onClick={() => { pending.current = null; setOutgoing(null); }}>移除待发送消息</button>
+            <button className="im-text-button" type="button" onClick={() => {
+              if (saveChatSend(cardSendScope(outgoing.conversationId), undefined)) { pending.current = null; setOutgoing(null); }
+            }}>移除待发送消息</button>
           </>}
         </ChatBubble>}
         {!outgoing && !view.messages.length && <div className="im-conversation-start">

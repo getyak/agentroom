@@ -206,6 +206,7 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
   const [replyTarget, setReplyTarget] = useState<FriendReplyTarget | null>(null);
   const [image, setImage] = useState<string>();
   const [imageEligible, setImageEligible] = useState(false);
+  const [accessVerified, setAccessVerified] = useState(false);
   const [imageError, setImageError] = useState("");
   const [preparingImage, setPreparingImage] = useState(false);
   const actorCode = social || handoff || messageReplies ? profile.code : undefined;
@@ -217,7 +218,7 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
   const [error, setError] = useState("");
   const outboxScope = JSON.stringify([profile.code, "direct", friend.code, handoff?.clientId ?? null]);
   const outbox = useFriendSendQueue(outboxScope);
-  const { queued, current: pending, clear: clearPending, remove: removePending } = outbox;
+  const { queued, current: pending, remove: removePending } = outbox;
   const sending = useRef(false);
   const handoffDelivered = useRef(false);
   const lockedDraft = Boolean(handoff?.clientId && !handoffDelivered.current);
@@ -229,10 +230,10 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
   const generation = useRef(0);
   const follow = useRef(true);
   const clearAccess = useCallback(() => {
+    setAccessVerified(false);
     setImageEligible(false);
     setReplyTarget(null);
-    clearPending();
-  }, [clearPending]);
+  }, []);
   const history = useFriendHistory<FriendMessage>(profile.code, { code: friend.code }, list, problem => {
     generation.current++;
     clearAccess();
@@ -265,6 +266,7 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
     try {
       const result = await act<FriendHistoryPage<FriendMessage> & { directImageEligible?: boolean }>("messages", { code: friend.code, ...(actorCode && { actorCode }), ...(readPositions && { includeOutgoingReceipts: true }) });
       if (version === generation.current) {
+        setAccessVerified(true);
         latest(result); setImageEligible(result.directImageEligible === true); setError("");
         if (!contact?.hidden) onConversationReady?.(`direct/${friend.code}`);
       }
@@ -302,7 +304,7 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
   };
 
   const transmit = async (submission: ChatSend) => {
-    if (sending.current || pending.current[0]?.clientId !== submission.clientId || !active.current || (handoff && !handoff.canSend())) return;
+    if (!accessVerified || sending.current || pending.current[0]?.clientId !== submission.clientId || !active.current || (handoff && !handoff.canSend())) return;
     const { clientId, text, replyTo, image } = submission;
     if (replyTo && !messageReplies || image && (!canSendImage || !media?.isCurrent() || submission.relationshipVersion !== media.relationshipVersion)) {
       setError("当前无法发送这条消息，请检查联系人权限。");
@@ -374,7 +376,7 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
     setImage(undefined);
   };
   useEffect(() => {
-    if (head && !head.attempted && !busy && pendingChatRow(messages, head)) void transmit(head);
+    if (accessVerified && head && !head.attempted && !busy && pendingChatRow(messages, head)) void transmit(head);
   });
   const consumeAutomaticSend = handoff?.consumeAutomaticSend;
   useEffect(() => {

@@ -16,8 +16,9 @@ export function GroupGuestConversation({ room, offline, onAction }: { room: Grou
   const [restored] = useState(() => { try { return restoreGroupDraft(localStorage.getItem(storageKey), room.me.id); } catch { return restoreGroupDraft(null); } });
   const [tab, setTab] = useState('chat'), [draft, setDraft] = useState(restored.text), [reply, setReply] = useState<Message | null>(() => room.thread.messages.find(m => m.id === restored.replyTo) || null), [busy, setBusy] = useState(false), [error, setError] = useState(''), [limit, setLimit] = useState(80), [pendingState, setPendingState] = useState(restored.pending);
   const composerInput = useRef<HTMLTextAreaElement>(null);
-  const current = useRef(draft); current.current = draft; const timeline = useRef<HTMLDivElement>(null), sending = useRef(false), pending = useRef<GroupEnvelope | null>(restored.pending);
-  const persist = (text: string, envelope: GroupEnvelope | null, replyTo = reply?.id) => localStorage.setItem(storageKey, JSON.stringify({ version: 1, actorId: room.me.id, text, pending: envelope, ...(replyTo ? { replyTo } : {}) }));
+  const current = useRef(draft); current.current = draft;
+  const currentReply = useRef(reply); currentReply.current = reply; const timeline = useRef<HTMLDivElement>(null), sending = useRef(false), pending = useRef<GroupEnvelope | null>(restored.pending);
+  const persist = (text: string, envelope: GroupEnvelope | null, replyTo = currentReply.current?.id) => localStorage.setItem(storageKey, JSON.stringify({ version: 1, actorId: room.me.id, text, pending: envelope, ...(replyTo ? { replyTo } : {}) }));
   useEffect(() => { try { persist(draft, pending.current); } catch { /* The send path checks persistence before dispatch. */ } }, [draft, reply?.id, room.id]);
   useEffect(() => { const node = timeline.current; if (node && node.scrollHeight - node.scrollTop - node.clientHeight < 300) node.scrollTop = node.scrollHeight; }, [room.thread.messages.length, pendingState?.clientId]);
   const submit = async (envelope: GroupEnvelope) => {
@@ -29,7 +30,7 @@ export function GroupGuestConversation({ room, offline, onAction }: { room: Grou
       await onAction({ type: 'message', ...envelope });
       pending.current = null;
       setPendingState(null);
-      persist(current.current, null);
+      try { persist(current.current, null); } catch { /* A recovered send still uses its original ID. */ }
     } catch (failure) {
       if (definiteGroupRejection(failure) && !current.current) {
         try {

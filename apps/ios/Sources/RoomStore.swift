@@ -412,6 +412,8 @@ final class RoomStore {
     @ObservationIgnored private var openingNotice: UUID?
     @ObservationIgnored private var noticeApprovalAuthority: RoomApprovalNoticeAuthority?
     private var receipts: [String: Receipt] = [:]
+    private var pendingTextAttachments: [String: (scope: RoomOwnedTextAttachmentScope, draft: RoomOwnedTextAttachmentDraft)] = [:]
+    private var pendingPhotos: [String: (scope: RoomFriendImageScope, request: RoomFriendImageSend)] = [:]
     private var friendsTextOutbox: [String: FriendsTextSubmission] = [:]
     private var sendingFriendsText: [String: UUID] = [:]
     @ObservationIgnored private var friendReactionWrites: Set<String> = []
@@ -2558,6 +2560,20 @@ final class RoomStore {
         supportsFriendImageWrites && friendImageScope(in: chat) == scope && friendImageEligibility[chat.id] == scope
     }
 
+    func pendingPhoto(in chat: RoomChat, scope: RoomFriendImageScope) -> RoomFriendImageSend? {
+        guard let item = pendingPhotos[chat.id], item.scope == scope, friendImageScope(in: chat) == scope else { return nil }
+        return item.request
+    }
+
+    func retainPendingPhoto(_ request: RoomFriendImageSend, in chat: RoomChat, scope: RoomFriendImageScope) {
+        guard friendImageScope(in: chat) == scope else { return }
+        pendingPhotos[chat.id] = (scope, request)
+    }
+
+    func finishPendingPhoto(_ id: String, in chat: RoomChat) {
+        if pendingPhotos[chat.id]?.request.clientID == id { pendingPhotos.removeValue(forKey: chat.id) }
+    }
+
     func sendFriendImage(_ upload: RoomFriendImageSend, chat: RoomChat, scope: RoomFriendImageScope) async throws {
         try Task.checkCancellation()
         guard let current = account, friendImageScope(in: chat) == scope else { throw CancellationError() }
@@ -2730,6 +2746,21 @@ final class RoomStore {
             if accountSessionID == origin.sessionID, !Task.isCancelled { rejectedAgentExcerpt = route.id }
             throw changed
         }
+    }
+
+    func pendingTextAttachmentDraft(in chat: RoomChat, scope: RoomOwnedTextAttachmentScope) -> RoomOwnedTextAttachmentDraft? {
+        guard let item = pendingTextAttachments[chat.id], item.scope == scope,
+              ownedTextAttachmentScope(in: chat) == scope else { return nil }
+        return item.draft
+    }
+
+    func retainPendingTextAttachments(_ draft: RoomOwnedTextAttachmentDraft, in chat: RoomChat, scope: RoomOwnedTextAttachmentScope) {
+        guard draft.pending != nil, ownedTextAttachmentScope(in: chat) == scope else { return }
+        pendingTextAttachments[chat.id] = (scope, draft)
+    }
+
+    func finishPendingTextAttachments(_ id: String, in chat: RoomChat) {
+        if pendingTextAttachments[chat.id]?.draft.pending?.clientId == id { pendingTextAttachments.removeValue(forKey: chat.id) }
     }
 
     func sendOwnedTextAttachments(_ request: RoomOwnedTextAttachmentSend, chat: RoomChat,
@@ -4543,6 +4574,8 @@ final class RoomStore {
         retiredSourceIds = []
         messages = [:]
         receipts = [:]
+        pendingTextAttachments = [:]
+        pendingPhotos = [:]
         friendsTextOutbox = [:]
         sendingFriendsText = [:]
         friendReactionWrites.removeAll()

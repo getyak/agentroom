@@ -554,7 +554,7 @@ try {
   await expect(page.getByTestId('web-sign-in')).toBeVisible();
   await expect(catalog).toHaveCount(0);
   await signIn(strangerEmail);
-  await expect(catalog).toContainText('当前账号没有已发布的工作区');
+  await expect(catalog).toContainText('这个账号还没有可用的工作区');
   await expect(sourceRow).toHaveCount(0);
   await page.getByTestId('web-nav-chats').click();
   await expect(page.getByTestId('web-workspace-conversation')).toHaveCount(0);
