@@ -4,7 +4,7 @@ Pile In holds sensitive things: your chats, your agents' approvals, and the sign
 
 ## Reporting a vulnerability
 
-- **Use GitHub's private vulnerability reporting:** on [getyak/agentroom](https://github.com/getyak/agentroom), open **Security → Report a vulnerability**. Only the maintainers see the report.
+- **Use GitHub's private vulnerability reporting:** on [getyak/agentroom](https://github.com/getyak/pile-in), open **Security → Report a vulnerability**. Only the maintainers see the report.
 - **Don't open a public issue, discussion or pull request** for a vulnerability.
 - Include what you found, how to reproduce it, which version or commit you tested, and the impact you expect.
 

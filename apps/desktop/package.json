@@ -1,6 +1,6 @@
 {
   "name": "@agentstudio/desktop",
-  "version": "0.2.0-alpha.18",
+  "version": "0.2.0-alpha.19",
   "private": true,
   "license": "Apache-2.0",
   "description": "Pile In desktop app (Electron, macOS)",

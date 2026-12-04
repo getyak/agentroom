@@ -2,17 +2,17 @@
 <h1 align="center">Pile In</h1>
 <p align="center">Bring your friends. Invite your AI.</p>
 <p align="center">A group chat for you, your friends, and the AI you already use.</p>
-<p align="center"><a href="https://getyak.github.io/agentroom/">Website</a> · <a href="https://github.com/getyak/agentroom/releases">Download for Mac</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="docs/README.md">Documentation</a></p>
+<p align="center"><a href="https://getyak.github.io/pile-in/">Website</a> · <a href="https://github.com/getyak/pile-in/releases">Download for Mac</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="docs/README.md">Documentation</a></p>
 
 Pile In is a local-first Mac app for conversations with your own AI agents. Meet **阿屋 Roo**, find the assistants already configured on your computer, give them distinct roles, and bring them into a direct conversation or group. Review requests and keep the resulting work beside the conversation.
 
-**Development happens in [the Pile In repository](https://github.com/getyak/agentroom).** GitHub issues, pull requests and releases share the same project through the rename. The [repository migration guide](docs/repository.md) covers both addresses and existing installations.
+**Development happens in [the Pile In repository](https://github.com/getyak/pile-in).** GitHub issues, pull requests and releases share the same project through the rename. The [repository migration guide](docs/repository.md) covers both addresses and existing installations.
 
 ## Start with 阿屋 Roo
 
 阿屋 Roo uses the original AgentRoom portrait and uses an eligible local Codex, Claude Code or Pi backend. It explains its choice and opens the existing setup flows. Discovering a configuration does not verify a model call; opening the app does not invoke a model. With no eligible assistant, the guide still helps you connect one.
 
-1. Download the Apple Silicon archive from [Releases](https://github.com/getyak/agentroom/releases), unzip it and move the app into Applications.
+1. Download the Apple Silicon archive from [Releases](https://github.com/getyak/pile-in/releases), unzip it and move the app into Applications.
 2. Open 阿屋 Roo's first conversation. Inspect this computer, add a local assistant or connect an existing account/device.
 3. Send a message, or create a group and choose which partners to include. Adopt role suggestions after reviewing them.
 
@@ -52,7 +52,7 @@ Conversations and local artifact files stay on your Mac. Selected context goes t
 Use the pinned pnpm version in `package.json` and Node **22.13+**:
 
 ```sh
-git clone https://github.com/getyak/agentroom.git
+git clone https://github.com/getyak/pile-in.git
 cd agentroom
 pnpm install --frozen-lockfile
 pnpm --filter @agentstudio/core build

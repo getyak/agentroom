@@ -14,7 +14,7 @@
 
 | 地址 | 用途与品牌迁移 |
 | --- | --- |
-| `getyak/agentroom` → `getyak/pile-in` | 主仓库，同一个 GitHub 仓库 ID `1454990006`。正式切换以签名的 Mac 桥接版本和上一签名版本的就地升级验收为准。官网当前的 GitHub Pages 项目路径也用这个仓库名。 |
+| `getyak/agentroom` → `getyak/pile-in` | 主仓库，GitHub 仓库 ID 为 `1454990006`。签名桥接升级通过后，主仓库和 GitHub Pages 已采用新名称。旧的 Git 地址指向同一个仓库。 |
 | `cubxxw/pile-in`、`kubbot/pile-in` | 已更名的历史 fork。原 Git 地址分别解析到同一份 HEAD。 |
 | `DolphinMiner/agentstudio` | 第三方上游和版权署名。Go module 的当前发布路径基于此地址。 |
 

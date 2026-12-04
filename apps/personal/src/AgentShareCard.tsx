@@ -35,7 +35,7 @@ type CardPreview = {
 };
 type DraftAttempt = { conversationId: string; text: string; clientId: string };
 const cardSendScope = (conversationId: string) => JSON.stringify(["agent-card", conversationId]);
-const releaseUrl = "https://github.com/getyak/agentroom/releases";
+const releaseUrl = "https://github.com/getyak/pile-in/releases";
 const errorCode = (error: unknown) => error instanceof RequestError ? error.code : "";
 const accessErrors = ["card_conversation_required", "card_login_required", "card_recipient_mismatch"];
 const cardAction = <T,>(action: string, fields: Record<string, unknown>, signal?: AbortSignal) =>

@@ -2,7 +2,7 @@
 
 ## Canonical repository
 
-All new development, issues, PRs, CI and releases use **https://github.com/getyak/agentroom** and its `main` branch. Fetch it before substantial work. New local checkouts use this repository as `origin`; the regular checkout on the shared host is `~/data/agentroom`. Preserve active legacy AgentStudio worktrees rather than rewriting their shared remotes. See `docs/repository.md`.
+All new development, issues, PRs, CI and releases use **https://github.com/getyak/pile-in** and its `main` branch. Fetch it before substantial work. New local checkouts use this repository as `origin`; the regular checkout on the shared host is `~/data/agentroom`. Preserve active legacy AgentStudio worktrees rather than rewriting their shared remotes. See `docs/repository.md`.
 
 This repository change does not rename `@agentstudio/*`, the Go module, bundle/IPC identities or existing data directories. Such migrations need their own design and acceptance.
 
