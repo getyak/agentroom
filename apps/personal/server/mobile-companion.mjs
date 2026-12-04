@@ -833,12 +833,12 @@ export function createMobileCompanion({
       return activity.bind({ registrationId, bindSecret, phoneProof: token, threadId, runId, deviceId,
         verifyCurrent: access.revalidate });
     }
+    const historyPath = method === 'GET' && path.match(/^\/threads\/([A-Za-z0-9_-]{1,128})\/history\/([A-Za-z0-9_-]{1,128})$/);
+    if (historyPath) return mobileThreadDetail(requireThread(historyPath[1]), false, historyPath[2]);
     const match = path.match(/^\/(agents|threads|decisions)\/([A-Za-z0-9_-]{1,128})(?:\/([A-Za-z0-9_/-]{1,128}))?$/);
     if (!match) throw missing();
     const [, type, id, suffix] = match;
     if (type === 'threads' && !suffix && method === 'GET') return mobileThreadDetail(requireThread(id), true);
-    const historyPath = type === 'threads' && method === 'GET' && suffix?.match(/^history\/([A-Za-z0-9_-]{1,128})$/);
-    if (historyPath) return mobileThreadDetail(requireThread(id), false, historyPath[1]);
     const runPath = type === 'threads' && method === 'GET' && suffix?.match(/^runs\/([A-Za-z0-9_-]+)$/);
     if (runPath) return runStatus(id, runPath[1]);
     if (type === 'threads' && suffix === 'messages' && method === 'POST') return sendMessage(request, id, access);

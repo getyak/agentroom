@@ -777,15 +777,16 @@ test('an authorized workspace conversation exposes the rest of its history by cu
   const f = await fixture(t);
   await f.pair();
   const thread = f.store.get('thread', f.visible.id);
+  const anchor = 'z'.repeat(128);
   thread.messages = Array.from({ length: 103 }, (_, index) => ({
-    id: 'history_' + index, contactId: 'self', role: 'user', text: 'Turn ' + index,
+    id: index === 3 ? anchor : 'history_' + index, contactId: 'self', role: 'user', text: 'Turn ' + index,
     createdAt: new Date(1_800_000_000_000 + index).toISOString(),
   }));
   f.store.put('thread', thread);
   const path = '/threads/' + f.visible.id;
   const latest = await f.api(path);
   assert.equal(latest.status, 200);
-  assert.equal(latest.value.thread.historyCursor, 'history_3');
+  assert.equal(latest.value.thread.historyCursor, anchor);
   const older = await f.api(path + '/history/' + latest.value.thread.historyCursor);
   assert.equal(older.status, 200);
   assert.deepEqual(older.value.thread.messages.map(message => message.id), ['history_0', 'history_1', 'history_2']);

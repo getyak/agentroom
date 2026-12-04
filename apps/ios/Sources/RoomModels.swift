@@ -1191,6 +1191,13 @@ struct SourceState: Decodable, Sendable {
     let approvals: [Approval]
 }
 
+extension SourceState {
+    func removedHistory(comparedWith current: SourceState) -> [String] {
+        let newOwners = Dictionary(current.threads.map { ($0.id, $0.agentId) }, uniquingKeysWith: { first, _ in first })
+        return threads.filter { newOwners[$0.id] != $0.agentId }.map(\.id)
+    }
+}
+
 struct AccountSourceDirectory: Decodable, Sendable {
     struct Entry: Decodable, Sendable {
         struct AccountChat: Decodable, Sendable {

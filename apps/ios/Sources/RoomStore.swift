@@ -338,9 +338,10 @@ final class RoomStore {
     @ObservationIgnored private var accountWorkspaceRoutes: [String: AccountWorkspaceAgentRoute] = [:]
     @ObservationIgnored private var accountWorkspaceIndex: [String: AccountWorkspaceThread] = [:]
     @ObservationIgnored private var accountWorkspaceRecent: [String: AccountWorkspaceThread] = [:]
-    @ObservationIgnored private var accountWorkspaceLoads: [String: UUID] = [:]
     @ObservationIgnored private var agentDetailLoads: [String: UUID] = [:]
     @ObservationIgnored private var sourceHistoryEpochs: [String: UUID] = [:]
+    @ObservationIgnored private var removedPairedThreads: Set<String> = []
+    @ObservationIgnored private var deniedWorkspaceHistory: Set<String> = []
     @ObservationIgnored private var retiredSourceIds = Set<String>()
     private var onlineSources: Set<String> = []
     @ObservationIgnored private var contactState: FriendState?
@@ -945,7 +946,10 @@ final class RoomStore {
     private func applyAccountWorkspaceIndex(_ index: RoomAccountWorkspaceThreadIndex) {
         accountWorkspaceIndex = Dictionary(index.threads.filter(accountWorkspaceAllows).map { ($0.chatID, $0) },
                                            uniquingKeysWith: { first, _ in first })
-        accountWorkspaceRecent = accountWorkspaceRecent.filter { accountWorkspaceIndex[$0.key] == nil }
+        accountWorkspaceRecent = accountWorkspaceRecent.filter { entry in
+            guard let indexed = accountWorkspaceIndex[entry.key] else { return true }
+            return (entry.value.updatedAt ?? .distantPast) > (indexed.updatedAt ?? .distantPast)
+        }
     }
 
     private func refreshCompanion(_ source: SourceCredentials, account current: AccountCredentials) async {
@@ -977,6 +981,7 @@ final class RoomStore {
                 discardSourceState(sourceID)
                 return false
             }
+            reconcilePairedHistory(state)
             sourceStates[sourceID] = state
             onlineSources.insert(sourceID)
             if let route = agentRunActivities.route, route.sourceID == sourceID,
@@ -995,6 +1000,27 @@ final class RoomStore {
                 onlineSources.remove(sourceID)
             }
             return false
+        }
+    }
+
+    private func reconcilePairedHistory(_ current: SourceState) {
+        let sourceID = current.sourceId
+        let prefix = "workspace/" + sourceID + "/"
+        let visible = Set(current.threads.map { prefix + $0.id })
+        removedPairedThreads.subtract(visible)
+        guard let previous = sourceStates[sourceID] else { return }
+        let removed = previous.removedHistory(comparedWith: current).map { prefix + $0 }
+        let oldAgents = Set(previous.agents.map(\.id))
+        let newAgents = Set(current.agents.map(\.id))
+        guard !removed.isEmpty || !oldAgents.isSubset(of: newAgents) else { return }
+        sourceHistoryEpochs[sourceID] = UUID()
+        removedPairedThreads.formUnion(removed)
+        for id in removed {
+            agentDetailLoads.removeValue(forKey: id)
+            accountWorkspaceIndex.removeValue(forKey: id)
+            accountWorkspaceRecent.removeValue(forKey: id)
+            messages.removeValue(forKey: id)
+            removeLocalTimeline(id)
         }
     }
 
@@ -1127,10 +1153,12 @@ final class RoomStore {
         let relay = accountWorkspaceRoutes[agent.id]
         if let route = agentRoutes[agent.id], let transport = source(route.sourceId),
            onlineSources.contains(route.sourceId) || relay == nil {
+            let epoch = sourceHistoryEpochs[route.sourceId]
             return await perform(default: nil) {
                 let result = try await transport.call(SourceThread.self, "agents/\(route.value)/open",
                                                       body: ["clientId": UUID().uuidString])
-                guard self.isCurrentSource(transport), let thread = result.thread else { return nil }
+                guard self.isCurrentSource(transport), self.sourceHistoryEpochs[route.sourceId] == epoch,
+                      let thread = result.thread, thread.agentId == route.value else { return nil }
                 return self.retain(thread, sourceId: route.sourceId)
             }
         }
@@ -1145,7 +1173,7 @@ final class RoomStore {
     }
 
     private func accountWorkspaceAllows(_ thread: AccountWorkspaceThread) -> Bool {
-        thread.id.wholeMatch(of: /[A-Za-z0-9_-]{1,128}/) != nil &&
+        thread.id.wholeMatch(of: /[A-Za-z0-9_-]{1,128}/) != nil && !removedPairedThreads.contains(thread.chatID) &&
             accountWorkspaceRoutes[thread.sourceId + "/" + thread.agentId] != nil
     }
 
@@ -1163,13 +1191,14 @@ final class RoomStore {
         for thread in departed {
             accountWorkspaceIndex.removeValue(forKey: thread.chatID)
             accountWorkspaceRecent.removeValue(forKey: thread.chatID)
-            accountWorkspaceLoads.removeValue(forKey: thread.chatID)
+            agentDetailLoads.removeValue(forKey: thread.chatID)
             messages.removeValue(forKey: thread.chatID)
             removeLocalTimeline(thread.chatID)
         }
     }
 
     private func accountWorkspaceThreadRoute(_ chatID: String) -> (agent: AccountWorkspaceAgentRoute, threadID: String)? {
+        guard !removedPairedThreads.contains(chatID) else { return nil }
         if let thread = accountWorkspaceRecent[chatID] ?? accountWorkspaceIndex[chatID],
            let route = accountWorkspaceRoutes[thread.sourceId + "/" + thread.agentId] {
             return (route, thread.id)
@@ -1662,7 +1691,7 @@ final class RoomStore {
             guard accountSessionID == request.sessionID, !Task.isCancelled else { return }
             let now = clock.now
             let pacing = nextChatPreviewRead[kind] ?? now
-            let pending = activeChatPreviewReads.contains(kind) || groupLoads[request.chatID] != nil || accountWorkspaceLoads[request.chatID] != nil
+            let pending = activeChatPreviewReads.contains(kind) || groupLoads[request.chatID] != nil || agentDetailLoads[request.chatID] != nil
             let nextRead = pending ? max(pacing, now.advanced(by: .milliseconds(250))) : pacing
             guard nextRead > now else { break }
             do { try await clock.sleep(until: nextRead) }
@@ -1737,24 +1766,21 @@ final class RoomStore {
 
     private func loadAccountWorkspaceMessages(_ chatID: String, threadID: String, route: AccountWorkspaceAgentRoute,
                                               account current: AccountCredentials) async -> Bool {
-        guard accountWorkspaceLoads[chatID] == nil else { return false }
         let attempt = UUID()
-        accountWorkspaceLoads[chatID] = attempt
+        agentDetailLoads[chatID] = attempt
         defer {
-            if accountWorkspaceLoads[chatID] == attempt { accountWorkspaceLoads.removeValue(forKey: chatID) }
+            if agentDetailLoads[chatID] == attempt { agentDetailLoads.removeValue(forKey: chatID) }
         }
         do {
             let thread = try await accountWorkspaceThread(.read(threadID: threadID, clientID: UUID().uuidString),
                                                          route: route, account: current)
-            guard !Task.isCancelled, accountWorkspaceLoads[chatID] == attempt else { return false }
+            guard !Task.isCancelled, agentDetailLoads[chatID] == attempt else { return false }
             _ = retainAccountWorkspaceThread(thread, route: route)
             return true
         } catch {
-            guard !Task.isCancelled, accountWorkspaceLoads[chatID] == attempt,
+            guard !Task.isCancelled, agentDetailLoads[chatID] == attempt,
                   let status = (error as? RoomServerError)?.status, [401, 403, 404].contains(status) else { return false }
-            messages.removeValue(forKey: chatID)
-            removeLocalTimeline(chatID)
-            rebuild()
+            handleWorkspaceHistoryDenial(status, chatID: chatID)
             return false
         }
     }
@@ -1820,8 +1846,7 @@ final class RoomStore {
                 clearAccount()
                 errorMessage = String(localized: "Your account session expired. Sign in again to continue.")
             } else if status == 403 {
-                deniedDirectHistory[chat.id] = UUID()
-                discardFriendTimeline(chat.id)
+                denyDirectHistory(chat.id)
                 rebuild()
                 Task { _ = await refreshFriendsState(current) }
             }
@@ -1959,6 +1984,7 @@ final class RoomStore {
             guard groupAccess.scope(for: chat.id) != nil, groupSummaries[chat.id]?.membership == "joined" else { return nil }
             return groupSummaries[chat.id]?.historyScope
         case .agent:
+            guard !deniedWorkspaceHistory.contains(chat.id) else { return nil }
             if let paired = threadRoutes[chat.id], let transport = source(paired.sourceId),
                let thread = sourceStates[paired.sourceId]?.threads.first(where: { $0.id == paired.value }) {
                 return "paired/" + Self.fingerprint(transport.source.deviceToken) + "/" + thread.agentId
@@ -2134,7 +2160,7 @@ final class RoomStore {
                 errorMessage = String(localized: "Your account session expired. Sign in again to continue.")
             } else if status == 403 || status == 409 {
                 if chat.kind == .group { invalidateGroup(chat.id) }
-                else { discardFriendTimeline(chat.id) }
+                else { denyDirectHistory(chat.id) }
                 rebuild()
                 _ = await refreshFriendsState(current)
             }
@@ -2150,12 +2176,28 @@ final class RoomStore {
         if let paired = threadRoutes[chat.id], let transport = source(paired.sourceId),
            onlineSources.contains(paired.sourceId) || relay == nil {
             let epoch = sourceHistoryEpochs[paired.sourceId]
-            let reply = try await transport.call(SourceThread.self, "threads/\(paired.value)/history/\(context.cursor)")
-            guard isCurrentSource(transport), sourceHistoryEpochs[paired.sourceId] == epoch, let returned = reply.thread, returned.id == paired.value else { throw CancellationError() }
-            thread = returned
+            do {
+                let reply = try await transport.call(SourceThread.self, "threads/\(paired.value)/history/\(context.cursor)")
+                guard isCurrentSource(transport), sourceHistoryEpochs[paired.sourceId] == epoch,
+                      let returned = reply.thread, returned.id == paired.value else { throw CancellationError() }
+                thread = returned
+            } catch let error as RoomServerError where error.status == 401 || error.status == 403 {
+                if !Task.isCancelled, isCurrentSource(transport), sourceHistoryEpochs[paired.sourceId] == epoch {
+                    discardSourceState(paired.sourceId)
+                    rebuild()
+                }
+                throw error
+            }
         } else if let relay {
-            thread = try await accountWorkspaceThread(.history(threadID: relay.threadID, before: context.cursor, clientID: UUID().uuidString),
-                                                      route: relay.agent, account: current)
+            do {
+                thread = try await accountWorkspaceThread(.history(threadID: relay.threadID, before: context.cursor, clientID: UUID().uuidString),
+                                                          route: relay.agent, account: current)
+            } catch let error as RoomServerError where error.status == 401 || error.status == 403 {
+                if !Task.isCancelled, account?.token == current.token, friendsHistoryContext(in: chat) == context {
+                    handleWorkspaceHistoryDenial(error.status, chatID: chat.id)
+                }
+                throw error
+            }
         } else {
             throw CancellationError()
         }
@@ -2451,7 +2493,7 @@ final class RoomStore {
         case .invalidateConversation:
             guard currentConversation else { return }
             if chat.kind == .group { invalidateGroup(chat.id) }
-            else { discardFriendTimeline(chat.id) }
+            else { denyDirectHistory(chat.id) }
             rebuild()
         case .refreshAccount, .report: break
         }
@@ -2930,13 +2972,12 @@ final class RoomStore {
                     guard self.isCurrentSource(transport), self.sourceHistoryEpochs[route.sourceId] == epoch,
                           let thread = result.thread, thread.id == route.value else { return false }
                     self.agentDetailLoads.removeValue(forKey: chat.id)
-                    self.accountWorkspaceLoads.removeValue(forKey: chat.id)
                     _ = self.retain(thread, sourceId: route.sourceId, outgoingClientID: receipt)
                 } else if let relay {
                     let thread = try await self.accountWorkspaceThread(.send(threadID: relay.threadID, clientID: receipt, text: trimmed),
                                                                        route: relay.agent, account: current)
+                    guard self.accountWorkspaceThreadRoute(chat.id)?.agent == relay.agent else { return false }
                     self.agentDetailLoads.removeValue(forKey: chat.id)
-                    self.accountWorkspaceLoads.removeValue(forKey: chat.id)
                     _ = self.retainAccountWorkspaceThread(thread, route: relay.agent, outgoingClientID: receipt)
                 } else {
                     throw RoomServerError(status: 0, message: "The workspace is unavailable. Your draft is still here.")
@@ -4267,9 +4308,10 @@ final class RoomStore {
         accountWorkspaceRoutes = [:]
         accountWorkspaceIndex = [:]
         accountWorkspaceRecent = [:]
-        accountWorkspaceLoads = [:]
         agentDetailLoads = [:]
+        deniedWorkspaceHistory = []
         sourceHistoryEpochs = [:]
+        removedPairedThreads = []
         discoveredMatrixConnections = []
         retiredSourceIds = []
         messages = [:]
@@ -4310,12 +4352,11 @@ final class RoomStore {
         sourceHistoryEpochs[sourceId] = UUID()
         let prefix = "workspace/" + sourceId + "/"
         let affected = Set(messages.keys).union(friendsMessageHistory.keys).union(agentDetailLoads.keys)
-            .union(accountWorkspaceLoads.keys).union(lastCachedTimelines.keys).filter { $0.hasPrefix(prefix) }
+            .union(lastCachedTimelines.keys).filter { $0.hasPrefix(prefix) }
         for key in affected {
             messages.removeValue(forKey: key)
             friendsMessageHistory.removeValue(forKey: key)
             agentDetailLoads.removeValue(forKey: key)
-            accountWorkspaceLoads.removeValue(forKey: key)
             lastCachedTimelines.removeValue(forKey: key)
         }
         if let account {
@@ -4343,6 +4384,24 @@ final class RoomStore {
         if groupOutsideDirectory == id { groupOutsideDirectory = nil }
         groupSummaries.removeValue(forKey: id)
         discardGroup(id)
+    }
+
+    private func denyDirectHistory(_ id: String) {
+        deniedDirectHistory[id] = UUID()
+        discardFriendTimeline(id)
+    }
+
+    private func handleWorkspaceHistoryDenial(_ status: Int, chatID: String) {
+        if status == 401 {
+            clearAccount()
+            errorMessage = String(localized: "Your account session expired. Sign in again to continue.")
+            return
+        }
+        deniedWorkspaceHistory.insert(chatID)
+        agentDetailLoads.removeValue(forKey: chatID)
+        messages.removeValue(forKey: chatID)
+        removeLocalTimeline(chatID)
+        rebuild()
     }
 
     private func discardFriendTimeline(_ id: String) {
@@ -4708,6 +4767,7 @@ final class RoomStore {
 
     private func retainWorkspaceTimeline(_ thread: SourceState.Thread, chat: RoomChat, outgoingClientID: String?) {
         if thread.messages != nil {
+            deniedWorkspaceHistory.remove(chat.id)
             retainFriendsLatest(workspaceMessages(thread, outgoingClientID: outgoingClientID), chatID: chat.id,
                                 cursor: thread.historyCursor, generation: 0)
             if let account { persistLocalTimeline(chat, account: account) }
