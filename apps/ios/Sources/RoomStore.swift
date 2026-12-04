@@ -752,7 +752,7 @@ final class RoomStore {
     }
 
     @discardableResult
-    private func refreshFriendsState(_ current: AccountCredentials) async -> FriendState? {
+    private func refreshFriendsState(_ current: AccountCredentials, retryAfterDecision: Bool = true) async -> FriendState? {
         let service = FriendsTransport(http: http, origin: current.origin)
         let priorGroupRevision = groupAccess.revision
         let priorDirectDenials = deniedDirectHistory
@@ -761,9 +761,11 @@ final class RoomStore {
         let decisionRevision = friendDecisionRevision
         do {
             let state = try await service.state(current.token)
-            // An earlier poll cannot restore a request after its decision receipt arrived.
-            guard !Task.isCancelled, accountSessionID == sessionID, account?.token == current.token,
-                  decisionRevision == friendDecisionRevision else { return nil }
+            guard !Task.isCancelled, accountSessionID == sessionID, account?.token == current.token else { return nil }
+            // Retry a read that overlaps a decision so other callers still get fresh authority.
+            if decisionRevision != friendDecisionRevision {
+                return retryAfterDecision ? await refreshFriendsState(current, retryAfterDecision: false) : nil
+            }
             guard state.auth?.signedIn == true, let profile = state.profile, profile.code == current.profile.code else {
                 clearAccount()
                 errorMessage = "Your account session expired. Sign in again to continue."

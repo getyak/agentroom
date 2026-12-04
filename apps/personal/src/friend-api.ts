@@ -10,7 +10,9 @@ export type FriendDecisionReply = { relationship?: FriendsState["relationships"]
 
 export function readFriendDecision(reply: FriendDecisionReply, code: string, version: number, decision: FriendDecision) {
   const receipt = reply?.relationship;
-  if (receipt?.person?.code !== code || receipt.state !== decisionStates[decision] || receipt.version !== version + 1) {
+  if (receipt?.person?.code !== code || typeof receipt.person.name !== "string" ||
+      receipt.state !== decisionStates[decision] || receipt.version !== version + 1 ||
+      !["incoming", "outgoing"].includes(receipt.direction) || !["code", "invite"].includes(receipt.source)) {
     throw new RequestError("未收到好友申请处理回执，请刷新后查看结果。", "friends_invalid_response", 200);
   }
   return receipt;
