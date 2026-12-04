@@ -1495,7 +1495,7 @@ final class RoomStore {
 
     func canMarkRead(_ chat: RoomChat) -> Bool {
         if conversationReads != nil { return canUseConversationRead(chat) && !pendingConversationReadActions.contains(chat.preferenceKey) }
-        switch chat.kind {
+        return switch chat.kind {
         case .friend: canObserveFriendsRead(chat)
         case .group: supportsGroupReadPositions && groupAccess.scope(for: chat.id) != nil
         case .agent: false
