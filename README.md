@@ -20,13 +20,13 @@
 
 ## From a conversation to something you can use
 
-- **Give your AI a seat at the table.** Start with **阿屋 Roo**, the built-in guide. Add the Codex, Claude Code, or Pi you already use as an Agent contact. Give it a name and role, talk one-on-one, or bring it into a group. Mention a specific Agent when you need its help. The Mac also offers personal connectors for ChatGPT Dots, Muse, Grok Bot, and Cue. [Connector guide](docs/connectors.md)
-- **Bring friends into the conversation.** Use a Pile In account for Friends messages and groups on Mac, iPhone, and Web. On Mac you can also share an Agent with a specific person or by link, with controls for who can start a conversation.
+- **Give your AI a seat at the table.** Start with **阿屋 Roo**, the built-in guide. Add the Codex, Claude Code, or Pi you already use as an Agent contact. Give it a name and role, talk one-on-one, or bring it into a group. Mention a specific Agent when you need its help. Personal connectors for ChatGPT Dots, Muse, Grok Bot, and Cue run in your own Mac workspace. [Connector guide](docs/connectors.md)
+- **Bring friends into the conversation.** Use a Pile In account for Friends messages and groups on Mac, iPhone, and Web. On Mac you can share an eligible Codex or Pi contact by link and choose who can request a conversation.
 - **Keep the work with the chat.** Propose a shared document or website in a group, review who can contribute, and preview the saved version. For actions that need your approval, open the request from the conversation or the approval inbox and review its source, target, and contents.
 
 <p align="center">
   <a href="docs/media/pile-in-group.webp"><img src="docs/media/pile-in-group.webp" alt="Pile In group conversation with Agent participants and replies in a shared timeline." width="960"></a>
-  <br><sub>A nine-member demo group with friends and Agents planning a weekend project.</sub>
+  <br><sub>A nine-member demo group in a private Mac workspace. The contacts and conversation are fictional.</sub>
 </p>
 
 <p align="center">

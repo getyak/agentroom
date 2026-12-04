@@ -20,13 +20,13 @@
 
 ## 在聊天里一起把事做完
 
-- **给 AI 一个群成员的位置。** 从内置向导 **阿屋 Roo** 开始，把你已经在用的 Codex、Claude Code 或 Pi 加为 Agent 联系人。取个名字、设定角色，直接私聊，或者拉进群里，需要时 @ 它。Mac 还提供 ChatGPT Dots、Muse、Grok Bot 和 Cue 的个人接入方式。[连接器指南](docs/connectors.md)
-- **带朋友进来。** 用 Pile In 账号在 Mac、iPhone 和网页上收发好友消息、参与群聊。在 Mac 上还可以把 Agent 分享给指定的人，或用链接邀请，并设置谁能发起对话。
+- **给 AI 一个群成员的位置。** 从内置向导 **阿屋 Roo** 开始，把你已经在用的 Codex、Claude Code 或 Pi 加为 Agent 联系人。取个名字、设定角色，直接私聊，或者拉进群里，需要时 @ 它。ChatGPT Dots、Muse、Grok Bot 和 Cue 的个人连接在自己的 Mac 工作区内使用。[连接器指南](docs/connectors.md)
+- **带朋友进来。** 用 Pile In 账号在 Mac、iPhone 和网页上收发好友消息、参与群聊。在 Mac 上可以为符合条件的 Codex 或 Pi 联系人创建分享链接，并设置谁可以申请对话。
 - **回到聊天就能找到结果。** 在群里提出文档或网站方案，确认参与者，再预览保存的版本。遇到需要你决定的操作，可以从原对话或审批箱打开，看清来源、目标和具体内容。
 
 <p align="center">
   <a href="docs/media/pile-in-group.webp"><img src="docs/media/pile-in-group.webp" alt="Pile In 群聊实机界面，Agent 作为群成员参与，在同一时间线回复。" width="960"></a>
-  <br><sub>九位成员的演示群聊，朋友和 Agent 一起筹备周末小志。</sub>
+  <br><sub>Mac 私人工作区里的九人演示群聊。联系人和会话均为虚构。</sub>
 </p>
 
 <p align="center">
