@@ -64,7 +64,7 @@ try {
       platform: 'darwin',
       version: 'fixture',
       matrix: command => window.fixtureMatrix(command),
-      request: async ({ path }) => ({ status: 200, body: path === '/api/bootstrap'
+      request: async ({ path }) => ({ status: 200, body: path === '/api/bootstrap?discover=0'
         ? { threads: [], connections: [], memories: [], settings: { defaultMode: 'local' }, workspace: { onboardingCompleted: true } }
         : path === '/api/contacts' ? { contacts: [] } : path === '/api/approvals' ? { approvals: [] }
           : path === '/api/contact-labels' ? { revision: 0, labels: [], assignments: {} } : { enabled: false, relationships: [] } }),

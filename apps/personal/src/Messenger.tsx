@@ -381,7 +381,7 @@ function Messenger() {
       setServiceImages(Object.fromEntries((catalog.instances || []).flatMap(instance => instance.connectionId && instance.avatarDataUrl ? [[instance.connectionId, instance.avatarDataUrl]] : [])));
       setServiceOpeners(Object.fromEntries((catalog.instances || []).flatMap(instance => instance.connectionId && (instance.id || instance.instanceId) && instance.canOpen ? [[instance.connectionId, (instance.id || instance.instanceId)!]] : [])));
     }).catch(() => { /* Keep the last known icons; core refresh works independently. */ });
-    const workspace = api<Bootstrap>("/bootstrap?discover=0").then(value => {
+    const workspace = api<Bootstrap>(desktop ? "/bootstrap?discover=0" : "/bootstrap").then(value => {
       if (!current()) return false;
       setData(value);
       write("bootstrap", value);
