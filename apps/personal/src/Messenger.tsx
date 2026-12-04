@@ -94,7 +94,8 @@ const savedDraft = (id: string) => {
 };
 const selectedId = () => new URL(location.href).searchParams.get("thread") || (location.hash.startsWith("#thr_") ? location.hash.slice(1) : null);
 const errorText = (e: unknown) => e instanceof Error ? /fetch|network|timeout/i.test(`${e.name} ${e.message}`) ? "连接中断，内容已保留。重试会核对同一个请求。" : e.message : "暂时无法连接，请重试。";
-const workspaceConnectionFailed = (error: unknown) => !(error instanceof RequestError) || error.code === "personal_runtime_unavailable";
+const workspaceConnectionFailed = (error: unknown) => !(error instanceof RequestError) ||
+  error.code === "personal_runtime_unavailable" || error.code === "native_restore_failed";
 const time = (value: string) => new Date(value).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
 const date = (value: string) => new Date(value).toLocaleDateString("zh-CN", { month: "long", day: "numeric" });
 
@@ -366,7 +367,7 @@ function Messenger() {
     setData(current => current ? { ...current, threads: current.threads.map(item => item.id === id ? { ...item, unreadCount } : item) } : current);
   }, []);
   useConversationRead(thread, !notificationRouting && screen === "chats" && !agentActivityOpen && selected === thread?.id && !ownedWorkspace && !preferences && !newChat && !details && !playOpen && !reading && !source && !onboardingOpen && !discoveryOpen && !localPicker && !contactEditor && !profileId && !groupEditor, timeline, didRead, messageLimit);
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (waitForDetails = true) => {
     lastFullRefresh.current = Date.now();
     const sequence = ++syncing.current;
     const current = () => mounted.current && sequence === syncing.current;
@@ -380,40 +381,51 @@ function Messenger() {
       setServiceImages(Object.fromEntries((catalog.instances || []).flatMap(instance => instance.connectionId && instance.avatarDataUrl ? [[instance.connectionId, instance.avatarDataUrl]] : [])));
       setServiceOpeners(Object.fromEntries((catalog.instances || []).flatMap(instance => instance.connectionId && (instance.id || instance.instanceId) && instance.canOpen ? [[instance.connectionId, (instance.id || instance.instanceId)!]] : [])));
     }).catch(() => { /* Keep the last known icons; core refresh works independently. */ });
-    const workspace = api<Bootstrap>("/bootstrap?discover=0").then(async value => {
-      if (!current()) return;
+    const workspace = api<Bootstrap>("/bootstrap?discover=0").then(value => {
+      if (!current()) return false;
       setData(value);
       write("bootstrap", value);
       setConnected(true);
       setLoading(false);
-      const id = currentId.current;
-      if (id && id !== "new") await loadThread(id).catch(error => {
-        if (currentId.current === id) reportRefreshError(error);
-      });
+      return true;
     }, error => {
-      if (!current()) return;
-      setConnected(!workspaceConnectionFailed(error));
-      setLoading(false);
-      reportRefreshError(error);
+      if (current()) {
+        setConnected(!workspaceConnectionFailed(error));
+        setLoading(false);
+        reportRefreshError(error);
+      }
+      return false;
     });
-    const directories = Promise.allSettled([
-      api<{ contacts: Contact[] }>("/contacts"),
-      api<{ approvals: Approval[]; collaboration?: CollaborationApprovals[] }>("/approvals"),
-      api<{ artifacts: WorkspaceArtifact[] }>("/library/artifacts"),
-    ]).then(([contacts, approvals, artifacts]) => {
-      if (!current()) return;
-      setContactsObserved(contacts.status === "fulfilled");
-      if (contacts.status === "fulfilled") {
-        setContacts(contacts.value.contacts);
-        write("contacts", contacts.value.contacts);
-      } else reportRefreshError(contacts.reason);
-      if (approvals.status === "fulfilled") {
-        setApprovals(approvals.value.approvals);
-        setCollaborationApprovals(approvals.value.collaboration ?? []);
-      } else reportRefreshError(approvals.reason);
-      if (artifacts.status === "fulfilled") setLibrary(artifacts.value.artifacts);
-    });
-    await Promise.all([workspace, directories]);
+    const details = Promise.all([
+      workspace.then(async refreshed => {
+        const id = currentId.current;
+        if (refreshed && current() && id && id !== "new") await loadThread(id).catch(error => {
+          if (currentId.current === id) reportRefreshError(error);
+        });
+      }),
+      api<{ contacts: Contact[] }>("/contacts").then(({ contacts }) => {
+        if (!current()) return;
+        setContacts(contacts);
+        write("contacts", contacts);
+        setContactsObserved(true);
+      }, error => {
+        if (current()) setContactsObserved(false);
+        reportRefreshError(error);
+      }),
+      api<{ approvals: Approval[]; collaboration?: CollaborationApprovals[] }>("/approvals").then(({ approvals, collaboration }) => {
+        if (!current()) return;
+        setApprovals(approvals);
+        setCollaborationApprovals(collaboration ?? []);
+      }, reportRefreshError),
+      api<{ artifacts: WorkspaceArtifact[] }>("/library/artifacts").then(({ artifacts }) => {
+        if (current()) setLibrary(artifacts);
+      }, () => { /* Keep the prior library when its refresh fails. */ }),
+    ]);
+    if (waitForDetails) await details;
+    else {
+      void details.catch(reportRefreshError);
+      await workspace;
+    }
   }, [desktop, loadThread]);
   const refreshRelationshipApprovals = async () => {
     await Promise.allSettled([refresh(), refreshFriends(), matrix.enabled ? matrix.act({ action: "status" }) : undefined]);
@@ -581,7 +593,26 @@ function Messenger() {
     const url = new URL(location.href);
     if (url.searchParams.has("workspace")) { url.searchParams.delete("workspace"); history.replaceState(null, "", url); }
     let timer: ReturnType<typeof setTimeout> | undefined, fullTimer: ReturnType<typeof setTimeout> | undefined;
-    const invalidate = () => { if (timer) return; timer = setTimeout(() => { timer = undefined; const id = currentId.current; if (id && id !== "new" && Date.now() - lastFullRefresh.current < 1000) { void loadThread(id).catch(e => setError(errorText(e))); if (!fullTimer) fullTimer = setTimeout(() => { fullTimer = undefined; refreshSafely(); }, Math.max(20, 1000 - (Date.now() - lastFullRefresh.current))); } else { clearTimeout(fullTimer); fullTimer = undefined; refreshSafely(); } }, 80); };
+    const invalidate = () => {
+      if (timer) return;
+      timer = setTimeout(() => {
+        timer = undefined;
+        const id = currentId.current;
+        if (id && id !== "new" && Date.now() - lastFullRefresh.current < 1000) {
+          void loadThread(id).catch(error => {
+            if (mounted.current && currentId.current === id && !workspaceConnectionFailed(error)) setError(errorText(error));
+          });
+          if (!fullTimer) fullTimer = setTimeout(() => {
+            fullTimer = undefined;
+            refreshSafely();
+          }, Math.max(20, 1000 - (Date.now() - lastFullRefresh.current)));
+        } else {
+          clearTimeout(fullTimer);
+          fullTimer = undefined;
+          refreshSafely();
+        }
+      }, 80);
+    };
     const unsubscribe = desktop?.onChanged(invalidate);
     const events = desktop ? null : new EventSource("/api/events");
     if (events) {
@@ -856,7 +887,7 @@ function Messenger() {
           if (workspaceConnectionFailed(error)) await desktop.restart();
         }
       }
-      await refresh();
+      await refresh(false);
     } catch (error) { setError(errorText(error)); }
     finally { setBusy(""); }
   };
