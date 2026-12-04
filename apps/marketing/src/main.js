@@ -1,4 +1,5 @@
 import "./style.css";
+import "./install.css";
 
 const people = {
   ava: { name: "Ava", mark: "A", color: "peach", role: "Friend" },
@@ -212,6 +213,34 @@ for (const trigger of document.querySelectorAll("[data-film]")) {
   });
 }
 filmDialog.addEventListener("close", () => film.pause());
+
+const installDialog = document.querySelector("[data-install-dialog]");
+const installStage = installDialog.querySelector("[data-install-stage]");
+const installSteps = installDialog.querySelectorAll("[data-install-step]");
+const installPanels = installDialog.querySelectorAll("[data-install-panel]");
+
+function showInstallStep(step) {
+  installStage.dataset.step = step;
+  for (const button of installSteps) {
+    button.setAttribute("aria-expanded", String(button.dataset.installStep === step));
+  }
+  for (const panel of installPanels) {
+    panel.hidden = panel.dataset.installPanel !== step;
+  }
+}
+
+for (const trigger of document.querySelectorAll("[data-install]")) {
+  trigger.addEventListener("click", (event) => {
+    if (typeof installDialog.showModal !== "function" || event.defaultPrevented ||
+        event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    showInstallStep("zip");
+    installDialog.showModal();
+  });
+}
+for (const button of installSteps) {
+  button.addEventListener("click", () => showInstallStep(button.dataset.installStep));
+}
 
 render();
 const art = document.querySelector("[data-table]");

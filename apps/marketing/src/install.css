@@ -1,0 +1,210 @@
+.install-dialog {
+  width: min(736px, 100% - 28px);
+  max-height: calc(100dvh - 28px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.install-dialog:not([open]) { display: none; }
+.install-dialog .dialog-head { position: sticky; top: 0; z-index: 1; }
+
+.install-content {
+  display: grid;
+  grid-template-columns: minmax(0, .94fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 22px;
+  padding: 20px;
+}
+
+.install-stage {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  min-height: 220px;
+  border: 1px solid #d3c7ed;
+  border-radius: 20px;
+  background: #e4d9f7;
+}
+
+.install-table {
+  position: absolute;
+  inset: 0;
+  transform: translateY(6px);
+}
+
+.install-table b, .install-table i {
+  position: absolute;
+  border-radius: 50%;
+}
+
+.install-table b {
+  width: 47%;
+  height: 25%;
+  left: 27%;
+  top: 52%;
+  background: var(--blue);
+  box-shadow: 0 8px #3036b9, 2px 17px 24px #43375b48;
+}
+
+.install-table i {
+  width: 17%;
+  height: 12%;
+  box-shadow: 0 4px 0 #2f1a582c;
+}
+
+.install-table i:first-child { top: 56%; left: 11%; background: var(--lime); transform: rotate(-24deg); }
+.install-table i:nth-child(2) { top: 51%; right: 12%; background: var(--peach); transform: rotate(24deg); }
+.install-table i:nth-child(3) { top: 77%; left: 42%; background: #b397ec; }
+
+.install-zip, .install-app, .install-folder, .install-kit {
+  position: absolute;
+  left: 50%;
+  top: 49%;
+  display: none;
+}
+
+.install-zip {
+  width: 54px;
+  height: 66px;
+  place-content: end center;
+  padding-bottom: 9px;
+  border-radius: 12px;
+  background: #fffdf8;
+  box-shadow: 0 7px 14px #231c493a;
+  color: #28218a;
+  font-size: .71rem;
+  font-weight: 800;
+  transform: translate(-50%, -72%) rotate(-9deg);
+}
+
+.install-zip::before {
+  content: "";
+  position: absolute;
+  top: 9px;
+  left: 50%;
+  width: 7px;
+  height: 24px;
+  border-radius: 2px;
+  background: repeating-linear-gradient(#aca2ee 0 2px, #f0ecff 2px 4px);
+  transform: translateX(-50%);
+}
+
+.install-app {
+  z-index: 1;
+  width: 50px;
+  height: 50px;
+  border-radius: 13px;
+  box-shadow: 0 4px 9px #21194c4a;
+  transform: translate(-94%, -69%) rotate(-10deg);
+}
+
+.install-folder {
+  width: 78px;
+  height: 52px;
+  transform: translate(-20%, -40%) rotate(5deg);
+  background: #a998ef;
+  border-radius: 7px 9px 9px 9px;
+  box-shadow: 0 6px 15px #2d215b3f;
+}
+
+.install-folder::before {
+  content: "";
+  position: absolute;
+  inset: -8px auto auto 0;
+  width: 36%;
+  height: 12px;
+  border-radius: 5px 5px 0 0;
+  background: #a998ef;
+}
+
+.install-folder::after {
+  content: "";
+  position: absolute;
+  inset: 10px 0 0;
+  border-radius: 6px 6px 9px 9px;
+  background: #c6b8fb;
+}
+
+.install-kit {
+  width: 72px;
+  height: 72px;
+  transform: translate(-50%, -76%) rotate(4deg);
+  border-radius: 23px;
+  background: url("../../../packages/brand/assets/kit.png") center / contain no-repeat;
+  filter: drop-shadow(0 6px 8px #2d224c30);
+}
+
+.install-stage[data-step="zip"] .install-zip {
+  display: grid;
+  animation: install-arrive 440ms cubic-bezier(.22,.82,.33,1);
+}
+
+.install-stage[data-step="move"] .install-app {
+  display: block;
+  animation: install-slide 510ms cubic-bezier(.23,.79,.33,1);
+}
+
+.install-stage[data-step="move"] .install-folder { display: block; }
+.install-stage[data-step="open"] .install-kit {
+  display: block;
+  animation: install-hello 480ms cubic-bezier(.22,.82,.33,1);
+}
+
+@keyframes install-arrive {
+  from { transform: translate(-50%, -45%) rotate(-22deg) scale(.83); opacity: .25; }
+  60% { transform: translate(-50%, -82%) rotate(-4deg) scale(1.04); opacity: 1; }
+}
+
+@keyframes install-slide {
+  from { transform: translate(-180%, -70%) rotate(-19deg) scale(1.05); }
+  65% { transform: translate(-75%, -86%) rotate(-6deg); }
+}
+
+@keyframes install-hello {
+  from { transform: translate(-50%, -46%) rotate(-13deg) scale(.86); }
+  63% { transform: translate(-50%, -91%) rotate(8deg) scale(1.04); }
+}
+
+.install-steps { list-style: none; padding: 0; margin: 0; }
+.install-steps li + li { border-top: 1px solid var(--line); }
+.install-steps button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 46px;
+  padding: 7px 3px;
+  color: var(--ink);
+  background: transparent;
+  border: 0;
+  font-weight: 690;
+  text-align: left;
+}
+
+.install-steps button:hover, .install-steps button[aria-expanded="true"] { color: #3029af; }
+.install-steps button:focus-visible { outline-offset: -1px; border-radius: 9px; }
+.install-steps button span {
+  display: grid;
+  place-items: center;
+  width: 25px;
+  height: 25px;
+  flex: 0 0 25px;
+  color: #423179;
+  background: var(--lilac);
+  border-radius: 50%;
+  font-size: .73rem;
+}
+
+.install-steps button[aria-expanded="true"] span { background: var(--blue); color: white; }
+.install-steps [data-install-panel] { padding: 0 7px 12px 37px; }
+.install-steps p { color: #514b5e; font-size: .86rem; line-height: 1.52; }
+.install-steps .button { margin-top: 12px; min-height: 40px; font-size: .8rem; }
+
+@media (max-width: 600px) {
+  .install-content { grid-template-columns: 1fr; gap: 13px; padding: 13px; }
+  .install-stage { min-height: 151px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .install-stage[data-step] :is(.install-zip, .install-app, .install-kit) { animation: none !important; }
+}
