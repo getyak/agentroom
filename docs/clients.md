@@ -862,4 +862,4 @@ Mac 和 Web 的好友私信和群聊在还有更早消息时显示 `friends-olde
 
 ## Marketing Mac installation guide
 
-\`marketing-mac-install\` opens \`marketing-install\` from a download entry point. The article steps \`marketing-install-zip\`, \`marketing-install-move\` and \`marketing-install-kit\` correspond to downloading the ZIP, moving the app into Applications, and opening it. \`marketing-install-releases\` opens the project's Releases. Download entry points link to Releases when JavaScript is disabled.
+`marketing-install-open` and `marketing-mac-install` open `marketing-install` from the header and the download section. The steps `marketing-install-zip`, `marketing-install-move` and `marketing-install-kit` correspond to downloading the ZIP, moving the app into Applications, and opening it. `marketing-install-releases` opens the project's Releases. With JavaScript disabled, the header scrolls to the download section, where the Mac link opens Releases directly.
