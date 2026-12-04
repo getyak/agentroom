@@ -6,7 +6,7 @@ import type { FriendShareTarget } from "./friend-share-links";
 export type FriendsProviderResult = { state: string } & (
   { receipt: string; status?: "email-required" } | { status: "cancelled" | "email-required" | "failed" }
 );
-export type ReceivedAgentCardOpen = { actorCode: string; conversationId: string; url: string };
+export type ReceivedAgentCardOpen = { actorCode: string; conversationId: string; url: string; openReadVersion?: number };
 
 export type DesktopCommand = "new" | "search" | "settings";
 export type DesktopMethod = "GET" | "POST" | "DELETE";

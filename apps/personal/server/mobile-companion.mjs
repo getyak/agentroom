@@ -4,6 +4,7 @@ import { open } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { APIError, digest, now } from './store.mjs';
+import { assistantReadPosition } from './unread.mjs';
 import { createWorkspaceAgentChats, projectWorkspaceAgentThread } from './workspace-agent-chats.mjs';
 import { createOwnedWorkspaceWorker } from './owned-workspace-worker.mjs';
 import { createOwnedRoomApprovals, originalOnly } from './owned-workspace-approval.mjs';
@@ -489,8 +490,9 @@ export function createMobileCompanion({
     return store.list('thread').flatMap(thread => {
       const agentId = threadAgent(thread);
       if (!published.has(agentId) || !identifierPattern.test(thread.id)) return [];
+      const { readSequence, readBaseline } = assistantReadPosition(store, thread);
       return [{ id: thread.id, agentId, title: (thread.title?.trim() || requireAgent(agentId).name).slice(0, 80),
-        updatedAt: Date.parse(thread.updatedAt) || Date.parse(thread.createdAt) || 0 }];
+        updatedAt: Date.parse(thread.updatedAt) || Date.parse(thread.createdAt) || 0, readSequence, readBaseline }];
     }).sort((first, second) => first.id.localeCompare(second.id));
   }
 
@@ -534,11 +536,15 @@ export function createMobileCompanion({
         agents: (agents || catalog()).map(({ id, name, description, status, appearance }) => ({ id, name: name.slice(0, 80), description: description.slice(0, 400),
           status: status.slice(0, 40), appearance })) };
       const threads = publishThreadIndex ? threadIndex(input.agents) : [];
-      const indexFingerprint = digest(JSON.stringify(threads));
-      const fingerprint = digest(JSON.stringify([input, indexFingerprint]));
+      // The service stores the first baseline. Reading locally should not republish the index.
+      const threadSnapshot = threads.map(({ readBaseline, ...thread }) => thread);
+      const fingerprint = digest(JSON.stringify([input, threadSnapshot]));
       if (fingerprint === lastPublished && Date.now() - publishedAt < 30_000) return;
       const receipt = await publishCatalog(input, config.ownerCode);
-      await uploadThreadIndex(input.sourceId, receipt?.threadIndexGeneration, threads, indexFingerprint);
+      const publishedThreads = receipt?.threadReadSequences === true ? threads
+        : threadSnapshot.map(({ readSequence, ...thread }) => thread);
+      const publishedSnapshot = receipt?.threadReadSequences === true ? threadSnapshot : publishedThreads;
+      await uploadThreadIndex(input.sourceId, receipt?.threadIndexGeneration, publishedThreads, digest(JSON.stringify(publishedSnapshot)));
       lastPublished = fingerprint;
       publishedAt = Date.now();
       changed(true);
@@ -595,7 +601,7 @@ export function createMobileCompanion({
     const agents = catalog();
     const threads = store.list('thread').flatMap(thread => {
       const agent = threadAgent(thread);
-      return agent ? [projectWorkspaceAgentThread(thread, agent)] : [];
+      return agent ? [projectWorkspaceAgentThread(store, thread, agent)] : [];
     }).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
     const allowedThreads = new Map(threads.map(thread => [thread.id, thread]));
     const sourceIdentity = source();

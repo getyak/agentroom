@@ -9,6 +9,8 @@ import { RichText } from "./Markdown";
 import { openOwnedWorkspaceThread, readOwnedWorkspaceSendReceipt, webSessionChanged, type OwnedWorkspaceThread } from "./web-agent-api";
 import { WebConversationOptions } from "./WebConversationOptions";
 import { useConversationPreferences } from "./conversation-preferences";
+import { useConversationReading } from "./conversation-reading";
+import { useVisibleAgentRead } from "./use-visible-agent-read";
 import { clearDesktopOwnedSendReceipt, clearOwnedSendReceipt, ownedSendReceiptExpired, readDesktopOwnedSendReceipt,
   readOwnedSendReceipt, storeDesktopOwnedSendReceipt, storeOwnedSendReceipt, type OwnedSendReceipt } from "./owned-workspace-send-history";
 import { desktopBridge } from "./native";
@@ -19,7 +21,7 @@ import { clearOwnedExcerptReceipt, readOwnedExcerptReceipt, writeOwnedExcerptRec
 
 type PendingSend = { receipt: OwnedSendReceipt; state: "checking" | "unknown"; expiredDuringLookup?: true };
 
-export function WebOwnedWorkspaceChat({ actorCode, sourceId, sourceName, agentId, initialThreadId, returnToInbox, excerptTargets, onClose, onSessionChanged }: {
+export function WebOwnedWorkspaceChat({ actorCode, sourceId, sourceName, agentId, initialThreadId, returnToInbox, excerptTargets, onClose, onSessionChanged, onConversationReady }: {
   actorCode: string;
   sourceId: string;
   sourceName?: string;
@@ -29,10 +31,12 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, sourceName, agentId
   excerptTargets?: ReturnType<typeof useReceivedConversations>;
   onClose: () => void;
   onSessionChanged: () => void;
+  onConversationReady?: (key: string) => void;
 }) {
   const composerInput = useRef<HTMLTextAreaElement>(null);
   const [thread, setThread] = useState<OwnedWorkspaceThread>();
   const organization = useConversationPreferences(actorCode);
+  const reading = useConversationReading(actorCode);
   const draftSync = useAccountConversationDraft(actorCode, thread ? `workspace/${sourceId}/${thread.id}` : undefined);
   const { text: draft, edit: setDraft, clearSent } = draftSync;
   const desktop = Boolean(desktopBridge());
@@ -57,6 +61,12 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, sourceName, agentId
   const mutation = useRef(0);
   const timeline = useRef<HTMLDivElement>(null);
   const stickToBottom = useRef(true);
+  const readKey = thread ? `workspace/${sourceId}/${thread.id}` : undefined;
+  const reply = thread?.messages.findLast(message => message.role === "assistant");
+  const sequence = thread?.readSequence;
+  useVisibleAgentRead(!excerptDialog && !error && reading.available(readKey) && reply && sequence !== undefined &&
+    sequence > (reading.read(readKey)?.sequence ?? 0) ? { id: reply.id, key: readKey, sequence } : undefined,
+  timeline, reading.observe, 0, reading.revision);
 
   const replace = useCallback((next?: OwnedWorkspaceThread) => {
     threadRef.current = next;
@@ -141,6 +151,7 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, sourceName, agentId
         if (!current()) return;
         if (confirmed && next.id !== confirmed.threadId) throw new RequestError("来源 Mac 返回了另一条会话。", "owned_workspace_changed", 409);
         replace(next);
+        onConversationReady?.(`workspace/${sourceId}/${next.id}`);
         if (confirmed) clearPending(true);
         setError("");
       } catch (failure) {
@@ -163,7 +174,7 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, sourceName, agentId
       document.removeEventListener("visibilitychange", wake);
       window.removeEventListener("online", wake);
     };
-  }, [actorCode, sourceId, agentId, initialThreadId, retry, clearPending, report, replace, updatePending]);
+  }, [actorCode, sourceId, agentId, initialThreadId, retry, clearPending, onConversationReady, report, replace, updatePending]);
 
   useLayoutEffect(() => {
     if (timeline.current && stickToBottom.current) timeline.current.scrollTop = timeline.current.scrollHeight;
@@ -244,7 +255,7 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, sourceName, agentId
       <div className="web-chat-content web-owned-chat-timeline" role="log" aria-label="会话消息">
         {!thread && !error && !pending && <p role="status">正在连接来源 Mac…</p>}
         {thread?.truncated && <p role="status">这里显示最近的部分消息。</p>}
-        {thread?.messages.map(message => <div key={message.id} data-testid="web-owned-chat-message" data-author={message.role}
+        {thread?.messages.map(message => <div key={message.id} data-testid="web-owned-chat-message" data-message-id={message.id} data-author={message.role}
           className={`web-message ${message.role === "user" ? "web-user-message" : "web-agent-reply"}`}>
           <RichText text={message.text} />
           {excerptTargets && message.role === "assistant" && !thread.truncated && thread.readRequestId && message.text.trim() &&

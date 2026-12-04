@@ -30,6 +30,20 @@ struct RoomChat: Identifiable, Hashable, Sendable {
     var agentID: String? = nil
     var avatarMembers: [String] = []
     var workspaceOnline: Bool? = nil
+    var readSequence: Int? = nil
+    var manualUnread = false
+
+    var isUnread: Bool { unreadCount > 0 || manualUnread }
+
+    var unreadBadgeCount: Int? {
+        kind == .agent && id.hasPrefix("workspace/") && unreadCount > 0 ? unreadCount : nil
+    }
+
+    var readAccessibilityValue: String? {
+        if let unreadBadgeCount { return String(localized: "\(unreadBadgeCount) unread messages") }
+        if unreadCount > 0 { return String(localized: "Unread") }
+        return manualUnread ? String(localized: "Marked as unread") : nil
+    }
 
     var listPreview: String {
         summary.split(whereSeparator: \.isWhitespace).joined(separator: " ")
@@ -52,6 +66,51 @@ struct RoomConversationPreference: Decodable, Sendable {
     let pinned: Bool
     let archived: Bool
     let muted: Bool?
+}
+
+struct RoomConversationRead: Decodable, Sendable {
+    enum Operation: String, Sendable {
+        case markUnread = "mark-unread"
+        case markRead = "mark-read"
+        case open, observe
+    }
+
+    let key: String
+    let version: Int
+    let manualUnread: Bool
+    let sequence: Int?
+}
+
+struct RoomConversationReadHead: Decodable, Sendable {
+    let key: String
+    let messageId: String?
+    let sequence: Int?
+}
+
+struct RoomConversationReadAction: Sendable {
+    let key: String
+    let operation: RoomConversationRead.Operation
+    let sessionID: UUID
+    var version: Int? = nil
+    var messageId: String? = nil
+    var sequence: Int? = nil
+}
+
+struct RoomConversationOpenRead: Hashable, Sendable {
+    let key: String
+    let version: Int
+    let sessionID: UUID
+
+    init?(read: RoomConversationRead?, sessionID: UUID) {
+        guard let read, read.manualUnread else { return nil }
+        key = read.key
+        version = read.version
+        self.sessionID = sessionID
+    }
+
+    func matches(_ current: RoomConversationRead?, sessionID: UUID) -> Bool {
+        self.sessionID == sessionID && current?.key == key && current?.version == version && current?.manualUnread == true
+    }
 }
 
 struct RoomAgent: Identifiable, Codable, Hashable, Sendable {
@@ -887,6 +946,8 @@ struct FriendState: Decodable, Sendable {
     private let mobileInboxReadPositions: Bool?
     let friendInbox: FriendUnreadInbox?
     let conversationPreferences: [RoomConversationPreference]?
+    let conversationReads: [RoomConversationRead]?
+    let conversationReadHeads: [RoomConversationReadHead]?
     let conversationMute: Bool?
     let conversationDrafts: Bool?
     let receivedConversations: RoomReceivedAgentPage?
@@ -1127,6 +1188,8 @@ struct SourceState: Decodable, Sendable {
         let status: String?
         let messages: [Message]?
         let trackedRuns: [RoomAgentRunStatus]?
+        let readSequence: Int?
+        let readBaseline: Int?
         let sentMessageId: String?
         let historyCursor: String?
     }
@@ -1283,6 +1346,8 @@ struct RoomAccountWorkspaceThreadIndex: Decodable, Sendable {
         let agentId: String
         let title: String
         let updatedAt: Date?
+        let readSequence: Int?
+        let readBaseline: Int?
 
         var chatID: String { "workspace/" + sourceId + "/" + id }
     }
@@ -1383,6 +1448,8 @@ struct RoomReceivedAgentInvitation: Decodable, Identifiable, Sendable {
     let expiresAt: Date?
     let requiresApproval: Bool?
     let url: URL?
+    var readSequence: Int? = nil
+    var readBaseline: Int? = nil
 
     var sharedAgentKey: String { agent.id.flatMap { $0.isEmpty ? nil : $0 } ?? id }
     var canOpenChat: Bool { url != nil && conversationId != nil }
@@ -1499,6 +1566,7 @@ struct RoomSharedConversation: Decodable, Sendable {
         let text: String
         let createdAt: Date?
         let status: String?
+        let readSequence: Int?
     }
 
     let conversation: Reference
@@ -1508,4 +1576,6 @@ struct RoomSharedConversation: Decodable, Sendable {
     let sentMessageId: String?
     let messages: [Message]
     let expiresAt: Date?
+    let readSequence: Int?
+    let readBaseline: Int?
 }

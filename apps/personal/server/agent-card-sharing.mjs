@@ -24,13 +24,15 @@ export const agentCardActions = {
   'card-received-excerpt-receipt': ['actorCode', 'conversationId', 'clientId'],
   'card-preview': ['token', 'nativePortrait'], 'card-open': ['token', 'nickname', 'handoff'],
   'card-view': ['token', 'conversationId'], 'card-send': ['token', 'conversationId', 'clientId', 'text', 'excerptScope'],
+  'card-observe-read': ['token', 'conversationId', 'sequence'],
+  'card-open-read': ['token', 'conversationId', 'version'],
   'card-withdraw': ['token', 'conversationId', 'requestId'],
   'card-handoff': ['token', 'conversationId'],
   'card-decide': ['conversationId', 'requestId', 'decision', 'expectedStatus', 'mobileSource'],
   'card-work': [], 'card-claim': ['jobId', 'claim'],
   'card-finish': ['jobId', 'claim', 'text', 'failed'],
 };
-export const publicAgentCardActions = new Set(['card-preview', 'card-open', 'card-view', 'card-send', 'card-withdraw', 'card-handoff']);
+export const publicAgentCardActions = new Set(['card-preview', 'card-open', 'card-view', 'card-observe-read', 'card-open-read', 'card-send', 'card-withdraw', 'card-handoff']);
 export const agentCardShareExpirationVersion = 1;
 export const agentCardShareApprovalVersion = 1;
 export const browserBoundAgentCardActions = new Set([
@@ -215,6 +217,14 @@ export class AgentCardSharing {
         this.db.exec(`ALTER TABLE ${table} ADD COLUMN account_session_hash TEXT`);
       }
     }
+    if (!this.db.prepare('PRAGMA table_info(agent_card_conversations)').all().some(column => column.name === 'read_baseline')) {
+      this.directory.transaction(() => this.db.exec(`
+        ALTER TABLE agent_card_conversations ADD COLUMN read_baseline INTEGER NOT NULL DEFAULT 0;
+        UPDATE agent_card_conversations SET read_baseline=coalesce((
+          SELECT max(seq) FROM agent_card_messages WHERE conversation_id=agent_card_conversations.id AND role='agent'
+        ),0) WHERE account IS NOT NULL;
+      `));
+    }
   }
 
   act(input, ctx) {
@@ -249,6 +259,14 @@ export class AgentCardSharing {
         throw error(409, 'card_conversation_changed', '当前对话已切换，请重新打开名片');
       }
       if (action === 'card-view') return this.view(card, conversation);
+      if (action === 'card-observe-read' || action === 'card-open-read') {
+        if (!conversation.account || input.conversationId !== conversation.id) throw denied();
+        const position = action === 'card-observe-read'
+          ? { operation: 'observe', sequence: input.sequence } : { operation: 'open', version: input.version };
+        return this.directory.setConversationRead(conversation.account, {
+          key: `shared/${conversation.id}`, ...position,
+        });
+      }
       if (action === 'card-withdraw') return this.withdraw(conversation, input, ctx.session, credential);
       if (action === 'card-send') {
         const scope = input.excerptScope;
@@ -457,7 +475,8 @@ export class AgentCardSharing {
         ORDER BY created_at DESC,id DESC LIMIT :limit
       ) SELECT card.*, owner.name AS owner_name, profile.snapshot,
         decline.card_id IS NOT NULL AS declined, conversation.id AS conversation_id,
-        conversation.access, conversation.expires_at, conversation.updated_at
+        conversation.access, conversation.expires_at, conversation.updated_at, conversation.read_baseline,
+        (SELECT max(seq) FROM agent_card_messages WHERE conversation_id=conversation.id AND role='agent') AS read_sequence
       FROM matching card
       JOIN people owner ON owner.code=card.owner
       LEFT JOIN agent_card_profiles profile ON profile.card_id=card.id
@@ -486,6 +505,7 @@ export class AgentCardSharing {
       ...(shareExpired && { shareExpired: true }),
       ...(card.conversation_id && {
         conversationId: card.conversation_id, conversationUpdatedAt: card.updated_at,
+        readSequence: card.read_sequence ?? 0, readBaseline: card.read_baseline,
         expiresAt: card.expires_at, url: `${origin}/friends#card=${this.token(card)}`,
       }),
     };
@@ -586,6 +606,11 @@ export class AgentCardSharing {
       .all(session.code, ...ids);
     const valid = new Set(rows.filter(card => this.eligible(card, session)).map(card => card.conversation_id));
     return ids.filter(id => valid.has(id));
+  }
+
+  threadReadSequence(conversationId) {
+    return this.db.prepare(`SELECT coalesce(max(seq),0) AS sequence FROM agent_card_messages
+      WHERE conversation_id=? AND role='agent'`).get(conversationId).sequence;
   }
 
   resumeReceived(input, ctx) {
@@ -981,12 +1006,16 @@ export class AgentCardSharing {
     const shareExpired = this.shareExpired(card, now);
     const access = shareExpired ? 'denied' : this.access(conversation, now);
     const expiredRequest = conversation.access === 'pending' && (shareExpired || access === 'unrequested') ? conversation.request_id : null;
-    const messages = this.db.prepare(`SELECT m.id, m.role, m.text, m.created_at AS createdAt,
+    const rows = this.db.prepare(`SELECT m.id, m.role, m.text, m.created_at AS createdAt, m.seq,
       CASE WHEN m.id=? OR j.status IN ('queued','running') AND j.deadline<=? THEN 'failed' ELSE m.status END AS status
       FROM agent_card_messages m LEFT JOIN agent_card_jobs j ON j.id=m.id
       WHERE m.conversation_id=? ORDER BY m.seq`)
       .all(expiredRequest, now, conversation.id);
+    const messages = rows.map(({ seq, ...message }) => conversation.account && message.role === 'agent'
+      ? { ...message, readSequence: seq } : message);
     return { conversation: { id: conversation.id, nickname: conversation.nickname },
+      ...(conversation.account && { readSequence: messages.findLast(message => message.role === 'agent')?.readSequence ?? 0,
+        readBaseline: conversation.read_baseline }),
       access, expiresAt: access === 'allowed' ? conversation.expires_at : null, ...(shareExpired && { shareExpired: true }),
       ...(access === 'pending' && { pendingRequestId: conversation.request_id }),
       busy: this.busy(conversation.id), messages };

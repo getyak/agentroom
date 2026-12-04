@@ -258,10 +258,12 @@ test('the private thread index commits complete snapshots from the publishing Ma
   assert.equal(first.status, 200);
   assert.equal(first.threadIndexGeneration, null);
   const initial = randomUUID();
-  const live = { id: 'thread_live', agentId: agent.id, title: 'Original thread', updatedAt: now() };
-  const older = { ...live, id: 'thread_older', title: 'Another original thread', updatedAt: now() - 1000 };
+  const live = { id: 'thread_live', agentId: agent.id, title: 'Original thread', updatedAt: now(), readSequence: 5, readBaseline: 3 };
+  const older = { id: 'thread_older', agentId: agent.id, title: 'Another original thread', updatedAt: now() - 1000 };
   assert.equal((await write(initial, 0, [live], false, phone)).status, 404);
   assert.equal((await write(initial, 0, [{ ...live, agentId: 'unpublished' }], false)).status, 400);
+  assert.equal((await write(initial, 0, [{ ...live, readSequence: -1 }], false)).status, 400);
+  assert.equal((await write(initial, 0, [{ ...live, readBaseline: 6 }], false)).status, 400);
   assert.equal((await write(initial, 0, [live], false)).status, 200);
   assert.equal((await write(initial, 0, [older], false)).status, 409);
   assert.equal((await preference(live.id)).status, 403);
@@ -277,6 +279,7 @@ test('the private thread index commits complete snapshots from the publishing Ma
   const ready = await index();
   assert.deepEqual(ready.threads.map(thread => [thread.sourceId, thread.id, thread.online]), [[sourceId, live.id, true], [sourceId, older.id, true]]);
   assert.deepEqual((await index(browser, { before: { updatedAt: live.updatedAt, sourceId, threadId: live.id } })).threads.map(thread => thread.id), [older.id]);
+  assert.deepEqual(ready.threads.map(thread => [thread.readSequence, thread.readBaseline]), [[5, 3], [undefined, undefined]]);
   assert.deepEqual((await index(outsider)).threads, []);
   assert.equal((await index(outsider, { actorCode })).status, 409);
   addTime(61_000);
@@ -285,12 +288,14 @@ test('the private thread index commits complete snapshots from the publishing Ma
   assert.equal(offline.snapshot, ready.snapshot);
 
   const pending = randomUUID();
-  assert.equal((await write(pending, 0, [live], false, mac, initial)).status, 200);
+  assert.equal((await write(pending, 0, [{ ...live, readSequence: 6, readBaseline: 6 }], false, mac, initial)).status, 200);
   assert.equal((await index()).threads.length, 2);
+  assert.equal((await index()).threads[0].readSequence, 5);
   assert.equal((await write(randomUUID(), 0, [], true)).status, 409);
   await restart();
   assert.equal((await index()).threads.length, 2);
   assert.equal((await write(pending, 1, [], true, mac, initial)).status, 200);
+  assert.deepEqual((await index()).threads.map(thread => [thread.readSequence, thread.readBaseline]), [[6, 3]]);
   assert.equal((await preference(older.id)).status, 403);
   assert.equal((await publish([])).status, 200);
   assert.deepEqual((await index()).threads, []);

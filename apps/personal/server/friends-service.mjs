@@ -73,6 +73,7 @@ const actionFields = {
   preview: ['token'], join: ['token', 'version'], messages: ['code', 'actorCode', 'includeOutgoingReceipts'], send: ['code', 'text', 'clientId', 'actorCode', 'replyTo'],
   react: ['code', 'actorCode', 'messageId', 'emoji', 'clientId'],
   'read-position': ['actorCode', 'code', 'groupId', 'messageId'],
+  'conversation-read': ['actorCode', 'key', 'operation', 'version', 'messageId', 'sequence'],
   'conversation-preferences-set': ['actorCode', 'key', 'version', 'field', 'value'],
   'conversation-draft': ['actorCode', 'key'],
   'conversation-draft-set': ['actorCode', 'key', 'version', 'text', 'editId'],
@@ -298,6 +299,13 @@ class FriendDirectory {
         reader TEXT NOT NULL REFERENCES people(code),
         scope TEXT NOT NULL CHECK(scope IN ('direct','group')), conversation TEXT NOT NULL,
         message_id TEXT NOT NULL, PRIMARY KEY(reader, scope, conversation)
+      );
+      CREATE TABLE IF NOT EXISTS friend_conversation_reads (
+        owner TEXT NOT NULL REFERENCES people(code) ON DELETE CASCADE,
+        key TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 0,
+        manual_unread INTEGER NOT NULL CHECK(manual_unread IN (0,1)),
+        sequence INTEGER,
+        PRIMARY KEY(owner,key)
       );
       CREATE TABLE IF NOT EXISTS friend_conversation_preferences (
         owner TEXT NOT NULL REFERENCES people(code) ON DELETE CASCADE,
@@ -901,16 +909,112 @@ class FriendDirectory {
       const findVisible = this.visibleConversationMessages(code, scope, conversation);
       const current = this.conversationReadMessage(code, scope, conversation, findVisible);
       if (messageId === undefined) return { messageId: current?.id ?? null };
-      const target = findVisible(messageId);
-      if (!target) throw forbidden();
-      if (current && target.seq <= current.seq) return { messageId: current.id };
-      this.db.prepare(`
-        INSERT INTO friend_read_positions(reader,scope,conversation,message_id) VALUES (?,?,?,?)
-        ON CONFLICT(reader,scope,conversation) DO UPDATE SET message_id=excluded.message_id
-      `).run(code, scope, conversation, target.id);
-      this.bump(code);
+      const target = this.advanceReadPosition(code, scope, conversation, findVisible, current, messageId);
+      if (target.id !== current?.id) this.bump(code);
       return { messageId: target.id };
     }, messageId !== undefined);
+  }
+
+  advanceReadPosition(code, scope, conversation, findVisible, current, messageId) {
+    const target = findVisible(messageId);
+    if (!target) throw forbidden();
+    if (current && target.seq <= current.seq) return current;
+    this.db.prepare(`
+      INSERT INTO friend_read_positions(reader,scope,conversation,message_id) VALUES (?,?,?,?)
+      ON CONFLICT(reader,scope,conversation) DO UPDATE SET message_id=excluded.message_id
+    `).run(code, scope, conversation, target.id);
+    return target;
+  }
+
+  requireConversationReadAccess(owner, key) {
+    if (typeof key === 'string' && /^agent\/[A-Za-z0-9_-]{1,128}$/.test(key)) {
+      if (!this.webAgents.agentFor(owner, key.slice('agent/'.length))) throw forbidden();
+      return;
+    }
+    this.requireConversationAccess(owner, key);
+  }
+
+  conversationReads(owner) {
+    const rows = this.db.prepare('SELECT key,version,manual_unread,sequence FROM friend_conversation_reads WHERE owner=? ORDER BY key').all(owner);
+    return rows.flatMap(row => {
+      try {
+        this.requireConversationReadAccess(owner, row.key);
+      } catch (error) {
+        if (error instanceof APIError && [403, 404].includes(error.status)) return [];
+        throw error;
+      }
+      return [this.projectConversationRead(row.key, row)];
+    });
+  }
+
+  projectConversationRead(key, row) {
+    return { key, version: row?.version ?? 0, manualUnread: Boolean(row?.manual_unread),
+      ...(row?.sequence != null && { sequence: row.sequence }) };
+  }
+
+  conversationReadHeads(owner) {
+    const direct = this.db.prepare(`${directContacts}
+      SELECT 'direct/' || contacts.peer AS key, latest.id AS messageId
+      FROM contacts JOIN messages latest ON latest.seq=(
+        SELECT max(seq) FROM messages WHERE low=min(:reader,contacts.peer) AND high=max(:reader,contacts.peer)
+      )`).all({ ':reader': owner });
+    const groups = this.db.prepare(`
+      SELECT 'group/' || member.group_id AS key, latest.id AS messageId
+      FROM friend_group_members member JOIN friend_group_messages latest ON latest.seq=(
+        SELECT max(seq) FROM friend_group_messages WHERE group_id=member.group_id AND seq>member.joined_after
+          AND (source_seq IS NULL OR source_seq>member.joined_after)
+      )
+      WHERE member.code=? AND member.state='joined'`).all(owner);
+    return [...direct, ...groups, ...this.webAgents.conversationReadHeads(owner)];
+  }
+
+  setConversationRead(owner, { key, operation, version, messageId, sequence }) {
+    const observe = operation === 'observe', markRead = operation === 'mark-read';
+    if (!['mark-unread', 'mark-read', 'open', 'observe'].includes(operation) ||
+        (!observe && (!Number.isSafeInteger(version) || version < 0)) || (observe && version !== undefined) ||
+        (messageId !== undefined && (!markRead || typeof messageId !== 'string' || !messagePattern.test(messageId))) ||
+        (sequence !== undefined && (!(observe || markRead) || !Number.isSafeInteger(sequence) || sequence < 0)) ||
+        (observe && sequence === undefined)) throw invalid();
+    return this.transaction(() => {
+      this.requireConversationReadAccess(owner, key);
+      const [scope, conversation, thread] = key.split('/');
+      const positioned = scope === 'direct' || scope === 'group';
+      if ((messageId !== undefined && !positioned) || (sequence !== undefined && positioned) ||
+          (observe && scope === 'agent')) throw invalid();
+      const row = this.db.prepare('SELECT version,manual_unread,sequence FROM friend_conversation_reads WHERE owner=? AND key=?').get(owner, key);
+      const read = this.projectConversationRead(key, row);
+      const result = () => ({ read, revision: this.revision(owner) });
+      if (!observe && version !== read.version) {
+        if (operation === 'open') return result();
+        throw conflict();
+      }
+      if (sequence !== undefined && sequence > (read.sequence ?? 0)) {
+        const latest = scope === 'workspace' ? this.mobileSources.threadReadSequence(owner, conversation, thread)
+          : scope === 'shared' ? this.agentCards.threadReadSequence(conversation)
+            : this.webAgents.latestReadSequence(owner, conversation);
+        if (latest === undefined || sequence > latest) throw conflict();
+        read.sequence = sequence;
+      } else if (observe) {
+        return result();
+      }
+      if (messageId !== undefined) {
+        const findVisible = this.visibleConversationMessages(owner, scope, conversation);
+        const current = this.conversationReadMessage(owner, scope, conversation, findVisible);
+        this.advanceReadPosition(owner, scope, conversation, findVisible, current, messageId);
+      }
+      if (scope === 'agent' && sequence !== undefined) this.webAgents.acknowledgeReadThrough(owner, conversation, sequence);
+      if (operation === 'open' && !read.manualUnread) return result();
+      if (!observe) {
+        read.version++;
+        read.manualUnread = operation === 'mark-unread';
+      }
+      this.db.prepare(`
+        INSERT INTO friend_conversation_reads(owner,key,version,manual_unread,sequence) VALUES (?,?,?,?,?)
+        ON CONFLICT(owner,key) DO UPDATE SET version=excluded.version,manual_unread=excluded.manual_unread,sequence=excluded.sequence
+      `).run(owner, key, read.version, Number(read.manualUnread), read.sequence ?? null);
+      this.bump(owner);
+      return result();
+    });
   }
 
   requireConversationAccess(owner, key) {
@@ -1164,6 +1268,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
   try {
     liveActivities = new FriendsLiveActivities(directory, clock, liveActivityPush);
     webAgentService = new WebAgentService(directory, accounts, webAgents, clock);
+    directory.webAgents = webAgentService;
   } catch (error) {
     liveActivities?.close();
     mobilePush.close();
@@ -1603,6 +1708,8 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           requestActors: true,
           readPositions: true,
           friendInbox: directory.friendInbox(person.code),
+          conversationReads: directory.conversationReads(person.code),
+          conversationReadHeads: directory.conversationReadHeads(person.code),
           conversationPreferences: directory.conversationPreferences(person.code), conversationMute: true, conversationDrafts: true,
           conversationPreferenceSources: directory.conversationPreferenceSources(person.code),
           ...(accountIdentity.browser && { boundSessionRevocation: true, receivedAgentResume: true, receivedAgentExcerpt: true }),
@@ -1638,7 +1745,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       const emailDiscoveryAction = input.action === 'lookup-email' || input.action === 'set-email-discovery';
       const sessionAction = input.action === 'auth-sessions' || input.action === 'auth-revoke-session';
       const accountAction = emailDiscoveryAction || sessionAction || Object.hasOwn(diningActions, input.action) ||
-        ['contact-preferences-set', 'read-position', 'message-history', 'conversation-preferences-set',
+        ['contact-preferences-set', 'read-position', 'conversation-read', 'message-history', 'conversation-preferences-set',
           'conversation-draft', 'conversation-draft-set', 'conversation-draft-clear', 'group-share-excerpt'].includes(input.action);
       if (accountAction && !session) throw mustLogin();
       const actorPinned = accountAction ||
@@ -1757,7 +1864,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       const device = session?.device || digest(identity.token);
       if (input.action === 'group-work') checkRate(buckets, `group-worker:${code}:${device}`, 40);
       else if (input.action === 'watch') checkRate(buckets, `watch:${digest(identity.token)}`, 36);
-      else if (['read-position', 'message-history', 'conversation-draft', 'conversation-draft-set', 'conversation-draft-clear'].includes(input.action)) {
+      else if (['read-position', 'conversation-read', 'message-history', 'conversation-draft', 'conversation-draft-set', 'conversation-draft-clear'].includes(input.action)) {
         checkRate(buckets, `${input.action}:${digest(identity.token)}`, 90);
       } else checkRate(buckets, `account:${code}`, 90);
       if (['request', 'join', 'lookup', 'invite'].includes(input.action)) checkRate(buckets, `contacts:${code}`, 20);
@@ -1818,6 +1925,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           break;
         case 'message-history': result = directory.messageHistory(code, input); break;
         case 'read-position': result = directory.readPosition(code, input); break;
+        case 'conversation-read': result = directory.setConversationRead(code, input); break;
         case 'send':
           result = directory.send(code, input);
           mobilePush.kick();

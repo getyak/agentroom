@@ -138,10 +138,15 @@ function projectedResult(value, request) {
         typeof message.text !== 'string' || typeof message.createdAt !== 'string' || message.createdAt.length > 64) throw invalid();
     return { id: message.id, role: message.role, text: message.text, createdAt: message.createdAt };
   });
-  const historyCursor = thread.historyCursor;
+  const { historyCursor, readSequence, readBaseline } = thread;
   if (historyCursor !== undefined && (historyCursor !== messages[0]?.id || !identifier.test(historyCursor))) throw invalid();
+  if (readSequence !== undefined && (!Number.isSafeInteger(readSequence) ||
+      readSequence < messages.filter(message => message.role === 'assistant').length) ||
+      readBaseline !== undefined && (!Number.isSafeInteger(readBaseline) || readBaseline < 0 ||
+        readSequence === undefined || readBaseline > readSequence)) throw invalid();
   const sentMessageId = request.operation === 'send' && messages.find(message => message.id === thread.sentMessageId && message.role === 'user')?.id;
   return { thread: { id: thread.id, agentId: thread.agentId, title: thread.title, messages,
+    ...(request.operation !== 'history' && readSequence !== undefined && { readSequence, readBaseline }),
     ...(thread.truncated === true && { truncated: true }), ...(historyCursor && { historyCursor }),
     ...(sentMessageId && { sentMessageId }) } };
 }

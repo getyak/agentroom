@@ -3,7 +3,7 @@ import { desktopBridge } from "./native";
 import type { SyncedAgentAppearance } from "./ContactAvatar";
 import type { OwnedSendReceipt } from "./owned-workspace-send-history";
 
-export type WebAgent = { id: string; name: string; description?: string; unreadCount?: number };
+export type WebAgent = { id: string; name: string; description?: string; unreadCount?: number; readSequence?: number };
 export type OwnedAgentSource = {
   id: string;
   name: string;
@@ -24,6 +24,8 @@ export type OwnedWorkspaceThread = {
   title: string;
   readRequestId?: string;
   truncated?: boolean;
+  readSequence?: number;
+  readBaseline?: number;
   messages: { id: string; role: "user" | "assistant"; text: string; createdAt: string }[];
 };
 
@@ -35,6 +37,8 @@ export type OwnedThreadIndexEntry = {
   title: string;
   updatedAt: number;
   online: boolean;
+  readSequence?: number;
+  readBaseline?: number;
 };
 export type OwnedThreadCursor = { updatedAt: number; sourceId: string; threadId: string };
 export type OwnedThreadPage = { snapshot: string; threads: OwnedThreadIndexEntry[]; nextCursor?: OwnedThreadCursor };

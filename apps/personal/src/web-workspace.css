@@ -127,6 +127,8 @@
 .web-inbox-items ul, .web-agent-catalog ul { list-style: none; padding: 0; margin: 0; }
 .web-inbox-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; }
 .web-archive-toggle { margin-top: 8px; }
+.web-inbox-header .web-button + .web-button { margin-inline-start: 6px; }
+.web-inbox-header .web-button[aria-pressed="true"] { background: var(--web-tint); color: var(--web-accent); }
 .web-inbox-row .web-conversation-options { display: contents; }
 .web-conversation-options summary { cursor: pointer; list-style: none; }
 .web-conversation-options summary::-webkit-details-marker { display: none; }

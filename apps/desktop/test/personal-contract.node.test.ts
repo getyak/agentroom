@@ -11,6 +11,7 @@ describe("personal IPC capabilities", () => {
     const conversationId = "456789ab-cdef-1234-5678-90abcdef1234";
     const input = { actorCode, conversationId, url };
     expect(readReceivedAgentCard(input, origin)).toEqual({ actorCode, conversationId, token });
+    expect(readReceivedAgentCard({ ...input, openReadVersion: 3 }, origin)).toEqual({ actorCode, conversationId, token, openReadVersion: 3 });
     for (const bad of [
       { ...input, url: url.replace("friends.example.test", "friends.example.test.other.test") },
       { ...input, url: url.replace("/friends#", "/friends?next=other#") },
@@ -19,6 +20,7 @@ describe("personal IPC capabilities", () => {
       { ...input, url: `${origin}/friends#invite=${token}` },
       { ...input, actorCode: "foo" }, { ...input, conversationId: "other" },
       { ...input, handoff: token },
+      { ...input, openReadVersion: 0 }, { ...input, openReadVersion: "3" },
     ]) expect(() => readReceivedAgentCard(bad, origin)).toThrow();
     expect(() => readPersonalRequest({ path: "/api/friends/card-handoff", method: "POST", body: input })).toThrow();
   });

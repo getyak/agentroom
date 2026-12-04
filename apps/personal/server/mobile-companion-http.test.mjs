@@ -923,6 +923,45 @@ test('signed-in iPhone and Web use an unconfigured Mac Agent on its original thr
   assert.equal(invocations, 1);
   const webRead = await run({ operation: 'read', threadId: original.id, clientId: randomUUID() }, web);
   assert.ok(webRead.thread.messages.some(message => message.text === 'Reply from the source Mac'));
+  assert.equal(current.body.readSequence, 1);
+  assert.equal(current.body.readBaseline, 0);
+  assert.equal(current.body.readHeadMessageId, current.body.messages.find(message => message.role === 'assistant').id);
+  assert.equal(webRead.thread.readSequence, 1);
+  assert.equal(webRead.thread.readBaseline, 0);
+  const updatedIndex = await eventually(() => action('owned-agent-thread-index', { actorCode }, phone), reply =>
+    reply.body.threads?.some(thread => thread.id === original.id && thread.readSequence === 1));
+  assert.equal(updatedIndex.body.threads.find(thread => thread.id === original.id).readBaseline, 0);
+
+  const key = `workspace/${source.id}/${original.id}`;
+  const nativeRead = fields => desktop('/friends', { action: 'conversation-read', actorCode, key, ...fields });
+  const accountRead = (device, fields) => action('conversation-read', { actorCode, key, ...fields }, device);
+  const accountState = device => ok(request(endpoint, undefined, {
+    token: device.token, headers: { Origin: friends.origin, ...(device.cookie && { Cookie: device.cookie }) },
+  }));
+  const readState = async state => (await state).conversationReads.find(read => read.key === key);
+  assert.deepEqual((await ok(nativeRead({ operation: 'mark-read', version: 0, sequence: 1 }))).read,
+    { key, version: 1, manualUnread: false, sequence: 1 });
+  const manual = (await ok(accountRead(phone, { operation: 'mark-unread', version: 1 }))).read;
+  assert.deepEqual(manual, { key, version: 2, manualUnread: true, sequence: 1 });
+  assert.deepEqual(await readState(ok(desktop('/friends'))), manual);
+  assert.deepEqual(await readState(accountState(web)), manual);
+
+  // Web already has this conversation open. A later focused automatic
+  // acknowledgement updates the message position and leaves the reminder.
+  await run({ ...send, clientId: randomUUID(), text: 'A second message while Web is open' }, phone);
+  await eventually(() => action('owned-agent-thread-index', { actorCode }, phone), reply =>
+    reply.body.threads?.some(thread => thread.id === original.id && thread.readSequence === 2));
+  const nextWebRead = await run({ operation: 'read', threadId: original.id, clientId: randomUUID() }, web);
+  assert.equal(nextWebRead.thread.readSequence, 2);
+  const observed = (await ok(accountRead(web, { operation: 'observe', sequence: nextWebRead.thread.readSequence }))).read;
+  assert.deepEqual(observed, { key, version: 2, manualUnread: true, sequence: 2 });
+  assert.deepEqual((await ok(accountRead(web, { operation: 'open', version: 1 }))).read, observed);
+  assert.deepEqual(await readState(ok(desktop('/friends'))), observed);
+  assert.deepEqual(await readState(accountState(phone)), observed);
+  const reopened = (await ok(accountRead(web, { operation: 'open', version: 2 }))).read;
+  assert.deepEqual(reopened, { key, version: 3, manualUnread: false, sequence: 2 });
+  assert.deepEqual(await readState(ok(desktop('/friends'))), reopened);
+  assert.deepEqual(await readState(accountState(phone)), reopened);
 
   const sessions = await ok(action('auth-sessions', { actorCode }, phone));
   const phoneSession = sessions.sessions.find(session => session.current);

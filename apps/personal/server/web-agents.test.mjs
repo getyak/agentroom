@@ -9,6 +9,31 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { openFriendsService } from './friends-service.mjs';
+import { WebAgentService } from './web-agents.mjs';
+
+test('a hosted Agent batch read preserves a result that completed after the list snapshot', async t => {
+  const db = new DatabaseSync(':memory:');
+  db.exec('CREATE TABLE people (code TEXT PRIMARY KEY);');
+  db.prepare('INSERT INTO people VALUES (?), (?)').run('owner', 'other');
+  const service = new WebAgentService({ db }, { mac() {} }, [], Date.now);
+  t.after(async () => { await service.close(); db.close(); });
+  const enqueue = db.prepare(`INSERT INTO web_agent_turns
+    (id,owner,agent,binding,client_id,question,status,created,deadline,retry_at)
+    VALUES (?,?, 'agent','binding',?,'Question',?,0,0,0)`);
+  const finish = db.prepare("UPDATE web_agent_turns SET status='completed',reply='Result' WHERE id=?");
+  const earlierJob = randomUUID(), earlierResult = randomUUID(), otherJob = randomUUID();
+  enqueue.run(earlierJob, 'owner', randomUUID(), 'queued');
+  enqueue.run(earlierResult, 'owner', randomUUID(), 'completed');
+  enqueue.run(otherJob, 'other', randomUUID(), 'completed');
+  const snapshot = service.latestReadSequence('owner', 'agent');
+  assert.ok(snapshot > 0);
+  finish.run(earlierJob);
+  assert.ok(service.latestReadSequence('owner', 'agent') > snapshot);
+  service.acknowledgeReadThrough('owner', 'agent', snapshot);
+  assert.equal(service.unread('owner', 'agent'), 1);
+  assert.equal(service.unread('other', 'agent'), 1);
+  assert.equal(db.prepare("SELECT id FROM web_agent_turns WHERE owner='owner' AND read_at IS NULL").get().id, earlierJob);
+});
 
 test('the public workspace entry uses the Friends session and dispatches only granted agents', async t => {
   const root = await mkdtemp(join(tmpdir(), 'agentroom-web-'));

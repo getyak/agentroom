@@ -516,13 +516,13 @@ function registerPersonalIpc() {
   });
   ipcMain.handle(PERSONAL_IPC.openReceivedAgentCard, async (event, input: unknown) => {
     if (!fromPersonal(event) || !personalHost || switchingWorkspace) throw new Error("forbidden");
-    const command = readReceivedAgentCard(input, friendsServiceUrl);
+    const { openReadVersion, ...command } = readReceivedAgentCard(input, friendsServiceUrl);
     const activeSession = receivedAgentCardSession;
     const handoff = await personalHost.receivedAgentCardHandoff(command);
     if (!fromPersonal(event) || switchingWorkspace || activeSession !== receivedAgentCardSession) {
       throw new Error("登录状态已改变，请刷新邀请后重试");
     }
-    openAgentCardWindow({ kind: "card", token: command.token, handoff }, true);
+    openAgentCardWindow({ kind: "card", token: command.token, handoff, openReadVersion }, true);
   });
   ipcMain.handle(PERSONAL_IPC.notifications, (event, command: unknown) => {
     if (!fromPersonal(event) || !personalNotifications || switchingWorkspace || quitting) throw new Error("forbidden");

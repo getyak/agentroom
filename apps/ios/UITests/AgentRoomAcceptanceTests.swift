@@ -332,6 +332,76 @@ final class AgentRoomAcceptanceTests: XCTestCase {
     }
 
     @MainActor
+    func testConversationUnreadMenusAndExistingOpenChat() async throws {
+        struct UnreadGroup: Decodable { let groupId: String }
+        struct Incoming: Decodable { let messageId: String }
+
+        continueAfterFailure = false
+        let endpoint = try fixtureEndpoint()
+        let fixture: Contract = try await read("contract", at: endpoint)
+        guard fixture.accountWorkspace == true else {
+            throw XCTSkip("Start the fixture with AGENTROOM_IOS_ACCOUNT_WORKSPACE=1.")
+        }
+        let prepared: Status = try await read("prepare-im", at: endpoint)
+        XCTAssertTrue(prepared.ok)
+        let group: UnreadGroup = try await read("prepare-conversation-unread", at: endpoint)
+        let source: SourceIdentity = try await read("source-identity", at: endpoint)
+        let app = XCUIApplication()
+        app.launchArguments = ["-friends-origin", fixture.friendsOrigin, "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchEnvironment["AGENTROOM_UI_TEST_SCOPE"] = UUID().uuidString
+        app.launch()
+        defer { app.terminate() }
+        try await signIn(fixture, at: endpoint, in: app)
+
+        let filter = identified("room-chat-filter", in: app)
+        let direct = identified("room-chat-" + fixture.peerCode, in: app)
+        let directKey = "direct/" + fixture.peerCode
+        func waitForMark(_ key: String, _ value: Bool, seen incoming: String? = nil) async throws {
+            var query = [URLQueryItem(name: "key", value: key), URLQueryItem(name: "manual", value: value ? "true" : "false")]
+            if let incoming { query.append(URLQueryItem(name: "messageId", value: incoming)) }
+            let readback: Status = try await read("wait-conversation-unread", at: endpoint, queryItems: query)
+            XCTAssertTrue(readback.ok)
+        }
+        func mark(_ row: XCUIElement, unread: Bool) {
+            wait(row)
+            row.press(forDuration: 1)
+            tap(identified(unread ? "room-chat-mark-unread" : "room-chat-mark-read", in: app))
+        }
+
+        mark(direct, unread: true)
+        try await waitForMark(directKey, true)
+        tap(filter)
+        tap(identified("room-chat-scope-unread", in: app))
+        wait(direct)
+        mark(direct, unread: false)
+        try await waitForMark(directKey, false)
+        XCTAssertTrue(direct.waitForNonExistence(timeout: 10))
+        tap(filter)
+        tap(identified("room-chat-scope-all", in: app))
+
+        let otherChats = [("room-chat-" + group.groupId, "group/" + group.groupId),
+                          ("room-chat-workspace/" + source.sourceId + "/" + fixture.agentThreadID,
+                           "workspace/" + source.sourceId + "/" + fixture.agentThreadID)]
+        for (id, key) in otherChats {
+            let row = identified(id, in: app)
+            mark(row, unread: true)
+            try await waitForMark(key, true)
+            mark(row, unread: false)
+            try await waitForMark(key, false)
+        }
+
+        tap(direct)
+        wait(identified("room-message-composer", in: app))
+        let incoming: Incoming = try await read("mark-conversation-unread-while-open", at: endpoint)
+        wait(message("A new reply while iPhone was open.", in: app))
+        try await waitForMark(directKey, true, seen: incoming.messageId)
+        back(in: app)
+        tap(direct)
+        wait(message("A new reply while iPhone was open.", in: app))
+        try await waitForMark(directKey, false)
+    }
+
+    @MainActor
     func testFriendsTimelineConfirmsCommittedTextBeforeSendResponse() async throws {
         continueAfterFailure = false
         let (app, endpoint) = try await openIMFixture()

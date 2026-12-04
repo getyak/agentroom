@@ -13,9 +13,11 @@ import { WebOwnedShares } from "./WebOwnedShares";
 import { WebFriendRequests } from "./WebFriendRequests";
 import { WebConversationOptions } from "./WebConversationOptions";
 import { useConversationPreferences } from "./conversation-preferences";
+import { useConversationReading } from "./conversation-reading";
 import { useReceivedConversations } from "./use-received-conversations";
 import { receivedAgentAccess } from "./received-agent-access";
 import { receivedAgentResumeHref } from "./received-agent-resume";
+import { rememberSharedConversationOpen } from "./shared-conversation-read";
 import { useOwnedWorkspaceThreads } from "./use-owned-workspace-threads";
 import { readFriendShareUrl } from "./friend-share-links";
 import { pairedRunnerSummary, readPairedRunnerCatalog, type PairedRunner } from "./paired-runner-api";
@@ -237,7 +239,8 @@ export function WebSignedWorkspace({ state, profile, onSessionChanged }: {
   </div>;
 }
 
-type InboxRow = { id: string; name: string; description?: string; status?: string; unreadCount?: number; unread?: boolean; symbol: ReactNode; preferenceKey?: string; href?: string; route?: Route };
+type InboxRow = { id: string; name: string; description?: string; status?: string; unreadCount?: number; unread?: boolean;
+  readSequence?: number; symbol: ReactNode; preferenceKey?: string; href?: string; route?: Route };
 type InboxKind = Destination | "shared";
 
 function ConversationWorkspace({ route, profile, agents, people, rooms, friendInbox, receivedConversations, receivedAgentResume, receivedAgentExcerpt, ownedAgentThreads, runners, loadingAgents, loadingRunners, error, runnerError, go, onReload, onRead, onSessionChanged }: {
@@ -252,16 +255,31 @@ function ConversationWorkspace({ route, profile, agents, people, rooms, friendIn
 }) {
   const [query, setQuery] = useState("");
   const [archived, setArchived] = useState(false);
+  const [unreadOnly, setUnreadOnly] = useState(false);
   const organization = useConversationPreferences(profile.code);
+  const reading = useConversationReading(profile.code);
+  const pendingReadOpen = useRef<{ key: string; ready: () => Promise<boolean> }>(undefined);
+  const conversationReady = useCallback((key: string) => {
+    const pending = pendingReadOpen.current;
+    if (pending?.key !== key) return;
+    pendingReadOpen.current = undefined;
+    void pending.ready();
+  }, []);
   const shared = useReceivedConversations(profile.code, receivedConversations);
   const owned = useOwnedWorkspaceThreads(profile.code, ownedAgentThreads);
   const preferenceFor = (row: InboxRow) => row.preferenceKey ? organization.preferences?.get(row.preferenceKey) : undefined;
+  const readKey = (kind: InboxKind, row: InboxRow) => {
+    const key = kind === "agent" ? `agent/${row.id}` : row.preferenceKey;
+    return reading.available(key) ? key : undefined;
+  };
+  const manualUnread = (kind: InboxKind, row: InboxRow) => reading.read(readKey(kind, row))?.manualUnread === true;
+  const hasUnread = (kind: InboxKind, row: InboxRow) => Boolean(row.unread || row.unreadCount || manualUnread(kind, row));
   const term = query.trim().toLocaleLowerCase();
   const agent = agents.find(agent => agent.id === route.agent);
   const person = people.find(person => person.code === route.person);
   const [, workspaceSource, workspaceAgent] = route.workspace?.match(/^([A-Za-z0-9_-]{1,128})\.([A-Za-z0-9_-]{1,128})$/) ?? [];
   const hasSelection = destinationKinds.some(kind => route[kind]);
-  const back = () => go(newChats);
+  const back = () => { pendingReadOpen.current = undefined; go(newChats); };
   const openGroup = (group: string) => go({ view: "chats", group });
   const unreadPeople = new Set(friendInbox?.direct.filter(item => item.unread).map(item => item.code));
   const unreadGroups = new Set(friendInbox?.groupUnread);
@@ -272,6 +290,8 @@ function ConversationWorkspace({ route, profile, agents, people, rooms, friendIn
     { kind: "workspace", title: "我的工作区", rows: owned.threads.map(item => ({
       id: item.id, name: item.title, description: item.online ? item.sourceName : `${item.sourceName} · 离线`,
       preferenceKey: `workspace/${item.sourceId}/${item.id}`, status: item.online ? "online" : "offline",
+      readSequence: item.readSequence,
+      unreadCount: reading.unreadCount(`workspace/${item.sourceId}/${item.id}`, item.readSequence, item.readBaseline),
       route: { view: "chats", workspace: `${item.sourceId}.${item.agentId}`, thread: item.id, fromInbox: true },
       symbol: <Bot size={19} aria-hidden="true" />,
     })) },
@@ -288,7 +308,8 @@ function ConversationWorkspace({ route, profile, agents, people, rooms, friendIn
       const { action } = receivedAgentAccess(item, Date.now());
       const href = receivedAgentResumeHref(item.conversationId, action, item.url, receivedAgentResume);
       if (!href) return [];
-      return [{ id: item.conversationId, name: item.agent.name, description: item.owner.name, href,
+      return [{ id: item.conversationId, name: item.agent.name, description: item.owner.name, href, readSequence: item.readSequence,
+        unread: (reading.unreadCount(`shared/${item.conversationId}`, item.readSequence, item.readBaseline) ?? 0) > 0,
         preferenceKey: `shared/${item.conversationId}`, symbol: <Avatar contact={sharedAgentPortrait(item.agent)} size="small" /> }];
     }) },
   ];
@@ -296,7 +317,8 @@ function ConversationWorkspace({ route, profile, agents, people, rooms, friendIn
     [...organization.preferences?.values() ?? []].some(preference => preference.archived &&
       (preference.key.startsWith("shared/") || owned.hasMore && preference.key.startsWith("workspace/")));
   const matches = sections.map(section => ({ ...section, rows: section.rows.filter(row =>
-    archived === Boolean(preferenceFor(row)?.archived) && `${row.name} ${row.description ?? ""}`.toLocaleLowerCase().includes(term)),
+    archived === Boolean(preferenceFor(row)?.archived) && (!unreadOnly || hasUnread(section.kind, row)) &&
+    `${row.name} ${row.description ?? ""}`.toLocaleLowerCase().includes(term)),
   }));
   const pinned = matches.flatMap(({ kind, rows }) => rows.filter(row => preferenceFor(row)?.pinned).map(row => ({ kind, row })));
   const recent = matches.map(section => ({ ...section, rows: section.rows.filter(row => !preferenceFor(row)?.pinned) }))
@@ -307,20 +329,52 @@ function ConversationWorkspace({ route, profile, agents, people, rooms, friendIn
     const active = kind === "workspace" ? route.workspace === next?.workspace && route.thread === row.id
       : kind !== "shared" && route[kind] === row.id;
     const preference = preferenceFor(row);
-    return <li key={row.preferenceKey ?? kind + "/" + row.id} className="web-inbox-row" data-testid="web-conversation-row"><a href={next ? routeHref(next) : row.href} data-testid={`web-${kind === "person" ? "friend" : kind}-conversation`}
+    const key = readKey(kind, row);
+    const marked = manualUnread(kind, row);
+    const openOptions = (element: HTMLElement) => {
+      const options = element.querySelector<HTMLDetailsElement>(":scope > details");
+      if (!options) return false;
+      options.open = true;
+      (options.querySelector<HTMLButtonElement>("button:not(:disabled)") ?? options.querySelector("summary"))?.focus();
+      return true;
+    };
+    return <li key={row.preferenceKey ?? kind + "/" + row.id} className="web-inbox-row" data-testid="web-conversation-row"
+      onContextMenu={event => { if (openOptions(event.currentTarget)) event.preventDefault(); }}
+      onKeyDown={event => {
+        if ((event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) && openOptions(event.currentTarget)) event.preventDefault();
+      }}><a href={next ? routeHref(next) : row.href} data-testid={`web-${kind === "person" ? "friend" : kind}-conversation`}
       data-agent-id={kind === "agent" ? row.id : undefined} data-group-id={kind === "group" ? row.id : undefined}
       data-runner-id={kind === "runner" ? row.id : undefined} data-status={row.status}
       data-thread-id={kind === "workspace" ? row.id : undefined}
-      aria-label={row.unread || preference?.muted ? `${row.name}${row.unread ? "，未读消息" : ""}${preference?.muted ? "，已静音" : ""}` : undefined}
-      aria-current={active ? "page" : undefined} onClick={next ? event => intercept(event, next, go) : undefined}>
+      aria-label={row.unread || row.unreadCount || marked || preference?.muted ? `${row.name}${row.unreadCount ? `，${row.unreadCount} 条未读消息` : row.unread ? "，未读消息" : ""}${marked ? "，已标为未读" : ""}${preference?.muted ? "，已静音" : ""}` : undefined}
+      aria-current={active ? "page" : undefined} onClick={event => {
+        if (next) {
+          intercept(event, next, destination => {
+            if (!active) {
+              const ready = reading.prepareOpen(key);
+              pendingReadOpen.current = key && ready ? { key, ready } : undefined;
+            }
+            go(destination);
+          });
+        } else if (row.href && marked && !event.defaultPrevented && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && event.button === 0) {
+          const version = reading.read(key)?.version;
+          if (version) rememberSharedConversationOpen(row.id, version);
+        }
+      }}>
       <span className={`web-identity${kind === "person" ? " web-person-mark" : ""}`} aria-hidden="true">{row.symbol}</span>
       <span><span className="web-inbox-title"><strong>{row.name}</strong>
         {preference?.pinned && <Pin size={13} aria-label="已置顶" data-testid="web-chat-pinned" />}
         {preference?.muted && <BellOff size={13} aria-hidden="true" data-testid="web-chat-muted" />}
         {row.unread && <span className="web-friends-unread-dot" data-testid="web-friends-unread" aria-hidden="true" />}
+        {marked && !row.unread && !row.unreadCount && <span className="web-friends-unread-dot" data-testid="web-manual-unread" aria-hidden="true" />}
         {Boolean(row.unreadCount) && <span className="web-unread-badge" data-testid="web-agent-unread"
         aria-label={`${row.unreadCount} 条未读结果`}>{row.unreadCount! > 99 ? "99+" : row.unreadCount}</span>}</span>{row.description && <small>{row.description}</small>}</span>
-    </a>{row.preferenceKey && <WebConversationOptions organization={organization} conversation={row.preferenceKey} title={row.name} />}</li>;
+    </a><WebConversationOptions organization={organization} conversation={row.preferenceKey} title={row.name}
+      reading={key ? { unread: hasUnread(kind, row), pending: reading.pending.has(key), toggle: () => {
+        void reading.mark(key, !hasUnread(kind, row), row.readSequence).then(saved => {
+          if (saved && kind === "agent") onRead();
+        });
+      } } : undefined} /></li>;
   };
 
   return <main className="web-conversations" data-detail={hasSelection || undefined} data-testid="web-conversations">
@@ -330,6 +384,8 @@ function ConversationWorkspace({ route, profile, agents, people, rooms, friendIn
         <label className="web-search"><Search size={17} aria-hidden="true" />
           <input type="search" aria-label="搜索会话" placeholder="搜索会话" data-testid="web-conversation-search" value={query} onChange={event => setQuery(event.target.value)} />
         </label>
+        <button className="web-button web-archive-toggle" type="button" data-testid="web-chat-filter-unread"
+          aria-pressed={unreadOnly} onClick={() => setUnreadOnly(current => !current)}>未读</button>
         {(hasArchive || archived) && <button className="web-button web-archive-toggle" type="button"
           data-testid="web-chat-archive" aria-pressed={archived} onClick={() => setArchived(current => !current)}>
           <Archive size={16} aria-hidden="true" />{archived ? "全部会话" : "已归档"}
@@ -340,10 +396,11 @@ function ConversationWorkspace({ route, profile, agents, people, rooms, friendIn
         {(error || runnerError) && <div className="web-inline-status" role="alert">{[error, runnerError].filter(Boolean).join(" ")}
           <button type="button" className="web-button" onClick={onReload}>重试</button></div>}
         {organization.error && <p role="alert">{organization.error}</p>}
+        {reading.error && <p role="alert">{reading.error}</p>}
         {shared.error && <p role="alert">{shared.error}</p>}
         {owned.error && <p role="alert">{owned.error}</p>}
         {!loadingAgents && !loadingRunners && !error && !runnerError && pinned.length === 0 && recent.length === 0 &&
-          <p>{term ? "没有匹配的会话。" : archived ? "没有归档会话。" : "你可从 Agent 或联系人开始新会话。"}</p>}
+          <p>{term ? "没有匹配的会话。" : unreadOnly ? "没有未读会话。" : archived ? "没有归档会话。" : "你可从 Agent 或联系人开始新会话。"}</p>}
         {pinned.length > 0 && <section aria-label="置顶会话" data-testid="web-chat-pinned-section"><h2>置顶</h2>
           <ul>{pinned.map(({ kind, row }) => renderRow(kind, row))}</ul>
         </section>}
@@ -357,15 +414,18 @@ function ConversationWorkspace({ route, profile, agents, people, rooms, friendIn
       </div>
     </aside>
     <div className="web-conversation-detail">
-      {agent ? <WebAgentChat key={agent.id} agent={agent} actorCode={profile.code} onClose={back} onRead={onRead} onSessionChanged={onSessionChanged} /> :
+      {agent ? <WebAgentChat key={agent.id} agent={agent} actorCode={profile.code} onClose={back} onRead={onRead}
+        onConversationReady={conversationReady} onSessionChanged={onSessionChanged} /> :
         workspaceSource && workspaceAgent ? <WebOwnedWorkspaceChat key={JSON.stringify([profile.code, route.workspace, route.thread])} actorCode={profile.code}
           sourceId={workspaceSource} agentId={workspaceAgent} initialThreadId={route.thread} returnToInbox={route.fromInbox}
           onClose={route.fromInbox ? back : () => go({ view: route.thread === undefined ? "agents" : "requests" })}
           excerptTargets={receivedAgentExcerpt ? shared : undefined}
+          onConversationReady={conversationReady}
           onSessionChanged={onSessionChanged} /> :
-        person ? <div className="web-conversation-pane web-friend-chat"><Friends key={person.code} browser initialChat={{ actorCode: profile.code, person }} webWorkspace={{ onCloseChat: back }} /></div> :
+        person ? <div className="web-conversation-pane web-friend-chat"><Friends key={person.code} browser initialChat={{ actorCode: profile.code, person }}
+          onConversationReady={conversationReady} webWorkspace={{ onCloseChat: back }} /></div> :
         route.group ? <section className="web-conversation-pane web-group-chat" aria-label="好友群会话" data-testid="web-group-chat"><Friends key={route.group} browser
-          webWorkspace={{ groupId: route.group, onOpenGroup: openGroup, onCloseChat: back }} /></section> :
+          onConversationReady={conversationReady} webWorkspace={{ groupId: route.group, onOpenGroup: openGroup, onCloseChat: back }} /></section> :
         route.runner ? <section className="web-conversation-pane web-runner-chat" aria-label="本机 Agent 会话" data-testid="web-runner-chat">
           <button type="button" className="web-button" aria-label="返回会话列表" data-testid="web-chat-back" onClick={back}><ArrowLeft size={16} aria-hidden="true" />会话</button>
           <div className="friends-panel"><PairedRunnerPanel key={route.runner} accountScope={profile.code} conversationId={route.runner} onSessionChanged={onSessionChanged} /></div>

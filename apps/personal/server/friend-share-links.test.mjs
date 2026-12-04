@@ -17,7 +17,7 @@ const handoff = 'c'.repeat(43);
 
 test('browser, desktop and pasted links preserve the same recipient target', () => {
   assert.equal(friendShareUrl(origin, friend), `${origin}/friends#invite=${friend.token}`);
-  for (const target of [friend, agent, card, { ...card, handoff }, contact]) {
+  for (const target of [friend, agent, card, { ...card, handoff }, { ...card, handoff, openReadVersion: 3 }, contact]) {
     const web = friendShareUrl(origin, target);
     const desktop = desktopFriendShareUrl(origin, target);
     assert.deepEqual(readFriendShareHash(new URL(web).hash), target);
@@ -52,6 +52,8 @@ test('malformed, mixed or cross-origin shares cannot select a desktop recipient 
   assert.equal(readFriendShareHash(`#card=${card.token}&handoff=short`), null);
   assert.equal(readFriendShareHash(`#handoff=${handoff}`), null);
   assert.equal(readFriendShareHash(`#card=${card.token}&handoff=${handoff}&handoff=${handoff}`), null);
+  assert.equal(readFriendShareHash(`#card=${card.token}&openReadVersion=3`), null);
+  assert.equal(readFriendShareHash(`#card=${card.token}&handoff=${handoff}&openReadVersion=0`), null);
 });
 
 test('native invitations accept the configured local development service', () => {

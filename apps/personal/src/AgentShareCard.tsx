@@ -13,6 +13,8 @@ import { friendError } from "./friend-api";
 import type { AgentCardConversation as CardConversation } from "./received-agent-resume";
 import type { FriendsProvider } from "./friends-provider";
 import { FriendsSignIn } from "./FriendsSignIn";
+import { useVisibleAgentRead } from "./use-visible-agent-read";
+import { takeSharedConversationOpen } from "./shared-conversation-read";
 import "./styles.css";
 import "./messenger.css";
 import "./messenger-navigation.css";
@@ -74,8 +76,16 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
   const list = useRef<HTMLDivElement>(null);
   const requests = useRef<AbortController | null>(null);
   const redeeming = useRef<{ handoff: string; result: Promise<CardConversation> } | null>(null);
+  const clearedOpen = useRef<string | undefined>(undefined);
   const appWindow = navigator.userAgent.includes("AgentRoomCardWindow/");
   const mac = !appWindow && /Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints < 2;
+  const confirmedConversation = view?.readSequence === undefined ? undefined : view.conversation.id;
+  useEffect(() => {
+    if (!confirmedConversation || clearedOpen.current === confirmedConversation) return;
+    clearedOpen.current = confirmedConversation;
+    const version = target.openReadVersion ?? takeSharedConversationOpen(confirmedConversation);
+    if (version) void cardAction("card-open-read", { token, conversationId: confirmedConversation, version }).catch(() => {});
+  }, [confirmedConversation, target.openReadVersion, token]);
 
   const editDraft = useCallback((text: string) => {
     draftRevision.current++;
@@ -160,6 +170,19 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
   }, [token, handoff, retry, clearHandoff, handleFailure, replaceView]);
 
   const conversationId = view?.conversation.id;
+  const acknowledgedRead = useRef<{ conversationId: string; sequence: number }>(undefined);
+  const observe = useCallback(async (id: string, sequence: number) => {
+    if (acknowledgedRead.current?.conversationId === id && acknowledgedRead.current.sequence >= sequence) return true;
+    try {
+      await cardAction("card-observe-read", { token, conversationId: id, sequence }, requests.current?.signal);
+      acknowledgedRead.current = { conversationId: id, sequence };
+      return true;
+    } catch { return false; }
+  }, [token]);
+  const reply = view?.messages.findLast(message => message.role === "agent" && message.readSequence !== undefined);
+  const readSequence = reply?.readSequence;
+  useVisibleAgentRead(!profileOpen && conversationId && reply && readSequence !== undefined && readSequence > (view?.readBaseline ?? 0)
+    ? { id: reply.id, key: conversationId, sequence: readSequence } : undefined, list, observe);
   useEffect(() => {
     if (!conversationId) return;
     let disposed = false;

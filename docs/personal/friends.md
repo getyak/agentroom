@@ -111,6 +111,7 @@ Synapse 使用 `jwt_config.enabled: true`、`algorithm: HS256`、`issuer: agentr
 | `message-history` | `actorCode, beforeMessageId, code 或 groupId`，读取同一会话中更早的可见消息 |
 | `send` | `code, text, clientId, actorCode?, replyTo?`，相同标识、正文和回复目标重试返回原消息 |
 | `read-position` | `actorCode, code 或 groupId, messageId?`，查询或推进自己的已读位置 |
+| `conversation-read` | `actorCode, key, operation, version?, messageId?, sequence?`，同步会话的手动未读和 Agent 阅读位置，返回 `{read,revision}` |
 | `react` | `code, actorCode, messageId, emoji, clientId`，设置私信回应 |
 | `group-react` | `groupId, actorCode, messageId, emoji, clientId`，设置好友群消息回应 |
 

@@ -1,6 +1,11 @@
-export function projectWorkspaceAgentThread(thread, agentId) {
+import { assistantReadPosition } from './unread.mjs';
+
+export function projectWorkspaceAgentThread(store, thread, agentId, { includeReadPosition = true } = {}) {
   const { id, title, summary, updatedAt, status } = thread;
-  return { id, agentId, title, summary, updatedAt, status };
+  const result = { id, agentId, title, summary, updatedAt, status };
+  if (!includeReadPosition) return result;
+  const { readSequence, readBaseline } = assistantReadPosition(store, thread);
+  return { ...result, readSequence, readBaseline };
 }
 
 export function createWorkspaceAgentChats({ store, messenger, selectedAgents, appendMessage, onThreadChanged, missing }) {
@@ -34,8 +39,9 @@ export function createWorkspaceAgentChats({ store, messenger, selectedAgents, ap
     if (end < 0) throw missing();
     const start = Math.max(0, end - 100);
     const page = messages.slice(start, end).map(({ id, role, text, createdAt }) => ({ id, role, text, createdAt }));
-    return { thread: { ...projectWorkspaceAgentThread(thread, threadAgent(thread)),
-      ...(start > 0 && { truncated: true, historyCursor: page[0].id }), messages: page } };
+    // Read metadata belongs to the newest page, where the current reply can be visible.
+    const summary = projectWorkspaceAgentThread(store, thread, threadAgent(thread), { includeReadPosition: beforeMessageId === undefined });
+    return { thread: { ...summary, ...(start > 0 && { truncated: true, historyCursor: page[0].id }), messages: page } };
   }
 
   function open(agentId, clientId) {

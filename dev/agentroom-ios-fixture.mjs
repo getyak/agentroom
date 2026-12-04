@@ -611,6 +611,36 @@ control = createServer(async (request, response) => {
       }
       return responseJSON(response, { ok: true });
     }
+    if (command === 'prepare-conversation-unread') {
+      const groupId = await createPhoneGroup('Unread acceptance group');
+      return responseJSON(response, { groupId });
+    }
+    if (command === 'mark-conversation-unread-while-open' || command === 'wait-conversation-unread') {
+      const actorCode = phone.profile.code, auth = { bearer: phone.sessionToken };
+      const directKey = 'direct/' + peer.profile.code;
+      const accountState = async () => (await fetch(friends.origin + '/api/friends', {
+        headers: { Authorization: 'Bearer ' + phone.sessionToken },
+      })).json();
+      if (command === 'mark-conversation-unread-while-open') {
+        const state = await accountState();
+        const version = state.conversationReads?.find(read => read.key === directKey)?.version ?? 0;
+        await friend({ action: 'conversation-read', operation: 'mark-unread', actorCode, key: directKey, version }, auth);
+        const { message } = await friend({ action: 'send', code: actorCode, text: 'A new reply while iPhone was open.',
+          clientId: randomUUID() }, peerAuth);
+        return responseJSON(response, { messageId: message.id });
+      }
+      const key = url.searchParams.get('key');
+      const expected = url.searchParams.get('manual') === 'true';
+      const messageId = url.searchParams.get('messageId');
+      for (let index = 0; index < 8; index++) {
+        const state = await accountState();
+        const manualUnread = state.conversationReads?.find(read => read.key === key)?.manualUnread === true;
+        const read = messageId && key === directKey ? await friend({ action: 'read-position', code: peer.profile.code, actorCode }, auth) : null;
+        if (manualUnread === expected && (!messageId || read?.messageId === messageId)) return responseJSON(response, { ok: true });
+        await friend({ action: 'watch', revision: state.revision }, auth);
+      }
+      return responseJSON(response, { ok: false }, 409);
+    }
     if (['hold-im', 'release-im'].includes(command)) {
       const action = url.searchParams.get('action');
       if (!['send', 'messages', 'mobile-inbox'].includes(action)) return responseJSON(response, {}, 400);

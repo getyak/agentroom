@@ -20,5 +20,21 @@ struct ReadPositionCapabilityTest {
         precondition(inbox.friendInbox?.direct.map(\.unread) == [true, false])
         precondition(inbox.friendInbox?.direct.first?.lastMessageAt == Date(timeIntervalSince1970: 42))
         precondition(inbox.friendInbox?.groupUnread == ["fg_joined"])
+
+        let sessionID = UUID()
+        let marked = try decoder.decode(FriendState.self, from: Data(#"""
+          {"conversationReads":[{"key":"direct/peer","version":4,"manualUnread":true}],
+           "conversationReadHeads":[{"key":"direct/peer","messageId":"a"}]}
+          """#.utf8))
+        let manual = marked.conversationReads?.first
+        precondition(marked.conversationReadHeads?.first?.messageId == "a")
+        let entered = RoomConversationOpenRead(read: manual, sessionID: sessionID)
+        precondition(entered?.matches(manual, sessionID: sessionID) == true)
+        precondition(RoomConversationOpenRead(read: nil, sessionID: sessionID) == nil,
+                     "A chat opened before a manual mark has no permission to clear it.")
+        precondition(entered?.matches(.init(key: "direct/peer", version: 5, manualUnread: true, sequence: nil), sessionID: sessionID) == false,
+                     "A later manual mark must survive an older open.")
+        precondition(entered?.matches(.init(key: "direct/peer", version: 4, manualUnread: false, sequence: nil), sessionID: sessionID) == false)
+        precondition(entered?.matches(manual, sessionID: UUID()) == false)
     }
 }

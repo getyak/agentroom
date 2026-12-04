@@ -1101,7 +1101,7 @@ export async function createPersonalServer(options = {}) {
             conversationPreferenceKey: mobileCompanion?.conversationPreferenceKey(thread),
             conversationPreferenceReady: mobileCompanion?.conversationPreferenceReady(threadId),
             ...(kind ? { kind, memberIds, version } : {}), ...(kind === 'group' ? { groupAvatar: groupAvatar ?? null } : {}), ...(thread.taskTeam ? { taskTeam: thread.taskTeam } : {}), lastMessage: messages.at(-1) ? { text: messages.at(-1).text.slice(0, 160), contactId: messages.at(-1).contactId } : null,
-            pendingApprovals: decisions.filter(d => d.state === 'pending').length, attentionKind: attentionFor(thread).attention[0]?.kind ?? null, ...unread.state(thread) }; }),
+            pendingApprovals: decisions.filter(d => d.state === 'pending').length, attentionKind: attentionFor(thread).attention[0]?.kind ?? null, ...unread.projection(thread) }; }),
           connections: store.list('connection').map(publicConnection), memories: store.list('memory'),
           settings: { im: messenger.settings(), defaultMode: 'codex', codexAvailable: codex.available, codexVersion: codex.version,
             localAgentId: store.get('setting', 'local-agent')?.agentId || 'codex' },
@@ -1135,7 +1135,7 @@ export async function createPersonalServer(options = {}) {
         const { attention } = attentionFor(thread);
         const links = localDirectPeer(thread) && store.get(localTextSendReceipt, thread.id)?.byMessage;
         const localTextSendClientIds = links && thread.messages.flatMap(message => links[message.id] ? [links[message.id]] : []);
-        return json(response, 200, { ...decisionThread(store, thread, decisions.clock), ...unread.state(thread),
+        return json(response, 200, { ...decisionThread(store, thread, decisions.clock), ...unread.projection(thread),
           attentionKind: attention[0]?.kind ?? null, attentionTargets: attention, creation: creation.forThread(match[1]),
           ...(localTextSendClientIds?.length && { localTextSendClientIds }) });
       }

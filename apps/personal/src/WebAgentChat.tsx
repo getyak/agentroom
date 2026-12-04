@@ -67,8 +67,9 @@ function downloadText(name: string, text: string, type: string) {
 
 const timeLabel = new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeStyle: "short" });
 
-export function WebAgentChat({ agent, actorCode, onClose, onSessionChanged, onRead }: {
+export function WebAgentChat({ agent, actorCode, onClose, onSessionChanged, onRead, onConversationReady }: {
   agent: WebAgent; actorCode: string; onClose: () => void; onSessionChanged: () => void; onRead: () => void;
+  onConversationReady?: (key: string) => void;
 }) {
   const draftKey = `agentroom.web.draft.${JSON.stringify([actorCode, agent.id])}`;
   const attemptKey = `${draftKey}.attempt`;
@@ -159,6 +160,7 @@ export function WebAgentChat({ agent, actorCode, onClose, onSessionChanged, onRe
         setTurns(current => cleared ? page.turns : mergeTurns(current, page.turns));
         if (firstPage.current || cleared) { setHasMore(page.hasMore); firstPage.current = false; }
         setLoaded(true);
+        onConversationReady?.(`agent/${agent.id}`);
         setSyncingSend(false);
         setHistoryError("");
         interval = page.turns.some(active) ? 1800 : 12000;
@@ -190,7 +192,7 @@ export function WebAgentChat({ agent, actorCode, onClose, onSessionChanged, onRe
       document.removeEventListener("visibilitychange", wake);
       window.removeEventListener("online", wake);
     };
-  }, [actorCode, agent.id, onSessionChanged, refresh]);
+  }, [actorCode, agent.id, onConversationReady, onSessionChanged, refresh]);
 
   useEffect(() => () => olderRequest.current?.abort(), []);
 
