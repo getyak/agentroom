@@ -327,6 +327,7 @@ final class RoomStore {
     @ObservationIgnored private var conversationPreferencesRevision = 0
     @ObservationIgnored private var friendPreviews: [String: FriendInbox.Entry] = [:]
     @ObservationIgnored private var loadedChatPreviews: [String: ChatPreviewRequest] = [:]
+    @ObservationIgnored private var nextChatPreviewRead: [RoomChatKind: ContinuousClock.Instant] = [:]
     @ObservationIgnored private var friendRead: [String: String] = [:]
     @ObservationIgnored private var confirmedFriendsRead: [String: String] = [:]
     @ObservationIgnored private var pendingFriendsRead: [String: UUID] = [:]
@@ -1559,9 +1560,17 @@ final class RoomStore {
     }
 
     func loadChatPreview(_ request: ChatPreviewRequest) async {
+        guard let kind = chats.first(where: { $0.id == request.chatID })?.kind else { return }
+        let clock = ContinuousClock()
+        while let nextRead = nextChatPreviewRead[kind], clock.now < nextRead {
+            do { try await clock.sleep(until: nextRead) }
+            catch { return }
+        }
         guard accountSessionID == request.sessionID, !Task.isCancelled, let current = account,
               let chat = chats.first(where: { $0.id == request.chatID }), chatPreviewRequest(for: chat) == request,
               loadedChatPreviews[chat.id] != request, groupLoads[chat.id] == nil else { return }
+        // Preview reads share the service's request budget with opening and sending messages.
+        nextChatPreviewRead[kind] = clock.now.advanced(by: .seconds(kind == .group ? 5 : 2))
         loadedChatPreviews[chat.id] = request
         if chat.kind == .group {
             _ = await loadGroupMessages(chat.id, account: current, previewOnly: true)
@@ -3791,6 +3800,7 @@ final class RoomStore {
         pendingConversationPreferences.removeAll()
         friendPreviews = [:]
         loadedChatPreviews = [:]
+        nextChatPreviewRead = [:]
         friendRead = [:]
         confirmedFriendsRead = [:]
         pendingFriendsRead = [:]
