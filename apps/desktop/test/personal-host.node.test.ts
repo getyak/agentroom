@@ -286,19 +286,22 @@ describe("native execution folder selection", () => {
     const f = await fixture((_request, response) => response.end("{}"));
     await f.host.start();
     const child = f.children[0]!;
-    const opened = Promise.withResolvers<void>(), picked = Promise.withResolvers<string>();
+    const picker = new EventEmitter();
+    const opened = once(picker, "opened");
+    let chooseFolder!: (path: string) => void;
+    const picked = new Promise<string>(resolve => { chooseFolder = resolve; });
     let workspaceCurrent = true;
     const selection = f.host.chooseExecutionProject(() => {
-      opened.resolve();
-      return picked.promise;
+      picker.emit("opened");
+      return picked;
     }, () => workspaceCurrent);
-    await opened.promise;
+    await opened;
     if (change === "account") {
       const { ownerId } = child.commands[0] as { ownerId: string };
       child.emit("message", { type: "changed", ownerId, event: { friendsAccountChanged: true } });
     } else if (change === "workspace") workspaceCurrent = false;
     else await f.host.restart();
-    picked.resolve(join(f.directory, "selected"));
+    chooseFolder(join(f.directory, "selected"));
     await expect(selection).rejects.toThrow(/已变化/);
     for (const utility of f.children) expect(utility.commands).not.toContainEqual(expect.objectContaining({ type: "register-execution-project" }));
   });
