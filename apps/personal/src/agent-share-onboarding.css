@@ -1,0 +1,50 @@
+.share-onboarding-editor, .share-onboarding-guide {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.im-agent-sharing-form fieldset.share-onboarding-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.im-agent-sharing-form .share-onboarding-editor label.friends-field { display: grid; align-items: start; cursor: auto; }
+.share-onboarding-editor :is(input, textarea) { display: block; width: 100%; box-sizing: border-box; }
+.share-onboarding-editor textarea { min-height: 56px; resize: vertical; }
+.share-onboarding-editor .friends-muted { margin: 0; }
+.share-onboarding-guide { text-align: start; width: 100%; }
+.share-onboarding-guide .share-onboarding-welcome { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+.share-onboarding-guide strong { font-size: .85rem; }
+.share-onboarding-guide ul { display: grid; gap: 6px; list-style: none; padding: 0; margin: 6px 0 0; }
+.share-onboarding-guide li { overflow-wrap: anywhere; }
+.share-onboarding-guide .friends-button {
+  width: 100%;
+  min-height: 34px;
+  white-space: normal;
+  text-align: start;
+  justify-content: flex-start;
+}
+.share-onboarding-options { padding: 10px 0; border-top: 1px solid var(--im-line, var(--share-line, #80808033)); }
+.share-onboarding-options summary { cursor: pointer; font-weight: 600; }
+.share-onboarding-options .friends-field { margin-top: 10px; }
+.share-onboarding-preview { display: grid; justify-items: start; gap: 12px; margin-block: 12px; }
+.share-onboarding-preview .agent-share-identity { display: flex; align-items: center; gap: 12px; min-width: 0; }
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-share-entrance="fade"] { animation: share-card-fade .34s ease-out both; }
+  [data-share-entrance="rise"] { animation: share-card-rise .4s ease-out both; }
+  [data-share-avatar="float"] .agent-share-identity > .im-avatar,
+  .im-conversation-start[data-share-avatar="float"] > .im-avatar { animation: share-card-float 1.75s .35s ease-in-out 2; }
+  [data-share-avatar="pulse"] .agent-share-identity > .im-avatar,
+  .im-conversation-start[data-share-avatar="pulse"] > .im-avatar { animation: share-card-breathe 1.75s .35s ease-in-out 2; }
+  [data-share-cue="glow"] .share-onboarding-cue { animation: share-card-glow .9s .45s ease-out 2; }
+}
+
+@keyframes share-card-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes share-card-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes share-card-float { 50% { transform: translateY(-4px); } }
+@keyframes share-card-breathe { 50% { transform: scale(1.06); } }
+@keyframes share-card-glow {
+  0%, 100% { box-shadow: 0 0 0 0 transparent; }
+  45% { box-shadow: 0 0 0 4px color-mix(in srgb, currentColor 32%, transparent); }
+}

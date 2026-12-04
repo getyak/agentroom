@@ -667,6 +667,8 @@ Explicit role planning now accepts 0–3 model-authored roles; a proposed group 
 
 决定在同一事务核验当前登录、申请状态、分享期限和目标身份。授权最迟随链接到期。网页批准只向原发布设备的执行队列添加一个作业。历史的同一回执可重放，既有会话的授权变更仍由原来源处理。旧记录缺少的决定时间和具体选择保持为空。
 
+`cardShareOnboarding: true` 表示 Friends 的 `card-create` 接收可选 `onboarding {welcome?,starters?,motion?}`。iPhone 还要求来源快照声明 `shareOnboarding: true`，通过 `POST /api/mobile/v1/agents/:id/share` 发送相同对象。欢迎语最多 200 个 UTF-16 单元，开场问题最多 3 条，每条最多 160 个 UTF-16 单元，去除首尾空白后须互不相同。动效字段可独立省略，`entrance` 仅接受 `fade|rise`，`avatar` 仅接受 `float|pulse`，`cue` 仅接受 `glow`。未知字段和值返回 400。空配置等同于省略。创建回执和原发布者列表返回该快照。相同请求 ID 必须携带相同的配置。定向名片仅给符合受邀资格的接收方返回引导，公开名片可向持链接的访客展示。引导只用于界面和手动选用的草稿，审批和执行权限沿用原规则。
+
 `cardShareExpiration: true` 表示服务可在 `card-create` 接收可选的 `shareDuration`（`1d`、`7d`、`30d`）。到期时间从首次创建计算，同一个请求 ID 重试返回原期限。分享人列表显示 `expiresAt` 和 `expired`。到期后停止接受邀请、发消息、审批和接收新执行结果。已通过当前身份检查的原会话仍可读取，响应含 `access: "denied"` 和 `shareExpired: true`。立即撤销仍按原规则关闭原会话访问。没有设置期限的名片沿用原授权周期。
 
 `cardShareRenewal: true` 表示原来源可调用 `card-renew {cardId,localAgentId,expectedExpiresAt,shareDuration,clientId}`。管理列表用 `renewable: true` 标明仍有效且可续期的限时分享。续期从确认时的当前截止毫秒时间顺延 1、7 或 30 天，沿用原链接与受众。已有会话各自的授权和审批回执继续按原期限处理。并行修改后使用旧截止时间的请求返回 `409 card_share_changed`。相同请求 ID 可在网络中断后取回原续期回执 `{renewal:{cardId,previousExpiresAt,expiresAt}}`。已经到期的分享需要重新创建。

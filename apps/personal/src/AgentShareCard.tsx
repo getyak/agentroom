@@ -19,6 +19,7 @@ import { takeSharedConversationOpen } from "./shared-conversation-read";
 import "./styles.css";
 import "./messenger.css";
 import "./messenger-navigation.css";
+import { AgentShareGuideContent, shareMotionAttributes } from "./AgentShareOnboarding";
 import "./agent-share-card.css";
 
 type CardPreview = {
@@ -408,9 +409,16 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
             }}>移除待发送消息</button>
           </>}
         </ChatBubble>}
-        {!outgoing && !view.messages.length && <div className="im-conversation-start">
+        {!outgoing && !view.messages.length && <div className="im-conversation-start"
+          {...shareMotionAttributes(locked || view.shareExpired ? undefined : card.onboarding?.motion)}>
           {avatar}<h2 data-testid="agent-share-empty-title">{view.shareExpired ? "暂无历史消息" : <>和 {card.name} 聊聊</>}</h2>
           {!view.shareExpired && card.description && <p data-testid="agent-share-description">{card.description}</p>}
+          {!view.shareExpired && !locked && <AgentShareGuideContent guide={card.onboarding}
+            disabled={busy || view.busy || draft.length > 0} onPick={text => {
+              if (action.current || pending.current || draft.length > 0) return;
+              editDraft(text);
+              composerInput.current?.focus();
+            }} />}
         </div>}
       </div>
       {newMessages && <button type="button" className="im-new-messages" onClick={scrollToLatest}><ArrowDown size={16} />回到最新</button>}
@@ -435,7 +443,7 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
     </Modal>}
   </section>;
 
-  return <section className="friends-panel agent-share-card" data-testid="agent-share-card">
+  return <section className="friends-panel agent-share-card" data-testid="agent-share-card" {...shareMotionAttributes(card.onboarding?.motion)}>
     <SharedAgentProfile card={card} landing />
     {card.expiresAt && <p className="friends-muted">有效至 {new Date(card.expiresAt).toLocaleString("zh-CN", { dateStyle: "medium", timeStyle: "short" })}</p>}
     {problem && <p role="alert" className="friends-error" data-testid="agent-share-error">{problem}</p>}
@@ -448,7 +456,7 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
           value={nickname} onChange={event => setNickname(event.target.value)} /></label>
       </>}
       {card.requiresApproval && <p className="friends-muted">第一次发消息时，Agent 主人会先收到审批请求。</p>}
-      <button type="submit" className="friends-button primary" disabled={busy} data-testid="agent-share-start"><MessageCircle size={17} aria-hidden="true" />在网页开始对话</button>
+      <button type="submit" className="friends-button primary share-onboarding-cue" disabled={busy} data-testid="agent-share-start"><MessageCircle size={17} aria-hidden="true" />在网页开始对话</button>
     </form> : preview.signedIn ? <div className="agent-share-start">
       <p className="friends-muted" role="status">当前账号不在邀请范围内。请使用收到邀请的账号。</p>
       <button type="button" className="friends-button" disabled={busy} data-testid="agent-share-switch-account" onClick={switchAccount}>切换账号</button>

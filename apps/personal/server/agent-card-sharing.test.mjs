@@ -61,6 +61,38 @@ async function fixture(t) {
   } };
 }
 
+test('Agent share onboarding is an audience-scoped, immutable presentation snapshot', async t => {
+  const f = await fixture(t);
+  const owner = await f.login('guide-owner@example.test');
+  const guest = await f.login('guide-guest@example.test', true);
+  const stranger = await f.login('guide-stranger@example.test', true);
+  const guide = { welcome: 'Bring a messy outline.', starters: ['Summarize this outline', 'Find missing sections'],
+    motion: { entrance: 'rise', avatar: 'float', cue: 'glow' } };
+  const input = { audience: 'email', recipient: 'guide-guest@example.test', clientId: randomUUID(), onboarding: guide };
+  const { card } = await f.create(owner.auth, input);
+  assert.deepEqual(card.onboarding, guide);
+  const preview = async (token, auth) => (await f.ok('card-preview', { token }, auth)).card.onboarding;
+  for (const auth of [{}, stranger.auth]) assert.equal(await preview(card.token, auth), undefined);
+  assert.deepEqual(await preview(card.token, guest.auth), guide);
+  assert.deepEqual((await f.received(guest)).invitations[0].agent.onboarding, guide);
+  await f.restart();
+  const reordered = { motion: { cue: 'glow', avatar: 'float', entrance: 'rise' }, starters: guide.starters, welcome: ' Bring a messy outline. ' };
+  assert.equal((await f.create(owner.auth, { ...input, onboarding: reordered })).card.id, card.id);
+  await assert.rejects(f.create(owner.auth, { ...input, onboarding: { welcome: 'Changed' } }), /card_request_changed/);
+  const { card: publicCard } = await f.create(owner.auth, { onboarding: guide });
+  assert.deepEqual(await preview(publicCard.token, {}), guide);
+  const opened = await f.open(publicCard);
+  assert.equal(opened.messages.length, 0);
+  assert.equal((await f.ok('card-work', {}, owner.auth)).jobs.length, 0);
+  const { card: legacyCard } = await f.create(owner.auth);
+  assert.equal(await preview(legacyCard.token, {}), undefined);
+  for (const onboarding of [null, { welcome: 'x'.repeat(201) }, { starters: ['one', 'two', 'three', 'four'] },
+    { starters: ['x'.repeat(161)] }, { starters: ['same', ' same '] }, { motion: { avatar: 'spin' } },
+    { motion: { duration: 400 } }, { instructions: 'hidden' }]) {
+    await assert.rejects(f.create(owner.auth, { onboarding }), /invalid_input/);
+  }
+});
+
 test('a signed-in Web owner decides the exact Agent access request and only the publisher executes it', async t => {
   const f = await fixture(t);
   const source = await f.login('access-owner@example.test');

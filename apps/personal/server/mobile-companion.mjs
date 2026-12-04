@@ -623,7 +623,7 @@ export function createMobileCompanion({
     await revalidate();
     publish(agents);
     changed();
-    return { ...sourceIdentity, explicitShareAudience: true, shareExpiration: true, shareApproval: true, textAttachments: true,
+    return { ...sourceIdentity, explicitShareAudience: true, shareExpiration: true, shareApproval: true, shareOnboarding: true, textAttachments: true,
       ...(config.allowSharing && groupSharing && { groupAgentSharing: true }),
       ...(activity && { liveActivityBinding: true }), ...(consentKey && { approvalConsentDigests: true, approvalConsentLegacyReplacement: true }),
       agents, threads, approvals,
@@ -730,7 +730,7 @@ export function createMobileCompanion({
   }
 
   async function createShare(request, id, { current, revalidate }) {
-    const input = await body(request, ['clientId', 'audience', 'recipient', 'name', 'description', 'shareDuration', 'requireApproval']);
+    const input = await body(request, ['clientId', 'audience', 'recipient', 'name', 'description', 'shareDuration', 'requireApproval', 'onboarding']);
     await refreshAgents();
     authorize(current);
     const contact = requireSharing(id);
@@ -751,9 +751,11 @@ export function createMobileCompanion({
     const result = await sharing.create({ action: 'card-create', localAgentId: id, clientId: clientId(input.clientId, 22, 80),
       name, description: input.description === undefined ? '' : field(input.description, 400, true),
       audience, ...(recipient && { recipient }), ...(shareDuration && { shareDuration }),
-      ...(requireApproval !== undefined && { requireApproval }) }, revalidate);
+      ...(requireApproval !== undefined && { requireApproval }),
+      ...(input.onboarding !== undefined && { onboarding: input.onboarding }) }, revalidate);
     requireWriteReceipt(current);
     return { url: result.url, cardId: result.card.id, ...(result.card.requiresApproval && { requiresApproval: true }),
+      ...(result.card.onboarding && { onboarding: result.card.onboarding }),
       ...(result.card.expiresAt != null && { expiresAt: result.card.expiresAt, expired: result.card.expired }) };
   }
 

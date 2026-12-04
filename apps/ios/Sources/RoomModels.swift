@@ -124,6 +124,7 @@ struct RoomAgent: Identifiable, Codable, Hashable, Sendable {
     var explicitShareAudience = false
     var shareExpiration = false
     var shareApproval = false
+    var shareOnboarding = false
     var groupSharing = false
     var canShareToGroup = false
     var workspaceToPair: URL? = nil
@@ -927,6 +928,7 @@ struct FriendState: Decodable, Sendable {
     let invitation: Invitation?
     let cardShareExpiration: Bool?
     let cardShareApproval: Bool?
+    let cardShareOnboarding: Bool?
     let mobileGroupAgentSharing: Bool?
     let cardSentRequests: Bool?
     let cardOwnedShares: Bool?
@@ -1243,6 +1245,7 @@ struct SourceState: Decodable, Sendable {
     let explicitShareAudience: Bool?
     let shareExpiration: Bool?
     let shareApproval: Bool?
+    let shareOnboarding: Bool?
     let groupAgentSharing: Bool?
     let liveActivityBinding: Bool?
     let indexedThreadIds: [String]?
@@ -1355,11 +1358,68 @@ struct RoomAccountWorkspaceThreadIndex: Decodable, Sendable {
     let threads: [Entry]
 }
 
+enum RoomShareEffect: String, CaseIterable, Identifiable, Sendable {
+    case fade, rise, float, pulse, glow
+
+    var id: Self { self }
+
+    var label: String {
+        switch self {
+        case .fade: String(localized: "Fade in")
+        case .rise: String(localized: "Rise in")
+        case .float: String(localized: "Float")
+        case .pulse: String(localized: "Breathe")
+        case .glow: String(localized: "Glow")
+        }
+    }
+}
+
+struct RoomShareOnboarding: Codable, Hashable, Sendable {
+    struct Motion: Codable, Hashable, Sendable {
+        let entrance: String?
+        let avatar: String?
+        let cue: String?
+
+        var fields: [String: String] {
+            ["entrance": entrance, "avatar": avatar, "cue": cue].compactMapValues { $0 }
+        }
+    }
+
+    let welcome: String?
+    let starters: [String]?
+    let motion: Motion?
+
+    // Friends uses JavaScript trim() before storing the exact share receipt.
+    private static let shareWhitespace = CharacterSet(charactersIn:
+        "\t\n\u{000B}\u{000C}\r \u{00A0}\u{1680}\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}\u{2006}" +
+        "\u{2007}\u{2008}\u{2009}\u{200A}\u{2028}\u{2029}\u{202F}\u{205F}\u{3000}\u{FEFF}")
+
+    init?(welcome: String, starters: [String], motion: Motion) {
+        let cleaned = welcome.trimmingCharacters(in: Self.shareWhitespace)
+        let prompts = starters.map { $0.trimmingCharacters(in: Self.shareWhitespace) }.filter { !$0.isEmpty }
+        guard !cleaned.isEmpty || !prompts.isEmpty || !motion.fields.isEmpty else { return nil }
+        self.welcome = cleaned.isEmpty ? nil : cleaned
+        self.starters = prompts.isEmpty ? nil : prompts
+        self.motion = motion.fields.isEmpty ? nil : motion
+    }
+
+    var hasContent: Bool { welcome != nil || starters?.isEmpty == false }
+
+    var fields: [String: any Sendable] {
+        var result: [String: any Sendable] = [:]
+        result["welcome"] = welcome
+        result["starters"] = starters
+        result["motion"] = motion?.fields
+        return result
+    }
+}
+
 struct RoomAgentShareDraft: Codable, Sendable {
     let name: String
     let description: String
     let duration: String?
     let requireApproval: Bool
+    var onboarding: RoomShareOnboarding? = nil
 }
 
 struct RoomAgentAppearance: Codable, Hashable, Sendable {
@@ -1417,6 +1477,7 @@ struct RoomSharedPreview: Hashable, Sendable {
     let isPublic: Bool
     let declined: Bool
     let requiresApproval: Bool
+    let onboarding: RoomShareOnboarding?
 }
 
 struct RoomReceivedAgentInvitation: Decodable, Identifiable, Sendable {
@@ -1433,6 +1494,7 @@ struct RoomReceivedAgentInvitation: Decodable, Identifiable, Sendable {
         let name: String
         let profile: RoomAgentCardProfile?
         let description: String
+        let onboarding: RoomShareOnboarding?
     }
 
     let id: String
@@ -1556,6 +1618,7 @@ struct RoomSharedCard: Codable, Sendable {
     var avatarProfile: RoomAgentCardProfile? = nil
     var invitationID: String? = nil
     var ownerCode: String? = nil
+    var onboarding: RoomShareOnboarding? = nil
 }
 
 struct RoomSharedConversation: Decodable, Sendable {

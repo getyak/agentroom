@@ -1693,6 +1693,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
         avatarAppearances: true,
         cardNameLimit: 80,
         cardShareApproval: true,
+        cardShareOnboarding: true,
         cardOwnedShares: true,
         cardAccessApprovals: true,
         cardSentRequests: true,

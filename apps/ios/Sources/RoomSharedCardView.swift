@@ -13,11 +13,13 @@ struct RoomAgentCardIdentityView: View {
     var size: CGFloat = 72
     var avatar: RoomAvatarContent? = nil
     var store: RoomStore? = nil
+    var shareAvatarEffect: String? = nil
 
     var body: some View {
         VStack(spacing: 8) {
             RoomAvatar(name: name, kind: .agent, size: size,
                        content: avatar ?? .init(profile: profile), store: store)
+                .modifier(RoomShareMotionEffect(value: shareAvatarEffect))
             Text(name)
                 .font(.title2.weight(.semibold))
                 .accessibilityAddTraits(.isHeader)
@@ -39,6 +41,83 @@ struct RoomAgentCardIdentityView: View {
         .multilineTextAlignment(.center)
     }
 
+}
+
+struct RoomShareGuideContent: View {
+    let guide: RoomShareOnboarding
+    var disabled = false
+    var onPick: ((String) -> Void)? = nil
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let welcome = guide.welcome {
+                Text(welcome)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("room-share-welcome")
+            }
+            if let starters = guide.starters, !starters.isEmpty {
+                Text(onPick == nil ? "You could ask" : "Try a starter question")
+                    .font(.subheadline.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+                ForEach(Array(starters.enumerated()), id: \.offset) { index, starter in
+                    if let onPick {
+                        Button { onPick(starter) } label: {
+                            Text(starter)
+                                .multilineTextAlignment(.leading)
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(disabled)
+                        .accessibilityIdentifier("room-share-starter-\(index)")
+                    } else {
+                        Text(starter)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct RoomShareMotionEffect: ViewModifier {
+    let value: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var playback = 0
+
+    func body(content: Content) -> some View {
+        if let value, let effect = RoomShareEffect(rawValue: value), !reduceMotion {
+            let entrance = effect == .fade || effect == .rise
+            content.keyframeAnimator(initialValue: 0.0, trigger: playback) { view, progress in
+                view
+                    .opacity(entrance ? 1 - progress : 1)
+                    .offset(y: effect == .rise ? 8 * progress : effect == .float ? -4 * progress : 0)
+                    .scaleEffect(effect == .pulse ? 1 + 0.06 * progress : 1)
+                    .overlay {
+                        if effect == .glow {
+                            RoundedRectangle(cornerRadius: 15).strokeBorder(RoomTheme.accent.opacity(0.28 * progress), lineWidth: 3)
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
+                    }
+            } keyframes: { _ in
+                if entrance {
+                    MoveKeyframe(1.0)
+                    CubicKeyframe(0.0, duration: 0.38)
+                } else {
+                    let duration = effect == .glow ? 0.45 : 0.85
+                    CubicKeyframe(1.0, duration: duration)
+                    CubicKeyframe(0.0, duration: duration)
+                    CubicKeyframe(1.0, duration: duration)
+                    CubicKeyframe(0.0, duration: duration)
+                }
+            }
+            .task(id: effect) { playback += 1 }
+        } else {
+            content
+        }
+    }
 }
 
 struct RoomAgentPortrait: View {
@@ -448,6 +527,9 @@ private struct RoomReceivedAgentRow: View {
             if !invitation.agent.description.isEmpty && invitation.agent.description != headingAgent.description {
                 Text(invitation.agent.description).font(.caption).foregroundStyle(.secondary)
             }
+            if !shareExpired, status == .pending, let guide = invitation.agent.onboarding, guide.hasContent {
+                RoomShareGuideContent(guide: guide)
+            }
             if invitation.shareTitle != nil || shareNumber != nil {
                 VStack(alignment: .leading, spacing: 2) {
                     if let shareNumberLabel = RoomReceivedAgentInvitation.shareNumberLabel(shareNumber) {
@@ -544,6 +626,7 @@ private struct RoomReceivedAgentRow: View {
             }
             .buttonStyle(.bordered)
             .accessibilityLabel(Text(actionLabel))
+            .modifier(RoomShareMotionEffect(value: mayChat && !invitation.isShareExpired(at: Date()) ? invitation.agent.onboarding?.motion?.cue : nil))
             .accessibilityIdentifier(mayChat ? "room-received-agent-open-\(invitation.id)" : "room-received-agent-access-\(invitation.id)")
         }
     }
@@ -565,7 +648,12 @@ struct RoomSharedCardView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     if let current = preview ?? initialPreview {
-                        RoomAgentCardIdentityView(name: current.name, description: current.description, profile: current.profile)
+                        RoomAgentCardIdentityView(name: current.name, description: current.description, profile: current.profile,
+                                                  shareAvatarEffect: current.onboarding?.motion?.avatar)
+                            .modifier(RoomShareMotionEffect(value: current.onboarding?.motion?.entrance))
+                        if let guide = current.onboarding, guide.hasContent {
+                            RoomShareGuideContent(guide: guide)
+                        }
                         if let owner = current.ownerName { Text(owner).foregroundStyle(.secondary) }
                         if current.requiresApproval && !current.declined {
                             Label("First message requires owner approval", systemImage: "lock")
@@ -578,10 +666,12 @@ struct RoomSharedCardView: View {
                         } else if current.canOpenNatively {
                             RoomPrimaryButton(title: "Open conversation", systemImage: "bubble.left") { begin(current) }
                                 .disabled(loading)
+                                .modifier(RoomShareMotionEffect(value: current.onboarding?.motion?.cue))
                         } else if current.isPublic {
                             RoomPrimaryButton(title: "Open web conversation", systemImage: "arrow.up.right.square") {
                                 showWebsite = true
                             }
+                            .modifier(RoomShareMotionEffect(value: current.onboarding?.motion?.cue))
                         } else {
                             Label("Sign in with the invited account to continue.", systemImage: "lock")
                                 .foregroundStyle(.secondary)

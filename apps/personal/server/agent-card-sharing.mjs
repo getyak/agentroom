@@ -4,7 +4,7 @@ import { avatarChoices, normalizeAgentAvatar } from './agent-avatar.mjs';
 import { normalizeEmail } from './friends-account.mjs';
 
 export const agentCardActions = {
-  'card-create': ['clientId', 'localAgentId', 'name', 'description', 'audience', 'recipient', 'shareDuration', 'requireApproval', 'profile', 'mobileSource'],
+  'card-create': ['clientId', 'localAgentId', 'name', 'description', 'audience', 'recipient', 'shareDuration', 'requireApproval', 'profile', 'onboarding', 'mobileSource'],
   'card-list': ['management'], 'card-inbox': [], 'card-revoke': ['cardId', 'localAgentId', 'mobileSource'],
   'card-renew': ['cardId', 'localAgentId', 'expectedExpiresAt', 'shareDuration', 'clientId', 'mobileSource'],
   'card-owned-shares': ['actorCode', 'before'],
@@ -89,6 +89,32 @@ function emailHint(email) {
   return `${address[0]}•••@${domain[0]}•••.${domain.split('.').at(-1)}`;
 }
 
+function onboardingSnapshot(value) {
+  if (value === undefined) return null;
+  if (!value || typeof value !== 'object' || Array.isArray(value) ||
+      Object.keys(value).some(key => !['welcome', 'starters', 'motion'].includes(key))) throw invalid();
+  const snapshot = {};
+  if (value.welcome !== undefined) {
+    const welcome = field(value.welcome, 200, true);
+    if (welcome) snapshot.welcome = welcome;
+  }
+  if (value.starters !== undefined) {
+    if (!Array.isArray(value.starters) || value.starters.length > 3) throw invalid();
+    const starters = value.starters.map(text => field(text, 160));
+    if (new Set(starters).size !== starters.length) throw invalid();
+    if (starters.length) snapshot.starters = starters;
+  }
+  if (value.motion !== undefined) {
+    const choices = { entrance: ['fade', 'rise'], avatar: ['float', 'pulse'], cue: ['glow'] };
+    const motion = value.motion;
+    if (!motion || typeof motion !== 'object' || Array.isArray(motion) ||
+        Object.keys(motion).some(key => !Object.hasOwn(choices, key) || !choices[key].includes(motion[key]))) throw invalid();
+    const ordered = Object.entries(choices).filter(([key]) => Object.hasOwn(motion, key)).map(([key]) => [key, motion[key]]);
+    if (ordered.length) snapshot.motion = Object.fromEntries(ordered);
+  }
+  return Object.keys(snapshot).length ? JSON.stringify(snapshot) : null;
+}
+
 function profileSnapshot(value) {
   if (value === undefined) return null;
   const keys = ['harness', 'color', 'icon', 'avatar', 'model'];
@@ -132,7 +158,8 @@ export class AgentCardSharing {
         device TEXT NOT NULL, local_agent_id TEXT NOT NULL, name TEXT NOT NULL, description TEXT NOT NULL,
         audience TEXT NOT NULL, recipient TEXT NOT NULL, client_id TEXT NOT NULL, created_at INTEGER NOT NULL,
         revoked INTEGER NOT NULL DEFAULT 0, share_open_until INTEGER,
-        require_owner_approval INTEGER NOT NULL DEFAULT 0 CHECK(require_owner_approval IN (0,1)), UNIQUE(owner,device,client_id)
+        require_owner_approval INTEGER NOT NULL DEFAULT 0 CHECK(require_owner_approval IN (0,1)),
+        onboarding TEXT, UNIQUE(owner,device,client_id)
       );
       CREATE TABLE IF NOT EXISTS agent_card_profiles (
         card_id TEXT PRIMARY KEY REFERENCES agent_cards(id) ON DELETE CASCADE, snapshot TEXT NOT NULL
@@ -193,6 +220,7 @@ export class AgentCardSharing {
     if (!cardColumns.has('require_owner_approval')) {
       this.db.exec('ALTER TABLE agent_cards ADD COLUMN require_owner_approval INTEGER NOT NULL DEFAULT 0 CHECK(require_owner_approval IN (0,1))');
     }
+    if (!cardColumns.has('onboarding')) this.db.exec('ALTER TABLE agent_cards ADD COLUMN onboarding TEXT');
     const messageColumns = new Set(this.db.prepare('PRAGMA table_info(agent_card_messages)').all().map(column => column.name));
     for (const [column, type] of [['approval_status', 'TEXT'], ['approval_at', 'INTEGER'],
       ['approval_expires_at', 'INTEGER'], ['approval_choice', 'TEXT'], ['approval_share_expires_at', 'INTEGER'], ['web_excerpt_hash', 'TEXT']]) {
@@ -380,7 +408,8 @@ export class AgentCardSharing {
     return { name: card.name, description: card.description, audience: card.audience, ownerName: this.directory.person(card.owner)?.name,
       ...(card.share_open_until != null && { expiresAt: card.share_open_until }),
       ...(card.require_owner_approval && { requiresApproval: true }),
-      ...(snapshot && { profile: JSON.parse(snapshot) }) };
+      ...(snapshot && { profile: JSON.parse(snapshot) }),
+      ...(eligible && card.onboarding && { onboarding: JSON.parse(card.onboarding) }) };
   }
 
   ownerCard(card, origin) {
@@ -388,6 +417,7 @@ export class AgentCardSharing {
     return { id: card.id, localAgentId: card.local_agent_id, name: card.name, description: card.description,
       audience: card.audience, ...(card.audience === 'friend' && { recipient: card.recipient }),
       clientId: card.client_id, token, url: `${origin}/friends#card=${token}`, createdAt: card.created_at,
+      ...(card.onboarding && { onboarding: JSON.parse(card.onboarding) }),
       ...(card.require_owner_approval && { requiresApproval: true }),
       ...(card.share_open_until != null && { expiresAt: card.share_open_until, expired: this.shareExpired(card) }) };
   }
@@ -498,6 +528,7 @@ export class AgentCardSharing {
         id: this.accounts.mac('received-agent', card.owner, card.device, card.local_agent_id),
         name: card.name, description: card.description,
         ...(card.snapshot && { profile: JSON.parse(card.snapshot) }),
+        ...(card.onboarding && { onboarding: JSON.parse(card.onboarding) }),
       },
       audience: card.audience, status, createdAt: card.created_at,
       ...(card.require_owner_approval && { requiresApproval: true }),
@@ -728,6 +759,7 @@ export class AgentCardSharing {
     const name = field(input.name, 80);
     const description = field(input.description ?? '', 400, true);
     const snapshot = profileSnapshot(input.profile);
+    const onboarding = onboardingSnapshot(input.onboarding);
     if (input.shareDuration !== undefined && (typeof input.shareDuration !== 'string' || !Object.hasOwn(shareDurations, input.shareDuration))) throw invalid();
     const duration = input.shareDuration === undefined ? null : shareDurations[input.shareDuration];
     const { audience } = input;
@@ -761,7 +793,7 @@ export class AgentCardSharing {
         const originalDeadline = first ?? old.share_open_until;
         if (old.local_agent_id !== localAgentId || old.name !== name || old.description !== description ||
             old.audience !== audience || old.recipient !== recipient || old.require_owner_approval !== requireApproval || this.profile(old.id) !== snapshot ||
-            (originalDeadline == null ? null : originalDeadline - old.created_at) !== duration) throw stale();
+            old.onboarding !== onboarding || (originalDeadline == null ? null : originalDeadline - old.created_at) !== duration) throw stale();
         if (old.revoked) throw revokedShare();
         return { ...old, share_open_until: originalDeadline };
       }
@@ -771,10 +803,10 @@ export class AgentCardSharing {
       if (count.n >= 24) throw limited();
       const created = { id: randomUUID(), owner: session.code, device: session.device, local_agent_id: localAgentId,
         name, description, audience, recipient, client_id: clientId, created_at: now, share_open_until: duration == null ? null : now + duration,
-        require_owner_approval: requireApproval };
-      this.db.prepare(`INSERT INTO agent_cards(id,token_hash,owner,device,local_agent_id,name,description,audience,recipient,client_id,created_at,share_open_until,require_owner_approval,recipient_hint)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(created.id, digest(this.token(created)), created.owner, created.device,
-        localAgentId, name, description, audience, recipient, clientId, created.created_at, created.share_open_until, requireApproval, recipientHint);
+        require_owner_approval: requireApproval, onboarding };
+      this.db.prepare(`INSERT INTO agent_cards(id,token_hash,owner,device,local_agent_id,name,description,audience,recipient,client_id,created_at,share_open_until,require_owner_approval,recipient_hint,onboarding)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(created.id, digest(this.token(created)), created.owner, created.device,
+        localAgentId, name, description, audience, recipient, clientId, created.created_at, created.share_open_until, requireApproval, recipientHint, onboarding);
       if (snapshot) this.db.prepare('INSERT INTO agent_card_profiles VALUES (?,?)').run(created.id, snapshot);
       this.bumpInvitation(created);
       return created;
