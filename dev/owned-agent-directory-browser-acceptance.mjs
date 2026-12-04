@@ -585,7 +585,7 @@ try {
   await expect(sourceRow.getByTestId('web-owned-source-confirm')).toBeVisible();
   await page.screenshot({ path: join(AGENTROOM_EVIDENCE_DIR, 'owned-workspace-retirement-390.png') });
   await sourceRow.getByTestId('web-owned-source-remove-confirm').click();
-  await expect(catalog).toContainText('当前账号没有已发布的工作区', { timeout: 15_000 });
+  await expect(catalog).toContainText('这个账号还没有可用的工作区', { timeout: 15_000 });
   await expect(sourceRow).toHaveCount(0);
   await openTab.bringToFront();
   await expect(openChat).toContainText('这个工作区或 Agent 当前不可用');

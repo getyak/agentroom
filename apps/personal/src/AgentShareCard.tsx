@@ -287,7 +287,7 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
   });
 
   const transmit = (attempt: DraftAttempt) => {
-    if (!view || action.current || view.busy || view.access === "pending" || view.access === "denied" ||
+    if (!view || action.current || view.access === "pending" || view.access === "denied" ||
         attempt !== pending.current || attempt.conversationId !== view.conversation.id) return;
     void run(async signal => {
       const { conversationId, text, clientId } = attempt;
@@ -402,7 +402,7 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
           <p className="im-pending-chat-text">{outgoing.text}</p>
           <p className="im-message-notice" role="status">{busy ? "发送中…" : "发送尚未确认"}</p>
           {!busy && !locked && <>
-            <button className="im-text-button" type="button" onClick={() => transmit(outgoing)}>重试发送</button>
+            <button className="im-text-button" type="button" data-testid="agent-share-pending-retry" onClick={() => transmit(outgoing)}>重试发送</button>
             <button className="im-text-button" type="button" onClick={() => {
               if (saveChatSend(cardSendScope(outgoing.conversationId), undefined)) { pending.current = null; setOutgoing(null); }
             }}>移除待发送消息</button>
