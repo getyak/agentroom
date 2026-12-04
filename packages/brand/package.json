@@ -2,7 +2,7 @@
   "name": "@agentstudio/brand",
   "version": "0.1.0",
   "private": true,
-  "description": "Official logos and icons of the services AgentRoom connects to, used to identify them in the UI.",
+  "description": "Official logos and icons of the services Pile In connects to, used to identify them in the UI.",
   "exports": {
     "./assets/*": "./assets/*"
   }

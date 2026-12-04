@@ -4,7 +4,7 @@
   --composer-muted: var(--im-muted, var(--web-muted, #5d6b77));
   --composer-line: var(--im-line, var(--web-line, #e3e8ec));
   --composer-accent: var(--im-blue, var(--web-accent, #35627b));
-  --composer-send: var(--im-outgoing, var(--web-accent, #294f68));
+  --composer-send: var(--im-outgoing, var(--web-filled, var(--web-accent, #294f68)));
   --composer-hover: color-mix(in srgb, var(--composer-accent) 9%, transparent);
   position: relative;
   display: grid;

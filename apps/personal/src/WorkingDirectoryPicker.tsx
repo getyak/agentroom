@@ -24,7 +24,7 @@ export function isOwnerDirectChat(thread: Thread | null | undefined) {
 }
 
 const loading: DirectoryState = { status: "loading" };
-const managedDirectory = "AgentRoom 管理的目录";
+const managedDirectory = "Pile In 管理的目录";
 
 export function useWorkingDirectory(path: string | undefined, executionBinding: string | undefined, onSelectionSettled?: () => void) {
   const [result, setResult] = useState<{ path: string; binding?: string; state: DirectoryState }>();
@@ -96,7 +96,7 @@ export function WorkingDirectoryPicker({ directory, thread, disabled }: {
   const unavailable = state.status === "error";
   const busy = state.status === "loading" || state.status === "saving";
   const label = thread ? "工作目录" : "默认工作目录";
-  const value = state.status === "loading" ? "读取中" : state.status === "saving" ? "更新中" : unavailable ? "待确认" : project?.name ?? (thread ? "AgentRoom 管理" : managedDirectory);
+  const value = state.status === "loading" ? "读取中" : state.status === "saving" ? "更新中" : unavailable ? "待确认" : project?.name ?? (thread ? "Pile In 管理" : managedDirectory);
   const id = thread ? "im-chat-working-directory" : "im-agent-working-directory";
   const select = async (action: DirectoryAction) => {
     if (await perform(action)) setOpen(false);

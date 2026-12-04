@@ -1,9 +1,9 @@
 .profile-card-surface {
-  --profile-paper: var(--im-paper, #fff);
-  --profile-ink: var(--im-ink, #23352e);
-  --profile-muted: var(--im-muted, #53665c);
-  --profile-line: var(--im-line, #dce6dd);
-  --profile-accent: var(--im-blue, #28634f);
+  --profile-paper: var(--im-paper, var(--pile-paper, #fffdf9));
+  --profile-ink: var(--im-ink, var(--pile-ink, #24243a));
+  --profile-muted: var(--im-muted, var(--pile-muted, #5d6076));
+  --profile-line: var(--im-line, var(--pile-line, #e7e1d8));
+  --profile-accent: var(--im-blue, var(--pile-blue, #3b44ec));
   --profile-tint: color-mix(in srgb, var(--profile-accent) 6%, var(--profile-paper));
   --profile-gutter: clamp(15px, 3.5vw, 24px);
 }

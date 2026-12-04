@@ -26,7 +26,7 @@ export async function artifactFileAction(action: ArtifactFileAction, options: {
   if (result.status !== 200) throw new Error('所选版本无法读取');
   const files = (result.body as { files: { path: string; text: string; sha256: string }[] }).files;
   for (const file of files) if (!file.path || file.path.includes('\\') || file.path.includes(':') || file.path.includes('\0') || file.path.split('/').some(part => !part || ['.', '..', '.git', 'node_modules'].includes(part)) || createHash('sha256').update(file.text).digest('hex') !== file.sha256) throw new Error('导出文件校验失败');
-  const root = join(destination, `AgentRoom-${action.artifactId}-${randomUUID().slice(0, 8)}`); mkdirSync(root, { mode: 0o700 });
+  const root = join(destination, `Pile-In-${action.artifactId}-${randomUUID().slice(0, 8)}`); mkdirSync(root, { mode: 0o700 });
   for (const file of files) {
     const filename = join(root, file.path); mkdirSync(dirname(filename), { recursive: true, mode: 0o700 });
     const fd = openSync(filename, 'wx', 0o600); try { writeFileSync(fd, file.text); fsyncSync(fd); } finally { closeSync(fd); }

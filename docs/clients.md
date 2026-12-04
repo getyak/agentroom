@@ -701,6 +701,8 @@ Connections → 本机助手（`personal-local-runtime-heading`，已知系统�
 
 ## Kit setup and shared groups (GET-547)
 
+The first-launch card uses the Pile In table illustration and shows the backend that Kit will use. Decorative entrances honor reduced motion. The composer and ordinary timeline keep their existing selectors and behavior.
+
 Kit's inline card adds `workspace-guide-setup`; `roomie-open` opens that same direct conversation and expands `roo-settings`. Chat uses `im-message-input` / `im-send` and the ordinary timeline. Inline configuration retains `roomie-chat`, `roomie-resources`, `roomie-project-choose`, `roomie-link-add`, `roomie-role-card`, `roomie-add-role`, `roomie-group-card`, `roomie-create-group`, `roomie-apply-project`, `roomie-monitor`, `roomie-cancel` and `roomie-reconcile`; `roomie-prepare` explicitly starts suggestions, while `roomie-backend` / `roomie-save-backend` update the actual Kit chat backend/configuration. The former `roomie-input` / `roomie-send` composer is retired. Reload/reopen retains messages, jobs, drafts and explicit adoptions; old setup drafts transfer only into an empty ordinary draft.
 
 `im-group-editor` with no selection shows `im-pair-hint`; one selection opens/reuses a DM and `im-group-selection-hint` describes the next action. With two or more selected contacts it exposes the group name and automatic member collage. Historical groups can be reduced below three without replacing their IDs. Human `im-avatar` images use bundled fictional portraits (`data-avatar-source="person"`), including the owner and guest identities. Embedded tiles retain GET-546's `im-group-member-avatar` contract and contain no presence/activity ornaments.
@@ -862,3 +864,7 @@ Mac 和 Web 的好友私信和群聊在还有更早消息时显示 `friends-olde
 ### 发送和同步
 
 按下发送后，当前客户端先接受消息并清空输入框。文字会先以待发消息出现在时间线，后台继续同步好友服务、加密会话或来源工作区。存有下一条草稿时，上一条回执保留新草稿。Friends 私信和群聊按会话排队，以 `friends-pending-message` 显示待发内容。照片与说明一同移动到待发消息，预览为 `friends-pending-image`。通过 `friends-pending-retry` 重试时沿用原请求 ID。尚未确认的发送会保留相应的状态和恢复入口。配对运行器通过 `runner-pending-message` 显示本地消息，回执到达后保留此时正在编辑的新草稿。
+
+## Marketing Mac installation guide
+
+`marketing-install-open` and `marketing-mac-install` open `marketing-install` from the header and the download section. The steps `marketing-install-zip`, `marketing-install-move` and `marketing-install-kit` correspond to downloading the ZIP, moving the app into Applications, and opening it. `marketing-install-releases` opens the project's Releases. With JavaScript disabled, the header scrolls to the download section, where the Mac link opens Releases directly.

@@ -1,12 +1,14 @@
-/* A quiet room for people and agents: portraits carry identity, text carries the reply. */
+@import "./pile-in-theme.css";
+
+/* Portraits carry identity, and text carries the reply. */
 .im-app {
-  --im-blue: #3b44ec; --im-blue-soft: #e9e7ff; --im-bg: #fff;
-  --im-paper: #fff; --im-ink: #24243a; --im-muted: #5d6076; --im-line: #e7e3df;
-  --im-outgoing: #383fcb; --im-hover: rgb(59 68 236 / 6%);
-  --im-incoming: #f3f1eb; --im-sidebar: #f7f5eb;
-  --im-well: rgb(45 70 90 / 5%); --im-selection: #fff;
+  --im-blue: var(--pile-blue); --im-blue-soft: var(--pile-lilac); --im-bg: var(--pile-canvas);
+  --im-paper: var(--pile-paper); --im-ink: var(--pile-ink); --im-muted: var(--pile-muted); --im-line: var(--pile-line);
+  --im-outgoing: var(--pile-fill); --im-hover: color-mix(in srgb, var(--im-blue) 7%, transparent);
+  --im-incoming: var(--pile-incoming); --im-sidebar: var(--pile-sidebar);
+  --im-well: color-mix(in srgb, var(--im-ink) 5%, transparent); --im-selection: var(--im-blue-soft);
   --im-row-shadow: 0 1px 3px rgb(25 30 43 / 6%), inset 0 0 0 1px rgb(25 30 43 / 3%);
-  --attention: #86580b; --attention-soft: #fff0d6; --porch: #f2a93b; --danger: #b14135;
+  --attention: #86580b; --attention-soft: #fff0d6; --porch: #f2a93b; --danger: var(--pile-danger);
   --glass: var(--im-sidebar); --glass-strong: var(--im-paper);
   --accent: var(--im-blue); --accent-soft: var(--im-blue-soft); --ink: var(--im-ink); --secondary: var(--im-muted); --quiet: var(--im-muted);
   --paper: var(--im-paper); --canvas: var(--im-bg); --line: var(--im-line); --font-display: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
@@ -47,7 +49,23 @@
 .im-list-scroll { overflow: auto; flex: 1; min-height: 0; padding: 5px 10px 12px; }
 .im-chat-row { width: 100%; display: flex; align-items: center; gap: 12px; text-align: left; padding: 12px 12px; border-radius: 9px; min-height: 76px; }
 .im-chat-row:hover { background: var(--im-hover); }
-.im-chat-row.selected { background: var(--im-selection); box-shadow: inset 0 0 0 1px var(--im-line), 0 2px 6px rgb(30 50 70 / 3%); }
+.im-chat-row.selected {
+  position: relative;
+  background: var(--im-selection);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--im-blue) 14%, var(--im-line));
+}
+.im-chat-row.selected::before {
+  content: "";
+  position: absolute;
+  inset-block-start: calc(50% - 8px);
+  inset-inline-start: 0;
+  width: 3px;
+  height: 16px;
+  border-radius: 0 3px 3px 0;
+  background: var(--im-blue);
+  animation: im-seat-selected 180ms ease-out;
+}
+@keyframes im-seat-selected { from { opacity: .35; transform: scaleY(.5); } }
 .im-color.blue { background: #62a6dc; }
 .im-color.violet { background: #9a88cf; }
 .im-color.teal { background: #55b3ac; }
@@ -319,13 +337,9 @@
 .im-native .im-header { min-height: 86px; }
 @media (prefers-color-scheme: dark) {
   .im-app {
-    color-scheme: dark;
-    --im-paper: #262637; --im-bg: #1c1c2a; --im-ink: #f0eff8; --im-muted: #b0afc6;
-    --im-line: #3e3d53; --im-blue: #b9b9ff; --im-blue-soft: #353459; --im-outgoing: #4245ac;
-    --im-incoming: #33324a; --im-sidebar: #232332;
-    --im-hover: rgb(255 255 255 / 6%); --im-well: rgb(0 0 0 / 15%); --im-selection: #35363e;
+    --im-well: rgb(0 0 0 / 15%);
     --im-row-shadow: 0 1px 3px #0002, inset 0 0 0 1px #ffffff08;
-    --attention: #f0c98b; --attention-soft: #3a3022; --danger: #ffaba0;
+    --attention: #f0c98b; --attention-soft: #3a3022;
   }
   .im-app .im-nav-item b { border-color: var(--im-sidebar); color: #32240d; }
   .im-app .im-welcome-symbol { color: var(--im-blue); }
@@ -388,6 +402,8 @@
 .im-message.outgoing .im-bubble-stack { justify-items: end; }
 .im-bubble-stack > .im-bubble { width: fit-content; max-width: 100%; }
 .im-bubble { background: var(--im-incoming); padding: 10px 16px; border-radius: 18px; box-shadow: none; }
+.im-message:not(.outgoing) .im-bubble { border-end-start-radius: 7px; }
+.im-message.outgoing .im-bubble { border-end-end-radius: 7px; }
 /* A conversation rhythm inside the existing bubbles, rather than document spacing. */
 .im-bubble .prose { font-size: 15px; line-height: 1.7; letter-spacing: 0; }
 .im-bubble .prose :where(p, h1, h2, h3, h4, h5, h6, ul, ol, blockquote, hr, .code-block, .table-block) { margin-block: 0; }
