@@ -233,10 +233,13 @@ async (page, until) => {
       !document.querySelector("[data-testid=im-send]").disabled,
   );
   verify(
-    (await testId("personal-composer-input").inputValue()).includes(
-      "重试不能重复",
-    ),
-    "lost response keeps the original draft",
+    (await testId("personal-composer-input").inputValue()) === "",
+    "sending clears the composer even when the response is lost",
+  );
+  const pendingMessage = testId("im-message").filter({ has: testId("im-pending-chat-send") });
+  verify(
+    (await pendingMessage.textContent()).includes("重试不能重复"),
+    "lost response keeps the original text in the pending timeline row",
   );
   await page.unroute(`${base}/api/threads`);
   await testId("personal-composer-send").click();
