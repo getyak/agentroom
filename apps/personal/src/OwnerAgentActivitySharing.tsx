@@ -50,7 +50,7 @@ export function OwnerAgentActivitySharing({ activity, agent, friendName, busy, o
   const priority = (item: typeof friends[number]) => item.grants.some(canRevoke) ? 2 : Number(item.shared);
   friends.sort((a, b) => priority(b) - priority(a));
 
-  return <>
+  return <div>
     <p className="owner-activity-mutation-status" role="status" data-testid="owner-agent-activity-mutation-status">
       {revocation && "授权已撤销，记录已移入历史授权。"}
     </p>
@@ -109,5 +109,5 @@ export function OwnerAgentActivitySharing({ activity, agent, friendName, busy, o
         </li>;
       })}
     </ul>
-  </>;
+  </div>;
 }

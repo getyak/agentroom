@@ -153,8 +153,8 @@
 .owner-activity-chevron { color: var(--im-muted); }
 .owner-activity-row:hover .owner-activity-chevron { color: var(--im-blue); }
 
-.owner-activity-content .owner-activity-mutation-status { margin-block: -18px 0; color: var(--im-blue); font-size: 13px; }
-.owner-activity-mutation-status:not(:empty) { padding-top: 12px; }
+.owner-activity-mutation-status { color: var(--im-blue); font-size: 13px; }
+.owner-activity-content .owner-activity-mutation-status:not(:empty) { margin: 0 8px 8px; }
 .owner-activity-friends { margin-top: -5px; }
 .owner-activity-state { gap: 5px; color: var(--im-muted); font-size: 12px; }
 .owner-activity-person .owner-activity-state.available { color: var(--im-blue); }
