@@ -595,6 +595,7 @@ private struct RoomChatList: View {
             RoomChatRow(chat: chat, store: store, pinned: preference?.pinned == true, muted: preference?.muted == true)
         }
         .roomDirectoryListRow()
+        .accessibilityValue(chat.directoryPresence?.label ?? "")
         .accessibilityIdentifier("room-chat-\(chat.id)")
         .roomRowActions(chatActions(chat))
     }
@@ -946,6 +947,7 @@ private struct RoomAgentList: View {
                 }
             }
             .roomDirectoryListRow()
+            .accessibilityValue(presence?.label ?? "")
             .accessibilityIdentifier("room-agent-\(agent.id)")
             .roomRowActions(agentActions(agent))
         }
@@ -1451,7 +1453,7 @@ private struct RoomFriendsList: View {
                     }
                     .listSectionSeparator(.hidden)
                 }
-                RoomReceivedAgentListControls(store: store)
+                RoomReceivedAgentListControls(store: store, separatorVisibility: .hidden)
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)

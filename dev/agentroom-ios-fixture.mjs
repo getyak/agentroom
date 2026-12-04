@@ -246,9 +246,10 @@ let loseNextShareReply = false;
 let withheldShareId;
 let loseNextRenewalReply = false;
 let renewalReplayStatus;
+let sourceUnavailable = false;
 sourceGateway = createServer((request, response) => {
   const upstreamPort = workspace?.mobileCompanion.address()?.port;
-  if (!upstreamPort) return responseJSON(response, {}, 503);
+  if (!upstreamPort || sourceUnavailable) return responseJSON(response, {}, 503);
   const threadPath = '/api/mobile/v1/threads/' + activityThreadId;
   const get = request.method === 'GET';
   const runPrefix = threadPath + '/runs/';
@@ -454,6 +455,10 @@ control = createServer(async (request, response) => {
     if (command === 'pairing-prompt') {
       if (!pendingPairingPrompt || pendingPairingPrompt.expiresAt <= Date.now()) return responseJSON(response, {}, 404);
       return responseJSON(response, { code: pendingPairingPrompt.code });
+    }
+    if (command === 'disconnect-source') {
+      sourceUnavailable = true;
+      return responseJSON(response, { ok: true });
     }
     if (command === 'hold-account-state' && !accountStateGate) {
       advertiseSignInProviders = true;

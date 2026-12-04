@@ -394,6 +394,7 @@ struct RoomContactPreferencesEditor: View {
 
 struct RoomReceivedAgentListControls: View {
     let store: RoomStore
+    var separatorVisibility: Visibility = .automatic
 
     var body: some View {
         if let error = store.receivedAgentInvitationError {
@@ -405,11 +406,13 @@ struct RoomReceivedAgentListControls: View {
                     .accessibilityIdentifier("room-received-agent-retry")
             }
             .listRowBackground(Color.clear)
+            .listRowSeparator(separatorVisibility)
         }
         if store.receivedAgentInvitationCursor != nil {
             Button("Load more Agent invitations") { Task { await store.refreshReceivedAgents(more: true) } }
                 .disabled(store.receivedAgentInvitationLoad != nil)
                 .listRowBackground(Color.clear)
+                .listRowSeparator(separatorVisibility)
                 .accessibilityIdentifier("room-received-agent-more")
         }
     }

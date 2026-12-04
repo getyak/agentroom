@@ -4303,8 +4303,11 @@ final class RoomStore {
             guard !paired.contains(published.id) || relay != nil else { continue }
             for agent in published.agents {
                 let id = published.id + "/" + agent.id
+                let connectionStatus = published.connectionStatus
+                let status = connectionStatus == "online" && !agent.status.isEmpty && agent.status != "ready"
+                    ? agent.status : connectionStatus
                 let row = RoomAgent(id: id, name: agent.name, summary: agent.description, source: published.name,
-                                    status: published.connectionStatus, workspaceToPair: relay == nil ? pairingOrigin : nil,
+                                    status: status, workspaceToPair: relay == nil ? pairingOrigin : nil,
                                     discoveredWithoutConnection: relay == nil && pairingOrigin == nil,
                                     accountWorkspaceOnline: relay?.online, appearance: agent.appearance)
                 if listedAgents.insert(id).inserted {

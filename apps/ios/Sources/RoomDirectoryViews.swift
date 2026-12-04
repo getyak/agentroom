@@ -67,13 +67,14 @@ enum RoomDirectoryMetrics {
 }
 
 enum RoomDirectoryPresence: String {
-    case ready, online, offline
+    case ready, online, offline, disconnected
 
     var label: String {
         switch self {
         case .ready: String(localized: "Ready")
         case .online: String(localized: "Online")
         case .offline: String(localized: "Offline")
+        case .disconnected: String(localized: "Disconnected")
         }
     }
 }
@@ -86,7 +87,7 @@ private extension View {
                     .fill(RoomTheme.page)
                     .frame(width: 13, height: 13)
                     .overlay {
-                        if presence == .offline {
+                        if presence == .offline || presence == .disconnected {
                             Circle().strokeBorder(.secondary, lineWidth: 1.5).frame(width: 9, height: 9)
                         } else {
                             Circle().fill(RoomTheme.accent).frame(width: 9, height: 9)
@@ -112,7 +113,6 @@ struct RoomDirectoryRowLayout<Avatar: View, Details: View>: View {
         .frame(minHeight: 56)
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
-        .accessibilityValue(presence?.label ?? "")
     }
 }
 
