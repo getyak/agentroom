@@ -9,6 +9,7 @@ import { pairedRunnerAction, pairedRunnerSummary, readPairedRunnerCatalog, type 
 
 type Turn = {
   id: string;
+  outgoingClientId?: string;
   text: string;
   reply: string | null;
   status: "queued" | "running" | "cancelling" | "completed" | "failed" | "cancelled";
@@ -16,7 +17,7 @@ type Turn = {
 };
 type Chat = { runner: PairedRunner; turns: Turn[]; nextBefore: string | null; historyLoaded?: boolean };
 type Pair = { code: string; expiresAt: string };
-type PendingSend = { clientId: string; text: string };
+type PendingSend = { clientId: string; text: string; jobId?: string; detached?: true };
 type Draft = { text: string; pending: PendingSend | null };
 
 const failureReason: Record<string, string> = {
@@ -44,8 +45,13 @@ function storedDraft(account: string | undefined, runnerId: string): Draft {
     const value = JSON.parse(sessionStorage.getItem(draftKey(account, runnerId)) || "null");
     if (typeof value?.text !== "string" || value.text.length > 4000) return defaultDraft;
     const pending = value.pending;
-    return { text: value.text, pending: pending && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(pending.clientId) &&
-      pending.text === value.text.trim() && pending.text ? { clientId: pending.clientId, text: pending.text } : null };
+    if (!pending || typeof pending.clientId !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(pending.clientId) ||
+        typeof pending.text !== "string" || !pending.text.trim() || pending.text.length > 4000) {
+      return { text: value.text, pending: null };
+    }
+    return { text: pending.detached !== true && value.text.trim() === pending.text ? "" : value.text,
+      pending: { clientId: pending.clientId, text: pending.text, jobId: typeof pending.jobId === "string" ? pending.jobId : undefined, detached: true } };
+
   } catch { return defaultDraft; }
 }
 
@@ -82,6 +88,7 @@ function RunnerPanel({ initiallyExpanded = false, initiallySetupOpen = false, ac
   const [harness, setHarness] = useState<PairedRunner["harness"]>("codex");
   const [initialDraft] = useState(() => conversationId ? storedDraft(accountScope, conversationId) : defaultDraft);
   const [draft, setDraft] = useState(initialDraft.text);
+  const [pendingSend, setPendingSend] = useState(initialDraft.pending);
   const [sessionInvalid, setSessionInvalid] = useState(false);
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
@@ -97,6 +104,9 @@ function RunnerPanel({ initiallyExpanded = false, initiallySetupOpen = false, ac
   const headId = chat?.turns[0]?.id;
   const tailId = chat?.turns.at(-1)?.id;
   const tailStatus = chat?.turns.at(-1)?.status;
+  const committed = pendingSend && chat?.turns.some(turn =>
+    turn.id === pendingSend.jobId || turn.outgoingClientId === pendingSend.clientId);
+  const outgoing = committed ? null : pendingSend;
 
   useLayoutEffect(() => {
     if (messages.current && loadingScroll.current) {
@@ -106,7 +116,7 @@ function RunnerPanel({ initiallyExpanded = false, initiallySetupOpen = false, ac
       return;
     }
     if (messages.current) messages.current.scrollTop = messages.current.scrollHeight;
-  }, [headId, tailId, tailStatus]);
+  }, [headId, tailId, tailStatus, outgoing?.clientId]);
 
   const sessionFailed = useCallback((error: unknown) => {
     if (!webSessionChanged(error)) return;
@@ -158,17 +168,33 @@ function RunnerPanel({ initiallyExpanded = false, initiallySetupOpen = false, ac
     finally { applying.current = false; setBusy(false); }
   }
 
-  function saveDraft(runnerId: string, text: string, pending: PendingSend | null) {
+  function saveDraft(runnerId: string, text: string, pending: PendingSend | null, requireSaved = false) {
     const value = { text, pending };
+    if (accountScope) {
+      try {
+        const key = draftKey(accountScope, runnerId);
+        if (text || pending) sessionStorage.setItem(key, JSON.stringify(value));
+        else sessionStorage.removeItem(key);
+      } catch {
+        if (requireSaved) return false;
+      }
+    }
     if (text || pending) drafts.current.set(runnerId, value);
     else drafts.current.delete(runnerId);
-    if (!accountScope) return;
-    try {
-      const key = draftKey(accountScope, runnerId);
-      if (text || pending) sessionStorage.setItem(key, JSON.stringify(value));
-      else sessionStorage.removeItem(key);
-    } catch { /* The current tab can still use the in-memory draft. */ }
+    return true;
   }
+
+  function selectPending(pending: PendingSend | null) {
+    awaiting.current = pending;
+    setPendingSend(pending);
+  }
+
+  useEffect(() => {
+    if (!busy && committed && chat && awaiting.current?.clientId === pendingSend?.clientId) {
+      saveDraft(chat.runner.id, draft, null);
+      selectPending(null);
+    }
+  });
 
   function open(runnerId: string) {
     if (onOpenConversation) {
@@ -178,7 +204,7 @@ function RunnerPanel({ initiallyExpanded = false, initiallySetupOpen = false, ac
     if (runnerId === selected) return;
     latest.current++;
     const saved = drafts.current.get(runnerId) || storedDraft(accountScope, runnerId);
-    awaiting.current = saved.pending;
+    selectPending(saved.pending);
     loadingScroll.current = null;
     setSelected(runnerId);
     setChat(undefined);
@@ -210,22 +236,28 @@ function RunnerPanel({ initiallyExpanded = false, initiallySetupOpen = false, ac
   }
 
   function send() {
-    if (!chat || !draft.trim() && !awaiting.current) return;
+    if (!chat || applying.current || sessionInvalid || committed || awaiting.current?.jobId) return;
     const runnerId = chat.runner.id;
-    const input = awaiting.current ||= { clientId: crypto.randomUUID(), text: draft.trim() };
-    saveDraft(runnerId, draft, input);
+    const input: PendingSend | null = awaiting.current ?? (draft.trim() ? {
+      clientId: crypto.randomUUID(), text: draft.trim(), detached: true,
+    } : null);
+    if (!input) return;
+    if (!awaiting.current) {
+      if (!saveDraft(runnerId, "", input, true)) {
+        setError("无法在此设备保存待发消息，草稿已保留。");
+        return;
+      }
+      selectPending(input);
+      setDraft("");
+    }
     void apply(async () => {
-      try {
-        await pairedRunnerAction(accountScope, "send", { runnerId, ...input });
-        awaiting.current = null;
-        setDraft("");
-        saveDraft(runnerId, "", null);
-      } catch (error) {
-        if (error instanceof RequestError && error.status >= 400 && error.status < 500 && !webSessionChanged(error)) {
-          awaiting.current = null;
-          saveDraft(runnerId, draft, null);
-        }
-        throw error;
+      const { jobId } = await pairedRunnerAction<{ jobId: string }>(accountScope, "send",
+        { runnerId, clientId: input.clientId, text: input.text });
+      const saved = accountScope ? storedDraft(accountScope, runnerId) : drafts.current.get(runnerId);
+      if (awaiting.current?.clientId === input.clientId && saved?.pending?.clientId === input.clientId) {
+        const confirmed = { ...input, jobId };
+        saveDraft(runnerId, saved.text, confirmed);
+        selectPending(confirmed);
       }
       await refresh(runnerId);
     });
@@ -331,7 +363,7 @@ function RunnerPanel({ initiallyExpanded = false, initiallySetupOpen = false, ac
             <button type="button" className="friends-button" disabled={busy} data-testid="runner-revoke"
               onClick={() => void apply(async () => {
                 await pairedRunnerAction(accountScope, "revoke", { runnerId: chat.runner.id });
-                awaiting.current = null;
+                selectPending(null);
                 setDraft("");
                 saveDraft(chat.runner.id, "", null);
                 setConfirm(false);
@@ -353,16 +385,24 @@ function RunnerPanel({ initiallyExpanded = false, initiallySetupOpen = false, ac
                 await refresh(chat.runner.id);
               })}>取消运行</button>}
           </div>)}
+          {outgoing && !chat.runner.revoked && <div className="friends-message mine" data-testid="runner-pending-message">
+            <span>{outgoing.text}</span>
+            <small role="status">{busy ? "发送中…" : outgoing.jobId ? "已发送，正在同步…" : "发送尚未确认"}</small>
+            {!busy && !outgoing.jobId && <button className="friends-text" type="button" onClick={() => {
+              saveDraft(chat.runner.id, draft, null);
+              selectPending(null);
+            }}>移除待发送消息</button>}
+          </div>}
         </div>
         {!chat.runner.revoked && <form className="friends-chat" onSubmit={event => { event.preventDefault(); send(); }}>
           <label className="friends-field">发给 {chat.runner.name}
-            <textarea rows={2} maxLength={4000} data-testid="runner-message" value={draft} readOnly={busy || Boolean(awaiting.current)}
-              onChange={event => { setDraft(event.target.value); saveDraft(chat.runner.id, event.target.value, null); }} />
+            <textarea rows={2} maxLength={4000} data-testid="runner-message" value={draft}
+              onChange={event => { setDraft(event.target.value); saveDraft(chat.runner.id, event.target.value, awaiting.current); }} />
           </label>
           <div className="friends-actions">
             <button type="submit" className="friends-button primary" data-testid="runner-send"
-              disabled={busy || (!awaiting.current && (waiting || !chat.runner.ready || !draft.trim()))}>
-              {awaiting.current ? "重试发送" : "发送"}
+              disabled={busy || Boolean(pendingSend?.jobId) || Boolean(committed) || (!pendingSend && (waiting || !chat.runner.ready || !draft.trim()))}>
+              {pendingSend && !pendingSend.jobId ? "重试发送" : "发送"}
             </button>
           </div>
         </form>}

@@ -2,6 +2,7 @@ import { AccountDraftConflict, useAccountConversationDraft, type AccountDraftDel
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowLeft, Bot, Forward } from "lucide-react";
 import { RequestError } from "./api";
+import { readChatSend, saveChatSend } from "./chat-outbox";
 import { ChatComposer } from "./ChatComposer";
 import { ChatSendButton } from "./ChatMessage";
 import { ComposerEmojiButton, submitComposerOnEnter } from "./ComposerEmojiButton";
@@ -19,7 +20,10 @@ import { WebAgentExcerpt, type WebExcerptSource } from "./WebAgentExcerpt";
 import { clearOwnedExcerptReceipt, readOwnedExcerptReceipt, writeOwnedExcerptReceipt,
   type OwnedExcerptReceipt } from "./owned-workspace-excerpt-receipts";
 
-type PendingSend = { receipt: OwnedSendReceipt; state: "checking" | "unknown"; expiredDuringLookup?: true };
+type PendingSend = { receipt: OwnedSendReceipt; text?: string; state: "checking" | "unknown"; expiredDuringLookup?: true };
+
+const ownedSendScope = ({ actorCode, sourceId, agentId, threadId, clientId }: OwnedSendReceipt) =>
+  JSON.stringify([actorCode, sourceId, agentId, threadId, clientId]);
 
 export function WebOwnedWorkspaceChat({ actorCode, sourceId, sourceName, agentId, initialThreadId, returnToInbox, excerptTargets, onClose, onSessionChanged, onConversationReady }: {
   actorCode: string;
@@ -43,8 +47,8 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, sourceName, agentId
   const submittedDraft = useRef<{ clientId: string; delivery: AccountDraftDelivery } | undefined>(undefined);
   const [pending, setPending] = useState<PendingSend | undefined>(() => {
     const scope = { actorCode, sourceId, agentId, threadId: initialThreadId };
-    const saved = desktop ? readDesktopOwnedSendReceipt(scope) : readOwnedSendReceipt(history.state, scope);
-    return saved ? { receipt: saved, state: ownedSendReceiptExpired(saved) ? "unknown" : "checking" } : undefined;
+    const saved = (desktop ? undefined : readOwnedSendReceipt(history.state, scope)) ?? readDesktopOwnedSendReceipt(scope);
+    return saved ? { receipt: saved, text: readChatSend(ownedSendScope(saved))?.text, state: ownedSendReceiptExpired(saved) ? "unknown" : "checking" } : undefined;
   });
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
@@ -81,8 +85,9 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, sourceName, agentId
   const clearPending = useCallback((confirmed = false) => {
     const previous = pendingRef.current;
     if (previous) {
-      if (desktop) clearDesktopOwnedSendReceipt(previous.receipt);
-      else clearOwnedSendReceipt(history, previous.receipt.clientId);
+      saveChatSend(ownedSendScope(previous.receipt), undefined);
+      clearDesktopOwnedSendReceipt(previous.receipt);
+      if (!desktop) clearOwnedSendReceipt(history, previous.receipt.clientId);
     }
     const submitted = submittedDraft.current;
     if (confirmed && previous) clearSent(submitted?.clientId === previous.receipt.clientId
@@ -123,13 +128,13 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, sourceName, agentId
         if (previous?.state === "checking") {
           const receipt = previous.receipt;
           if (ownedSendReceiptExpired(receipt)) {
-            updatePending({ receipt, state: "unknown" });
+            updatePending({ ...previous, state: "unknown" });
           } else {
             try {
               const state = await readOwnedWorkspaceSendReceipt(receipt, controller.signal);
               if (!current()) return;
               if (ownedSendReceiptExpired(receipt)) {
-                updatePending({ receipt, state: "unknown", expiredDuringLookup: true });
+                updatePending({ ...previous, state: "unknown", expiredDuringLookup: true });
                 setError("");
                 return;
               }
@@ -138,7 +143,7 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, sourceName, agentId
             } catch (failure) {
               if (!current()) return;
               if (!(failure instanceof RequestError) || ![400, 404].includes(failure.status)) throw failure;
-              updatePending({ receipt, state: "unknown" });
+              updatePending({ ...previous, state: "unknown" });
               setError("");
             }
           }
@@ -178,7 +183,7 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, sourceName, agentId
 
   useLayoutEffect(() => {
     if (timeline.current && stickToBottom.current) timeline.current.scrollTop = timeline.current.scrollHeight;
-  }, [thread?.messages.length, thread?.id]);
+  }, [pending?.receipt.clientId, thread?.messages.length, thread?.id]);
 
   async function send(event: FormEvent) {
     event.preventDefault();
@@ -187,13 +192,23 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, sourceName, agentId
     if (!thread || !signal || busy.current || pendingRef.current || !text) return;
     const delivery = draftSync.captureDelivery();
     const attempt = { actorCode, sourceId, agentId, threadId: thread.id, clientId: crypto.randomUUID(), recordedAt: Date.now(), draft: delivery.receipt };
+    if (!saveChatSend(ownedSendScope(attempt), { clientId: attempt.clientId, text, createdAt: new Date().toISOString() })) {
+      setError("无法在此设备保存待发消息，草稿已保留。");
+      return;
+    }
+    if (!storeDesktopOwnedSendReceipt(attempt)) {
+      saveChatSend(ownedSendScope(attempt), undefined);
+      setError("无法在此设备保存发送回执，草稿已保留。");
+      return;
+    }
+    stickToBottom.current = true;
     busy.current = true;
     mutation.current++;
     setSending(true);
     submittedDraft.current = { clientId: attempt.clientId, delivery };
-    if (desktop) storeDesktopOwnedSendReceipt(attempt);
-    else storeOwnedSendReceipt(history, attempt);
-    updatePending({ receipt: attempt, state: "checking" });
+    if (!desktop) storeOwnedSendReceipt(history, attempt);
+    updatePending({ receipt: attempt, text, state: "checking" });
+    clearSent(delivery);
     setError("");
     try {
       const result = await openOwnedWorkspaceThread(actorCode, sourceId, agentId,
@@ -215,8 +230,8 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, sourceName, agentId
   function startNewDraft() {
     if (pendingRef.current?.state !== "unknown" || busy.current) return;
     mutation.current++;
+    if (!pendingRef.current.text) setDraft("");
     clearPending();
-    setDraft("");
     setError("");
     setRetry(value => value + 1);
   }
@@ -268,6 +283,10 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, sourceName, agentId
               <Forward size={15} aria-hidden="true" />发送摘录
             </button>}
         </div>)}
+        {pending?.text && <div className="web-message web-user-message" data-testid="web-owned-chat-pending-message">
+          <RichText text={pending.text} />
+          <small role="status">{sending ? "发送中…" : "发送尚未确认"}</small>
+        </div>}
       </div>
     </div>
     <form className="web-composer" onSubmit={send}>
@@ -285,10 +304,10 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, sourceName, agentId
           <button className="web-button" type="button" onClick={startNewDraft} data-testid="web-owned-chat-new-draft">开始新草稿</button>
         </div>)}
       <AccountDraftConflict draft={draftSync} />
-      <ChatComposer tools={<ComposerEmojiButton input={composerInput} onChange={setDraft} disabled={Boolean(pending)} />}
+      <ChatComposer tools={<ComposerEmojiButton input={composerInput} onChange={setDraft} disabled={Boolean(pending && !pending.text)} />}
         send={<ChatSendButton testId="web-owned-chat-send" label="发送" sending={sending} disabled={sending || Boolean(pending) || !thread || !draft.trim()} />}>
-        <textarea ref={composerInput} aria-label="给工作区 Agent 发消息" rows={1} maxLength={10000} value={pending && !sending ? "" : draft}
-          onChange={event => setDraft(event.target.value)} onKeyDown={submitComposerOnEnter} readOnly={Boolean(pending)}
+        <textarea ref={composerInput} aria-label="给工作区 Agent 发消息" rows={1} maxLength={10000} value={pending && !pending.text ? "" : draft}
+          onChange={event => setDraft(event.target.value)} onKeyDown={submitComposerOnEnter} readOnly={Boolean(pending && !pending.text)}
           data-testid="web-owned-chat-input" placeholder="发送消息…" />
       </ChatComposer>
     </form>

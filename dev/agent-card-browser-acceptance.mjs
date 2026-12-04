@@ -156,6 +156,8 @@ try {
     await editor.fill(repeatedText);
     await sendDraft.click();
     await expect.poll(() => firstReceiptHeld).toBe(true);
+    await expect(editor).toHaveValue('');
+    await expect(editing.getByTestId('agent-share-pending-message')).toContainText(repeatedText);
     await editor.fill('替换为另一段文字');
     await editor.fill(repeatedText);
     releaseDraftReceipt.resolve();
@@ -191,9 +193,9 @@ try {
     await editor.fill(retryText);
     await sendDraft.click();
     await expect.poll(() => replayed.length).toBe(1);
-    await expect(editor).toHaveValue(retryText);
-    await expect(sendDraft).toBeEnabled();
-    await sendDraft.click();
+    await expect(editor).toHaveValue('');
+    await expect(editing.getByTestId('agent-share-pending-message')).toContainText(retryText);
+    await editing.getByTestId('agent-share-pending-retry').click();
     await expect(editing.getByTestId('agent-share-message-visitor').filter({ hasText: retryText })).toHaveCount(1);
     await expect(editor).toHaveValue('');
     assert.equal(replayed.length, 2);

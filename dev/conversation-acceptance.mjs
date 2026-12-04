@@ -44,7 +44,7 @@ try {
     page = await application.firstWindow();
     await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setBounds({ width: 1200, height: 780 }));
   } else {
-    server = await createPersonalServer({ dataDir: join(output, 'data'), port: 0, codexCommand: 'agentstudio-intentionally-missing-test-cli', staticDir: resolve('apps/personal/dist') });
+    server = await createPersonalServer({ dataDir: join(output, 'data'), port: 0, codexCommand: 'agentstudio-intentionally-missing-test-cli', staticDir: resolve(process.env.AGENTROOM_PERSONAL_STATIC_DIR || 'apps/personal/dist') });
     await server.listen();
     browser = await chromium.launch({ headless: true, ...(process.platform === 'darwin' ? { channel: 'chrome' } : {}) });
     page = await (await browser.newContext({ acceptDownloads: true, viewport: { width: 1320, height: 860 } })).newPage();
@@ -123,6 +123,8 @@ try {
     });
     await page.getByTestId('im-message-input').fill('合成迟到回包：创建一段新对话');
     await page.getByTestId('im-send').click(); await captured;
+    await expect(page.getByTestId('im-message-input')).toHaveValue('');
+    await expect(page.getByTestId('im-pending-chat-send')).toHaveText('发送中');
     await page.getByTestId(`im-chat-${created.id}`).click();
     await page.getByTestId('im-message-input').fill('先打开新会话后补写的草稿');
     release();

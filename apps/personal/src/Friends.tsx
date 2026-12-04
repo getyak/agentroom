@@ -1,4 +1,4 @@
-import { AccountDraftConflict, useAccountConversationDraft, type AccountDraftDelivery } from "./account-conversation-draft";
+import { AccountDraftConflict, useAccountConversationDraft } from "./account-conversation-draft";
 import type { ConversationRead, ConversationReadHead } from "./conversation-reading";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import { ArrowLeft, Check, ContactRound, Hand, ImagePlus, Link2, RefreshCw, UserPlus } from "lucide-react";
@@ -36,6 +36,9 @@ import type { ReceivedAgentPage } from "./received-agent-api";
 import type { OwnedThreadPage } from "./web-agent-api";
 import { FriendImageDraft, FriendMessageImage, prepareFriendImage } from "./FriendImage";
 import { FriendHistoryControl, useFriendHistory, type FriendHistoryPage } from "./FriendHistory";
+import { pendingChatRow, type ChatSend } from "./chat-outbox";
+import { useFriendSendQueue } from "./use-friend-send-queue";
+import { FriendPendingMessage } from "./FriendPendingMessage";
 import type { FriendImageDescriptor } from "./friend-image-contract";
 import "./friends.css";
 
@@ -97,7 +100,7 @@ export type FriendsState = {
   contactLabelsSet?: string[];
 };
 type Invite = { id: string; url: string; expiresAt: string };
-type FriendMessage = { id: string; from: string; text: string; createdAt: string; reactions?: FriendReaction[]; replyTo?: string; image?: FriendImageDescriptor };
+type FriendMessage = { id: string; outgoingClientId?: string; from: string; text: string; createdAt: string; reactions?: FriendReaction[]; replyTo?: string; image?: FriendImageDescriptor };
 type Candidate = { person: Person; socialProfile?: SocialProfile; relationship?: Relationship | null; self?: boolean; token?: string; managedMatrixId?: string; foundByEmail?: boolean };
 type Decision = "accept" | "decline" | "withdraw" | "remove";
 
@@ -209,6 +212,7 @@ function FriendChat({ profile, friend, friendshipAt, workspace, social, revision
   const [replyTarget, setReplyTarget] = useState<FriendReplyTarget | null>(null);
   const [image, setImage] = useState<string>();
   const [imageEligible, setImageEligible] = useState(false);
+  const [accessVerified, setAccessVerified] = useState(false);
   const [imageError, setImageError] = useState("");
   const [preparingImage, setPreparingImage] = useState(false);
   const actorCode = social || handoff || messageReplies ? profile.code : undefined;
@@ -218,7 +222,9 @@ function FriendChat({ profile, friend, friendshipAt, workspace, social, revision
   const imageUnavailable = Boolean(image && !canSendImage);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const pending = useRef<{ clientId: string; text: string; replyTo?: string; image?: string; draft: AccountDraftDelivery } | null>(null);
+  const outboxScope = JSON.stringify([profile.code, "direct", friend.code, handoff?.clientId ?? null]);
+  const outbox = useFriendSendQueue(outboxScope);
+  const { queued, current: pending, remove: removePending } = outbox;
   const sending = useRef(false);
   const handoffDelivered = useRef(false);
   const lockedDraft = Boolean(handoff?.clientId && !handoffDelivered.current);
@@ -230,9 +236,9 @@ function FriendChat({ profile, friend, friendshipAt, workspace, social, revision
   const generation = useRef(0);
   const follow = useRef(true);
   const clearAccess = useCallback(() => {
+    setAccessVerified(false);
     setImageEligible(false);
     setReplyTarget(null);
-    pending.current = null;
   }, []);
   const history = useFriendHistory<FriendMessage>(profile.code, { code: friend.code }, list, problem => {
     generation.current++;
@@ -242,6 +248,16 @@ function FriendChat({ profile, friend, friendshipAt, workspace, social, revision
   const { messages, latest, clear } = history;
   const byMessageId = useMemo(() => new Map(messages.map(message => [message.id, message])), [messages]);
   const last = messages.at(-1);
+  const head = queued[0];
+  const outgoing = queued.filter(send => pendingChatRow(messages, send));
+  useEffect(() => {
+    if (busy || !head || pendingChatRow(messages, head) || (handoff && !handoff.canSend())) return;
+    if (removePending(head.clientId) && handoff && head.clientId === handoff.clientId && !handoffDelivered.current) {
+      setDraft("");
+      handoffDelivered.current = true;
+      handoff.onDelivered?.();
+    }
+  }, [busy, handoff, head, messages, removePending, setDraft]);
   const visibleForReading = !contact?.hidden && !workspace?.covered;
   useFriendReadPosition(readPositions && visibleForReading ? profile.code : undefined, { code: friend.code }, last?.id, list, refreshCount);
 
@@ -252,7 +268,7 @@ function FriendChat({ profile, friend, friendshipAt, workspace, social, revision
 
   useEffect(() => {
     upload.current?.abort();
-    if (pending.current?.image) pending.current = null;
+
     setImage(undefined);
     setImageError("");
   }, [media?.relationshipVersion]);
@@ -260,8 +276,9 @@ function FriendChat({ profile, friend, friendshipAt, workspace, social, revision
   const refresh = useCallback(async () => {
     const version = ++generation.current;
     try {
-      const result = await act<FriendHistoryPage<FriendMessage> & { directImageEligible?: boolean }>("messages", { code: friend.code, ...(actorCode && { actorCode }) });
+      const result = await act<FriendHistoryPage<FriendMessage> & { directImageEligible?: boolean }>("messages", { code: friend.code, ...(actorCode && { actorCode }), ...(readPositions && { includeOutgoingReceipts: true }) });
       if (version === generation.current) {
+        setAccessVerified(true);
         latest(result); setImageEligible(result.directImageEligible === true); setError("");
         if (visibleForReading) onConversationReady?.(`direct/${friend.code}`);
       }
@@ -274,7 +291,7 @@ function FriendChat({ profile, friend, friendshipAt, workspace, social, revision
         setError(errorText(error));
       }
     }
-  }, [actorCode, clear, clearAccess, friend.code, latest, onConversationReady, visibleForReading]);
+  }, [actorCode, clear, clearAccess, friend.code, latest, onConversationReady, readPositions, visibleForReading]);
 
   useEffect(() => {
     void refresh();
@@ -284,7 +301,7 @@ function FriendChat({ profile, friend, friendshipAt, workspace, social, revision
 
   useEffect(() => {
     if (!contact?.hidden && list.current && follow.current) list.current.scrollTop = list.current.scrollHeight;
-  }, [contact?.hidden, last?.id]);
+  }, [contact?.hidden, last?.id, outgoing.at(-1)?.clientId]);
 
   const selectImage = async (file: File) => {
     if (preparingImage || busy || !canSendImage || !media?.isCurrent()) return;
@@ -298,25 +315,14 @@ function FriendChat({ profile, friend, friendshipAt, workspace, social, revision
     } finally { if (active.current) setPreparingImage(false); }
   };
 
-  const send = async (event: FormEvent) => {
-    event.preventDefault();
-    const text = draft.trim();
-    if ((!text && !image) || tooLong || sending.current || preparingImage || replyUnavailable || imageUnavailable) return;
-    if (handoff && !handoff.canSend()) {
-      setError("好友关系或账号已变化，请重新选择。");
+  const transmit = async (submission: ChatSend) => {
+    if (!accessVerified || sending.current || pending.current[0]?.clientId !== submission.clientId || !active.current || (handoff && !handoff.canSend())) return;
+    const { clientId, text, replyTo, image } = submission;
+    if (replyTo && !messageReplies || image && (!canSendImage || !media?.isCurrent() || submission.relationshipVersion !== media.relationshipVersion)) {
+      setError("当前无法发送这条消息，请检查联系人权限。");
       return;
     }
-    if (image && !media?.isCurrent()) return;
-    const handoffId = handoffDelivered.current ? undefined : handoff?.clientId;
-    if (handoffId && (text !== handoff?.text.trim() || replyTarget || image)) {
-      setError("请先核查这份草稿的发送回执。");
-      return;
-    }
-    const replyTo = messageReplies ? replyTarget?.id : undefined;
-    if (pending.current?.text !== text || pending.current.replyTo !== replyTo || pending.current.image !== image) {
-      pending.current = { text, clientId: handoffId ?? key(), replyTo, image, draft: draftSync.captureDelivery() };
-    }
-    const { clientId, draft: submittedDraft } = pending.current;
+    if (!outbox.markAttempted(submission)) { setError("无法更新待发送消息。"); return; }
     sending.current = true;
     setBusy(true);
     setError("");
@@ -333,35 +339,58 @@ function FriendChat({ profile, friend, friendshipAt, workspace, social, revision
         if (controller.signal.aborted || !media?.isCurrent()) return;
       } else {
         result = await act<{ message: FriendMessage }>("send", {
-          ...target, text, ...(actorCode && { actorCode }), ...(handoff && { expectedProfileCode: profile.code }),
+          ...target, text, ...(actorCode && { actorCode }),
+          ...((handoff || desktopBridge()) && { expectedProfileCode: profile.code }),
         });
       }
-      if (submittedDraft.receipt) draftSync.clearSent(submittedDraft);
+      if (pending.current[0]?.clientId !== submission.clientId) return;
+      removePending(clientId);
       if (!active.current || (handoff && !handoff.canSend())) return;
-      const { message } = result;
       generation.current++;
-      follow.current = true;
-      if (list.current) list.current.scrollTop = list.current.scrollHeight;
-      history.append(message);
-      if (!submittedDraft.receipt) draftSync.clearSent(submittedDraft);
-      setReplyTarget(current => current?.id === replyTo ? null : current);
-      if (image) setImage(undefined);
-      pending.current = null;
+      history.append(result.message);
       if (clientId === handoff?.clientId) {
+        setDraft("");
         handoffDelivered.current = true;
         handoff.onDelivered?.();
       }
       void refresh();
-    } catch (error) {
-      if (image) {
-        if (!upload.current?.signal.aborted && media?.isCurrent()) setImageError(errorText(error));
-      } else setError(errorText(error));
+    } catch (failure) {
+      if (active.current && pending.current[0]?.clientId === submission.clientId && !upload.current?.signal.aborted) setError(errorText(failure));
     } finally {
       upload.current = null;
       sending.current = false;
       if (active.current) setBusy(false);
     }
   };
+
+  const send = (event: FormEvent) => {
+    event.preventDefault();
+    const text = draft.trim();
+    if ((!text && !image) || tooLong || (handoff && pending.current.length > 0) || preparingImage || replyUnavailable || imageUnavailable) return;
+    if (handoff && !handoff.canSend()) {
+      setError("好友关系或账号已变化，请重新选择。");
+      return;
+    }
+    if (image && !media?.isCurrent()) return;
+    const handoffId = handoffDelivered.current ? undefined : handoff?.clientId;
+    if (handoffId && (text !== handoff?.text.trim() || replyTarget || image)) {
+      setError("请先核查这份草稿的发送回执。");
+      return;
+    }
+    const submission = { text, image, clientId: handoffId ?? key(), replyTo: messageReplies ? replyTarget?.id : undefined,
+      createdAt: new Date().toISOString(), ...(image && { relationshipVersion: media?.relationshipVersion }) };
+    if (!outbox.enqueue(submission)) {
+      setError("无法在此设备保存待发消息，草稿已保留。");
+      return;
+    }
+    follow.current = true;
+    draftSync.clearSent(draftSync.captureDelivery());
+    setReplyTarget(null);
+    setImage(undefined);
+  };
+  useEffect(() => {
+    if (accessVerified && head && !head.attempted && !busy && pendingChatRow(messages, head)) void transmit(head);
+  });
   const consumeAutomaticSend = handoff?.consumeAutomaticSend;
   useEffect(() => {
     if (consumeAutomaticSend?.()) composerForm.current?.requestSubmit();
@@ -423,7 +452,11 @@ function FriendChat({ profile, friend, friendshipAt, workspace, social, revision
         </div>
       </Fragment>)}
       {welcomeBefore === -1 && welcome}
-      {messages.length === 0 && !welcomeInView && <p className="friends-muted">还没有消息。</p>}
+      {messages.length === 0 && !welcomeInView && !outgoing.length && <p className="friends-muted">还没有消息。</p>}
+      {outgoing.map(item => <FriendPendingMessage key={item.clientId} send={item} sending={busy && item === head}
+        reply={item.replyTo ? byMessageId.get(item.replyTo) : undefined} jump={id => jumpToFriendMessage(list.current, id)}
+        retry={item === head ? () => void transmit(item) : undefined}
+        discard={() => { if (removePending(item.clientId)) setError(""); }} />)}
     </div>
     {error && <p role="alert" className="friends-error">{error}</p>}
     {imageError && <p role="alert" className="friends-error">{imageError}</p>}
@@ -454,9 +487,9 @@ function FriendChat({ profile, friend, friendshipAt, workspace, social, revision
         </label>}
         <ComposerEmojiButton input={composerInput} onChange={setDraft} disabled={lockedDraft} />
       </>} send={<ChatSendButton testId="friends-send" sending={busy}
-        disabled={busy || preparingImage || tooLong || replyUnavailable || imageUnavailable || (!image && !draft.trim())} />}>
+        disabled={Boolean(handoff && head) || preparingImage || tooLong || replyUnavailable || imageUnavailable || (!image && !draft.trim())} />}>
         <textarea ref={composerInput} aria-label="给好友的消息" onKeyDown={submitComposerOnEnter} data-testid="friends-message-input"
-          placeholder="发送消息…" rows={1} maxLength={4000} value={draft} onChange={event => setDraft(event.target.value)} readOnly={lockedDraft} />
+          placeholder="发送消息…" rows={1} maxLength={4000} value={lockedDraft && head ? "" : draft} onChange={event => setDraft(event.target.value)} readOnly={lockedDraft} />
       </ChatComposer>
     </form>
   </section>;

@@ -320,7 +320,7 @@ function Messenger() {
     directContact?.binding?.type === "local" ? `${directContact.id}/${directContact.binding.localAgentId}` : undefined);
   const workingProjectId = workingDirectory.state.status === "ready" ? workingDirectory.state.value.effectiveProject?.id ?? null : undefined;
   const workingDirectoryPending = !workingDirectory.canSend || Boolean(desktop?.chooseExecutionProject && ownerDirectChat && !directContact);
-  const pendingText = draft.pending?.localTextPreview === true ? localPendingText(thread, directContact, selected, draft.pending) : undefined;
+  const pendingText = draft.pending?.localTextPreview === true ? localPendingText(draft.pending) : undefined;
   const confirmedText = Boolean(pendingText && Array.isArray(thread?.localTextSendClientIds) &&
     thread.localTextSendClientIds.includes(pendingText.clientId));
   const visiblePendingText = confirmedText ? undefined : pendingText;
@@ -344,10 +344,14 @@ function Messenger() {
   useEffect(() => { write("listHidden", listHidden); }, [listHidden]);
   const focusControl = <button ref={focusToggle} className="im-icon im-focus-toggle" aria-label={listHidden ? "显示列表" : "收起列表，专注阅读"} title={`${listHidden ? "显示列表" : "收起列表"} (⌘\\)`} aria-expanded={!listHidden} aria-controls="im-list" data-testid="im-focus-toggle" onClick={toggleList}><PanelLeft size={19} /></button>;
 
-  const persistDraft = (id: string, value: Draft) => {
+  const persistDraft = (id: string, value: Draft, requireSaved = false) => {
+    if (!write(`draft.${id}`, value)) {
+      setDraftWarning(true);
+      if (requireSaved) return false;
+    }
     draftCache.set(id, value);
-    if (!write(`draft.${id}`, value)) setDraftWarning(true);
     if (currentId.current === id) { draftRef.current = value; setDraftState(value); }
+    return true;
   };
   const sourceChat = thread?.id === selected ? data?.threads.find(item => item.id === selected) : undefined;
   const sourceDraftKey = sourceChat?.conversationPreferenceReady && !draft.recoveryError && !(draft.pending && draft.text)
@@ -613,11 +617,11 @@ function Messenger() {
   useEffect(() => {
     const guide = data?.workspace?.guide;
     if (connected && guide && data.workspace?.onboardingCompleted === false && !currentId.current && screen === "chats" && !agentActivityOpen &&
-        !matrixRoomId && !matrixAgent && !roomieOpen && !new URL(location.href).searchParams.has("artifact")) {
+        !matrixRoomId && !matrixAgent && !friendsChat && !roomieOpen && !new URL(location.href).searchParams.has("artifact")) {
       openThread(guide.threadId, false);
       const url = new URL(location.href); url.searchParams.set("thread", guide.threadId); history.replaceState(null, "", url);
     }
-  }, [connected, data, openThread, screen, selected, roomieOpen, matrixRoomId, matrixAgent, agentActivityOpen]);
+  }, [connected, data, openThread, screen, selected, roomieOpen, matrixRoomId, matrixAgent, friendsChat, agentActivityOpen]);
 
   const openArtifact = (id: string, revisionId?: string) => {
     cancelNotificationRouting();
@@ -749,8 +753,19 @@ function Messenger() {
     if (delivery?.receipt) {
       syncedSubmission.current = { clientId: request.body.clientId, delivery };
     }
-    const isLocalText = Boolean((!snapshot.pending || snapshot.pending.localTextPreview) && localPendingText(thread, directContact, id, request));
-    persistDraft(id, { ...snapshot, pending: isLocalText ? { ...request, localTextPreview: true } : request });
+    const isLocalText = Boolean(localPendingText(request));
+    let clearedDraftGeneration: number | undefined;
+    if (!snapshot.pending) {
+      const queued = { ...snapshot, text: "", replyTo: undefined, attachments: [], workspaceFiles: undefined,
+        pending: isLocalText ? { ...request, localTextPreview: true as const } : request };
+      if (!persistDraft(id, queued, true)) return;
+      if (accountDraft.enabled) {
+        if (delivery) accountDraft.clearSent(delivery);
+        else accountDraft.edit("");
+        clearedDraftGeneration = accountDraft.captureDelivery().generation;
+      }
+      nearBottom.current = true;
+    }
     sendingRef.current = true; setSendingScope({ threadId: id, clientId: request.body.clientId }); setError("");
     try {
       const result = await api<Thread>(request.create ? "/threads" : `/threads/${id}/messages`, request.body);
@@ -772,19 +787,23 @@ function Messenger() {
         if (ownsView) openThread(result.id);
       } else persistDraft(id, remaining);
       if (currentId.current === result.id) { setThread(result); write(`thread.${result.id}`, result); }
-      await refresh();
+      refreshSafely();
     } catch (e) {
       const rejected = e instanceof RequestError && e.status >= 400 && e.status < 500 && e.status !== 408 && e.code !== "idempotency_conflict";
       if (rejected) {
         if (syncedSubmission.current?.clientId === request.body.clientId) syncedSubmission.current = undefined;
         const current = currentId.current === id ? draftRef.current : savedDraft(id);
-        persistDraft(id, { ...current, pending: undefined });
+        if (current.revision === request.revision && currentId.current === id && viewEpoch.current === sendingView && (!accountDraft.enabled || clearedDraftGeneration === accountDraft.captureDelivery().generation)) {
+          if (accountDraft.enabled) accountDraft.edit(typeof request.body.text === "string" ? request.body.text : "");
+          persistDraft(id, { ...snapshot, text: accountDraft.enabled ? "" : snapshot.text || String(request.body.text ?? ""), pending: undefined });
+        }
       }
-      if (currentLocalChat.current === id && currentId.current === id && viewEpoch.current === sendingView) {
-        if (rejected && e instanceof RequestError && ["working_directory_changed", "working_directory_unavailable"].includes(e.code)) {
+      if (currentId.current === id && viewEpoch.current === sendingView) {
+        if (currentLocalChat.current === id && rejected && e instanceof RequestError &&
+            ["working_directory_changed", "working_directory_unavailable"].includes(e.code)) {
           workingDirectory.reload();
         }
-        if (!isLocalText || rejected) setError(errorText(e));
+        setError(errorText(e));
       }
     }
     finally { sendingRef.current = false; setSendingScope(undefined); }
@@ -1084,6 +1103,7 @@ function Messenger() {
     // The list supplies its own captured version. Contact entry points need the same explicit open.
     pendingReadOpen.current = { key, ready: ready ?? (activeFriend?.code !== person.code ? conversationReading.prepareOpen(key) : undefined) };
     cancelNotificationRouting();
+    viewEpoch.current += 1;
     setAgentActivity(undefined);
     setMatrixRoomId(null);
     setMatrixAgent(undefined);
@@ -1552,7 +1572,7 @@ function Messenger() {
         key={JSON.stringify([friendsChat.origin, friendsChat.actorCode, friendsChat.code])}
         initialChat={{ actorCode: friendsChat.actorCode, person: activeFriend }} onConversationReady={conversationReady}
         workspaceChat={{ toolbar: focusControl, covered: Boolean(friendsOpen || meOpen || preferences || newChat || ownedWorkspace),
-          onBack: () => { pendingReadOpen.current = undefined; setFriendsChat(undefined); setMobileDetail(false); } }} />
+          onBack: () => { pendingReadOpen.current = undefined; setMobileDetail(false); } }} />
       : screen === "chats" && selected ? <>
         <header className="im-header im-conversation-header">
           <IconButton label="返回聊天列表" testId="im-back" onClick={() => setMobileDetail(false)}><ArrowLeft size={21} /></IconButton>{focusControl}
@@ -1579,7 +1599,7 @@ function Messenger() {
         </button>}
         {notificationNotice && <p className="im-notification-notice" data-testid="im-notification-notice" role="status">{notificationNotice}</p>}
         <div className="im-timeline" ref={timeline} data-testid="im-timeline" onScroll={e => { const node = e.currentTarget; nearBottom.current = node.scrollHeight - node.clientHeight - node.scrollTop < 100; if (nearBottom.current) setNewMessages(false); }}>
-          {thread && thread.messages.length === 0 && thread.decisions.length === 0 && <div className="im-conversation-start"><Avatar contact={directContact} group={thread.kind === "group"} members={groupAvatarMembers(thread.memberIds, contacts)} size="large" /><h2>{thread.kind === "group" ? "伙伴到齐，开始聊吧。" : `和 ${directContact?.name || thread.title} 聊聊`}</h2><p>{thread.kind === "group" ? "成员会结合自己的角色选择回应；也可以 @ 指定一位伙伴。" : directContact?.instructions || directContact?.description || "发一条消息，开始这段对话。"}</p></div>}
+          {thread && !visiblePendingText && thread.messages.length === 0 && thread.decisions.length === 0 && <div className="im-conversation-start"><Avatar contact={directContact} group={thread.kind === "group"} members={groupAvatarMembers(thread.memberIds, contacts)} size="large" /><h2>{thread.kind === "group" ? "伙伴到齐，开始聊吧。" : `和 ${directContact?.name || thread.title} 聊聊`}</h2><p>{thread.kind === "group" ? "成员会结合自己的角色选择回应；也可以 @ 指定一位伙伴。" : directContact?.instructions || directContact?.description || "发一条消息，开始这段对话。"}</p></div>}
           {thread && <ConversationTimeline onEditTaskTeam={proposal => setTaskTeamSource({ thread, proposal })} onOpenGroup={openThread} onOpenChat={openThread} thread={{ ...thread, decisions: thread.decisions.map(decision => ({ ...approvals.find(approval => approval.id === decision.id && approval.threadId === thread.id), ...decision })), runs: thread.runs.filter(run => !run.collaboration) }} contacts={contacts} serviceAvatars={serviceAvatars} serviceImages={serviceImages}
             onTormieDraft={canDraftTormieNote ? draftTormieNote : undefined}
             onDraftToFriend={draftScope && directContact?.kind === "agent" ? text => {
@@ -1591,6 +1611,10 @@ function Messenger() {
             <p className="im-message-notice" role="status" data-testid="im-pending-chat-send">
               {sendingScope?.threadId === selected && sendingScope?.clientId === visiblePendingText.clientId ? "发送中" : "发送尚未确认"}
             </p>
+            {!sending && <button className="im-text-button" type="button" onClick={() => {
+              persistDraft(selected, { ...draftRef.current, pending: undefined });
+              setError("");
+            }}>移除待发送消息</button>}
           </ChatBubble>}
           {directContact?.systemRole === "guide" && selected===rooThreadId && data && <WorkspaceGuide data={data} onDiscover={() => setDiscoveryOpen(true)} onLocal={() => setLocalPicker("local")} onConnect={() => setPreferences(true)} onRoles={() => setOnboardingOpen(true)} onSetup={() => void openRoo()} onRefresh={refresh} />}
           {directContact?.systemRole === "guide" && selected===rooThreadId && <details className="roo-inline-settings" open={roomieOpen} onToggle={event=>setRoomieOpen(event.currentTarget.open)} data-testid="roo-settings"><summary>项目、伙伴与对话配置</summary><RoomieChat onOpenThread={openThread} onConnect={()=>setPreferences(true)} onChanged={refresh}/></details>}

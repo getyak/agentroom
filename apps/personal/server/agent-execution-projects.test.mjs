@@ -79,8 +79,10 @@ test('desktop private chat inherits the Agent directory and stages files outside
   assert.equal(choice.effectiveProject.id, project.id);
   const uploaded = await f.api(`${path}/attachments`, { clientId: undefined, name: 'diagram.png', mime: 'image/png',
     data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+YPioAAAAASUVORK5CYII=' });
-  const result = await f.api(`${path}/messages`, { text: 'Read this project', workingProjectId: project.id,
+  const clientId = 'working-project-next-message';
+  const result = await f.api(`${path}/messages`, { text: 'Read this project', workingProjectId: project.id, clientId,
     attachments: [{ mediaId: uploaded.media.id }] });
+  assert.ok((await f.api(path)).localTextSendClientIds.includes(clientId));
   const run = await f.wait(result.runs.at(-1).id);
   assert.equal(run.status, 'completed', run.error);
   assert.equal(f.executions[0].childDirectory, f.projects.first);

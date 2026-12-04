@@ -3,7 +3,7 @@ import { bindAttachmentComposer } from './attachment-composer.ts';
 import { prepareMatrixImage } from './image-send.ts';
 import { prepareMatrixTextFile } from './text-file-send.ts';
 import type { MatrixMediaUpload } from './media-send.ts';
-import { RoomSendUnconfirmed } from './outbound.ts';
+import { matrixSendTransaction, RoomSendUnconfirmed } from './outbound.ts';
 import { replyExcerpt } from './replies.ts';
 import { MatrixWorkspace, type AttachmentKind, type MatrixAttachmentContent, type WorkspaceView } from './workspace.ts';
 import type { MessageRow, RoomRow } from './rooms.ts';
@@ -50,8 +50,28 @@ let running: Promise<void> | undefined;
 let accessState: WorkspaceView['state'] = 'checking';
 let activeRoom: string | undefined;
 let historyRevision = 0;
-let pendingSend: { room: string; draftId: string } | undefined;
-let draftIdentity: string | undefined;
+type PendingSend = {
+  room: string; draftId: string; text: string; replyTo?: string;
+  sending: boolean; retryable: boolean; seenInTimeline?: true;
+};
+const pendingByRoom = new Map<string, PendingSend>();
+let deviceScope: string | undefined;
+const activeSend = () => activeRoom ? pendingByRoom.get(activeRoom) : undefined;
+const pendingRow = document.createElement('article');
+pendingRow.className = 'message mine';
+pendingRow.dataset.testid = 'matrix-web-pending-message';
+const pendingBody = document.createElement('p');
+const pendingStatus = document.createElement('small');
+pendingStatus.setAttribute('role', 'status');
+const retryPending = document.createElement('button');
+retryPending.type = 'button';
+retryPending.dataset.testid = 'matrix-web-pending-retry';
+retryPending.textContent = '重试发送';
+const discardPending = document.createElement('button');
+discardPending.type = 'button';
+discardPending.dataset.testid = 'matrix-web-pending-remove';
+discardPending.textContent = '移除待发送消息';
+pendingRow.append(pendingBody, pendingStatus, retryPending, discardPending);
 let replyTarget: string | undefined;
 let verificationSignature = '';
 let hadPrivateView = false;
@@ -79,16 +99,30 @@ const attachmentComposers = [
 for (const origin of policy.homes) home.add(new Option(new URL(origin).host, origin));
 friends.href = `${policy.friendsOrigin}/app`;
 
-function retireDraft() {
-  if (draftIdentity) controller?.discardSendDraft(draftIdentity);
-  draftIdentity = undefined;
+function clearPendingSend(attempt: PendingSend) {
+  if (pendingByRoom.get(attempt.room) !== attempt) return;
+  controller?.discardSendDraft(attempt.draftId);
+  pendingByRoom.delete(attempt.room);
+  if (activeRoom === attempt.room) {
+    pendingRow.remove();
+    refreshComposer();
+  }
 }
 
 function clearDraft() {
-  retireDraft();
+  pendingRow.remove();
   message.value = '';
   replyTarget = undefined;
   refreshComposer();
+}
+
+function showPendingSend() {
+  const attempt = activeSend();
+  if (!attempt || attempt.seenInTimeline) { pendingRow.remove(); return; }
+  setText(pendingBody, attempt.text);
+  setText(pendingStatus, attempt.sending ? '正在加密发送…' : '发送尚未确认');
+  retryPending.hidden = attempt.sending || !attempt.retryable;
+  if (!pendingRow.isConnected) timeline.append(pendingRow);
 }
 
 function selectedReplyText() {
@@ -99,9 +133,9 @@ function selectedReplyText() {
 function refreshComposer() {
   const text = selectedReplyText();
   replyDraft.hidden = replyTarget === undefined;
-  removeReply.disabled = Boolean(pendingSend);
+  removeReply.disabled = false;
   setText(replyLabel, replyTarget === undefined ? '' : text ? '回复 ' + text : '原消息已不可查看。可移除引用并保留草稿。');
-  send.disabled = Boolean(pendingSend) || !message.value.trim() || Boolean(replyTarget && !text);
+  send.disabled = Boolean(activeSend()) || !message.value.trim() || Boolean(replyTarget && !text);
 }
 
 function roomList(rooms: RoomRow[], selected?: string) {
@@ -200,7 +234,7 @@ function showMessages(rows: MessageRow[], owner: string, changedRoom: boolean, p
       reply.textContent = '回复';
       reply.addEventListener('click', () => {
         const selected = messageItems.get(row.id);
-        if (!activeRoom || pendingSend || selected?.node !== node || !selected.replyText) return;
+        if (!activeRoom || selected?.node !== node || !selected.replyText) return;
         replyTarget = row.id;
         refreshComposer();
         message.focus();
@@ -242,6 +276,12 @@ function showMessages(rows: MessageRow[], owner: string, changedRoom: boolean, p
     if (item.node !== position) timeline.insertBefore(item.node, position);
     position = item.node.nextElementSibling;
   }
+  const attempt = activeSend();
+  if (attempt && rows.some(row => row.from === owner && row.ownTransactionId === matrixSendTransaction(attempt.draftId))) {
+    attempt.seenInTimeline = true;
+    if (!attempt.sending) clearPendingSend(attempt);
+  }
+  showPendingSend();
   if (follow && timeline.scrollTop !== timeline.scrollHeight) timeline.scrollTop = timeline.scrollHeight;
   else if (anchor?.isConnected && offset !== undefined) timeline.scrollTop += anchor.getBoundingClientRect().top - offset;
 }
@@ -379,11 +419,14 @@ function render(view: WorkspaceView) {
   retry.hidden = !(['paused', 'ended', 'locked'] as const).some(state => state === view.state);
   setText(accessStatus, view.note ?? accessText[view.state]);
   if (!live) {
-    if (view.state === 'ended' || view.state === 'locked') { mxid.value = ''; password.value = ''; }
+    if (view.state === 'ended' || view.state === 'locked' || view.state === 'login') {
+      if (view.state !== 'login') { mxid.value = ''; password.value = ''; }
+      deviceScope = undefined;
+      for (const attempt of pendingByRoom.values()) clearPendingSend(attempt);
+    }
     if (hadPrivateView) {
       hadPrivateView = false;
       activeRoom = undefined;
-      pendingSend = undefined;
       list.replaceChildren(); timeline.replaceChildren(); roomItems.clear(); messageItems.clear();
       setText(element('device-user'), ''); setText(element('device-id'), ''); setText(element('device-home'), '');
       setText(heading, '选择一个会话'); setText(note, ''); setText(trust, '');
@@ -394,11 +437,15 @@ function render(view: WorkspaceView) {
     return;
   }
   hadPrivateView = true;
+  const verifiedScope = JSON.stringify([live.home, live.mxid, live.id]);
+  if (deviceScope !== verifiedScope) {
+    for (const attempt of pendingByRoom.values()) clearPendingSend(attempt);
+    deviceScope = verifiedScope;
+  }
   const rooms = view.rooms ?? [];
   const changedRoom = activeRoom !== view.roomId;
   activeRoom = view.roomId;
   if (changedRoom) {
-    pendingSend = undefined;
     clearDraft();
   }
   workspace.classList.toggle('has-room', Boolean(activeRoom));
@@ -472,40 +519,58 @@ element('back').addEventListener('click', () => {
   controller?.select(undefined);
   (opener || list.querySelector('button'))?.focus();
 });
-message.addEventListener('input', () => {
-  if (!message.value.trim()) retireDraft();
-  refreshComposer();
-});
+message.addEventListener('input', refreshComposer);
 removeReply.addEventListener('click', () => {
-  if (pendingSend) return;
   replyTarget = undefined;
   refreshComposer();
   message.focus();
 });
-composer.addEventListener('submit', async event => {
-  event.preventDefault();
-  const room = activeRoom, client = controller, draft = message.value;
-  if (!room || pendingSend || !client || !draft.trim() || replyTarget && !selectedReplyText()) return;
-  const target = replyTarget;
-  const draftId = draftIdentity ??= crypto.randomUUID();
-  const attempt = { room, draftId };
-  pendingSend = attempt;
+
+async function transmit(attempt: PendingSend) {
+  const client = controller;
+  if (!client || activeSend() !== attempt || attempt.sending || !attempt.retryable) return;
+  attempt.sending = true;
+  showPendingSend();
   refreshComposer();
-  setText(note, '正在加密发送…');
+  setText(note, '');
+  const retained = () => pendingByRoom.get(attempt.room) === attempt;
+  const current = () => retained() && controller === client && activeRoom === attempt.room;
   try {
-    const sent = await client.send(room, draft, draftId,
-      () => draftIdentity === draftId && controller === client && replyTarget === target, target);
-    if (pendingSend !== attempt || controller !== client || activeRoom !== room || draftIdentity !== draftId) return;
-    if (sent && draft === message.value) clearDraft();
-    setText(note, sent ? '' : '暂时无法发送。');
+    const sent = await client.send(attempt.room, attempt.text, attempt.draftId, current, attempt.replyTo);
+    if (!retained()) return;
+    if (sent) clearPendingSend(attempt);
+    else if (current()) setText(note, '暂时无法发送。可重试原消息。');
   } catch (error) {
-    if (pendingSend === attempt && controller === client && activeRoom === room && draftIdentity === draftId) {
-      setText(note, error instanceof RoomSendUnconfirmed ? (error.canRetry ? '发送结果尚未确认，重试会核对同一条消息。'
-        : '原发送尚未确认。清空输入框可开始新消息。') : '发送失败，草稿已保留。');
-    }
+    if (!retained()) return;
+    if (error instanceof RoomSendUnconfirmed) attempt.retryable = error.canRetry;
+    if (current()) setText(note, attempt.retryable ? '可重试同一条消息。' : '请在会话中核对发送结果。');
   } finally {
-    if (pendingSend === attempt) { pendingSend = undefined; refreshComposer(); }
+    attempt.sending = false;
+    if (attempt.seenInTimeline) clearPendingSend(attempt);
+    if (current()) {
+      showPendingSend();
+      refreshComposer();
+    }
   }
+}
+
+retryPending.addEventListener('click', () => { const attempt = activeSend(); if (attempt) void transmit(attempt); });
+discardPending.addEventListener('click', () => {
+  const attempt = activeSend();
+  if (attempt) clearPendingSend(attempt);
+  setText(note, '');
+});
+composer.addEventListener('submit', event => {
+  event.preventDefault();
+  const text = message.value.trim();
+  if (!activeRoom || activeSend() || !controller || !text || replyTarget && !selectedReplyText()) return;
+  const attempt = { room: activeRoom, draftId: crypto.randomUUID(), text, replyTo: replyTarget, sending: false, retryable: true };
+  pendingByRoom.set(attempt.room, attempt);
+  message.value = '';
+  replyTarget = undefined;
+  showPendingSend();
+  timeline.scrollTop = timeline.scrollHeight;
+  void transmit(attempt);
 });
 window.addEventListener('pagehide', () => {
   for (const attachment of attachmentComposers) if (attachment) attachment.clear();

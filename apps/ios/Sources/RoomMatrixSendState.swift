@@ -19,11 +19,12 @@ struct RoomMatrixComposerState {
     private(set) var replyTarget: RoomMatrixReplyTarget?
     private(set) var replyIsUnavailable = false
     private var revision = UUID()
-    private var pendingID: UUID?
+    private(set) var sendingSubmission: Submission?
+    private(set) var unconfirmedSubmissions: [Submission] = []
     private var unconfirmedFingerprints: Set<SHA256.Digest> = []
 
     var hasUnknownOutcome: Bool { !unconfirmedFingerprints.isEmpty }
-    var isSending: Bool { pendingID != nil }
+    var isSending: Bool { sendingSubmission != nil }
 
     var canSend: Bool {
         guard !isSending, !replyIsUnavailable, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
@@ -39,7 +40,10 @@ struct RoomMatrixComposerState {
     mutating func begin() -> Submission? {
         guard canSend else { return nil }
         let submission = Submission(id: UUID(), revision: revision, text: text, replyTarget: replyTarget)
-        pendingID = submission.id
+        sendingSubmission = submission
+        text = ""
+        replyTarget = nil
+        replyIsUnavailable = false
         return submission
     }
 
@@ -57,26 +61,30 @@ struct RoomMatrixComposerState {
         revision = UUID()
     }
 
-    func isPending(_ submission: Submission) -> Bool { pendingID == submission.id }
+    func isPending(_ submission: Submission) -> Bool { sendingSubmission?.id == submission.id }
 
     mutating func complete(_ submission: Submission, outcome: RoomMatrixSendOutcome) {
         guard isPending(submission) else { return }
-        pendingID = nil
+        sendingSubmission = nil
         switch outcome {
         case .notInvoked:
-            replyIsUnavailable = submission.replyTarget != nil
-        case .queueAccepted:
             if revision == submission.revision {
-                replaceText("")
-                removeReply()
+                text = submission.text
+                replyTarget = submission.replyTarget
+                replyIsUnavailable = replyTarget != nil
+            } else {
+                unconfirmedSubmissions.append(submission)
             }
+        case .queueAccepted:
+            break
         case .unknown:
             unconfirmedFingerprints.insert(Self.fingerprint(submission.text))
+            unconfirmedSubmissions.append(submission)
         }
     }
 
     private static func fingerprint(_ text: String) -> SHA256.Digest {
-        // Preserve String's canonical Unicode equality without keeping the submitted text.
+        // Preserve String's canonical Unicode equality when comparing an uncertain retry.
         SHA256.hash(data: Data(text.precomposedStringWithCanonicalMapping.utf8))
     }
 }

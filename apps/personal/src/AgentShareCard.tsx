@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { ArrowDown, ArrowDownToLine, ArrowUpRight, ChevronRight, MessageCircle, ShieldCheck } from "lucide-react";
 import { ComposerEmojiButton, submitComposerOnEnter } from "./ComposerEmojiButton";
 import { ChatComposer } from "./ChatComposer";
-import { ChatSendButton } from "./ChatMessage";
+import { ChatBubble, ChatSendButton } from "./ChatMessage";
+import { readChatSend, saveChatSend } from "./chat-outbox";
 import { AgentShareMessages } from "./AgentShareMessages";
 import { Modal } from "./ConversationPanels";
 import { Avatar } from "./ContactAvatar";
@@ -31,7 +32,8 @@ type CardPreview = {
   authProviders?: FriendsProvider[];
   macDownloadUrl?: string;
 };
-type DraftAttempt = { conversationId: string; revision: number; text: string; clientId: string };
+type DraftAttempt = { conversationId: string; text: string; clientId: string };
+const cardSendScope = (conversationId: string) => JSON.stringify(["agent-card", conversationId]);
 const releaseUrl = "https://github.com/getyak/agentroom/releases";
 const errorCode = (error: unknown) => error instanceof RequestError ? error.code : "";
 const accessErrors = ["card_conversation_required", "card_login_required", "card_recipient_mismatch"];
@@ -57,7 +59,6 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
   const [view, setView] = useState<CardConversation | null>(null);
   const [nickname, setNickname] = useState("");
   const [draft, setDraft] = useState("");
-  const draftRevision = useRef(0);
   const draftConversation = useRef<string | null>(null);
   const composerInput = useRef<HTMLTextAreaElement>(null);
   const [problem, setProblem] = useState("");
@@ -73,6 +74,7 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
   const requestVersion = useRef(0);
   const action = useRef(false);
   const pending = useRef<DraftAttempt>(null);
+  const [outgoing, setOutgoing] = useState<DraftAttempt | null>(null);
   const list = useRef<HTMLDivElement>(null);
   const requests = useRef<AbortController | null>(null);
   const redeeming = useRef<{ handoff: string; result: Promise<CardConversation> } | null>(null);
@@ -88,18 +90,30 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
   }, [confirmedConversation, target.openReadVersion, token]);
 
   const editDraft = useCallback((text: string) => {
-    draftRevision.current++;
     setDraft(text);
   }, []);
 
   const clearDraft = useCallback(() => {
     pending.current = null;
+    setOutgoing(null);
     editDraft("");
   }, [editDraft]);
 
   const replaceView = useCallback((next: CardConversation | null) => {
     const conversationId = next?.conversation.id ?? null;
-    if (draftConversation.current !== conversationId || next?.access === "denied") clearDraft();
+    if (draftConversation.current !== conversationId || next?.access === "denied") {
+      clearDraft();
+      if (conversationId && next?.access !== "denied" && !next?.shareExpired) {
+        const stored = readChatSend(cardSendScope(conversationId));
+        if (stored) {
+          pending.current = { conversationId, clientId: stored.clientId, text: stored.text };
+          setOutgoing(pending.current);
+        }
+      }
+    }
+    if (conversationId && (next?.access === "denied" || next?.shareExpired)) {
+      saveChatSend(cardSendScope(conversationId), undefined);
+    }
     draftConversation.current = conversationId;
     setView(next);
   }, [clearDraft]);
@@ -115,6 +129,7 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
   const handleFailure = useCallback((error: unknown) => {
     const code = errorCode(error);
     if (code === "card_share_expired") {
+      if (draftConversation.current) saveChatSend(cardSendScope(draftConversation.current), undefined);
       clearDraft();
       setView(current => current && { ...current, access: "denied", shareExpired: true, busy: false });
       return;
@@ -238,7 +253,7 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
     if (!list.current) return;
     if (nearBottom.current) list.current.scrollTop = list.current.scrollHeight;
     else setNewMessages(true);
-  }, [view?.messages.at(-1)?.id]);
+  }, [outgoing?.clientId, view?.messages.at(-1)?.id]);
 
   const run = async (work: (signal: AbortSignal) => Promise<void>) => {
     const signal = requests.current?.signal;
@@ -271,27 +286,37 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
     setPreview(await cardAction<CardPreview>("card-preview", { token }, signal));
   });
 
-  const send = (event: FormEvent) => {
-    event.preventDefault();
-    const text = draft.trim();
-    if (!text || !view || busy || view.busy || view.access === "pending" || view.access === "denied") return;
-    const { id: conversationId } = view.conversation;
-    const revision = draftRevision.current;
+  const transmit = (attempt: DraftAttempt) => {
+    if (!view || action.current || view.access === "pending" || view.access === "denied" ||
+        attempt !== pending.current || attempt.conversationId !== view.conversation.id) return;
     void run(async signal => {
-      const previous = pending.current;
-      const attempt = previous?.conversationId === conversationId && previous.revision === revision && previous.text === text
-        ? previous : { conversationId, revision, text, clientId: key() };
-      pending.current = attempt;
-      const next = await cardAction<CardConversation>("card-send", { token, conversationId, text, clientId: attempt.clientId }, signal);
-      if (signal.aborted) return;
+      const { conversationId, text, clientId } = attempt;
+      const next = await cardAction<CardConversation>("card-send", { token, conversationId, text, clientId }, signal);
+      if (signal.aborted || pending.current !== attempt) return;
       if (next.conversation.id !== conversationId) throw new RequestError("原 Agent 对话已改变。", "card_conversation_changed", 409);
-      nearBottom.current = true;
-      setNewMessages(false);
+      saveChatSend(cardSendScope(conversationId), undefined);
       setCopyNotice("");
       replaceView(next);
       pending.current = null;
-      if (draftRevision.current === attempt.revision) editDraft("");
+      setOutgoing(null);
     });
+  };
+
+  const send = (event: FormEvent) => {
+    event.preventDefault();
+    const text = draft.trim();
+    if (!text || !view || action.current || pending.current || view.busy || view.access === "pending" || view.access === "denied") return;
+    const attempt = { conversationId: view.conversation.id, text, clientId: key() };
+    if (!saveChatSend(cardSendScope(attempt.conversationId), { text, clientId: attempt.clientId, createdAt: new Date().toISOString() })) {
+      setProblem("无法在此设备保存待发消息，草稿已保留。");
+      return;
+    }
+    pending.current = attempt;
+    nearBottom.current = true;
+    setNewMessages(false);
+    setOutgoing(attempt);
+    editDraft("");
+    transmit(attempt);
   };
 
   const withdraw = () => {
@@ -373,7 +398,17 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
       }}>
         <AgentShareMessages card={card} messages={view.messages} onProfile={() => setProfileOpen(true)}
           onError={setProblem} onCopied={() => setCopyNotice("已复制消息")} />
-        {!view.messages.length && <div className="im-conversation-start">
+        {outgoing && <ChatBubble incoming={false} label="待发消息" testId="agent-share-pending-message">
+          <p className="im-pending-chat-text">{outgoing.text}</p>
+          <p className="im-message-notice" role="status">{busy ? "发送中…" : "发送尚未确认"}</p>
+          {!busy && !locked && <>
+            <button className="im-text-button" type="button" data-testid="agent-share-pending-retry" onClick={() => transmit(outgoing)}>重试发送</button>
+            <button className="im-text-button" type="button" onClick={() => {
+              if (saveChatSend(cardSendScope(outgoing.conversationId), undefined)) { pending.current = null; setOutgoing(null); }
+            }}>移除待发送消息</button>
+          </>}
+        </ChatBubble>}
+        {!outgoing && !view.messages.length && <div className="im-conversation-start">
           {avatar}<h2 data-testid="agent-share-empty-title">{view.shareExpired ? "暂无历史消息" : <>和 {card.name} 聊聊</>}</h2>
           {!view.shareExpired && card.description && <p data-testid="agent-share-description">{card.description}</p>}
         </div>}
@@ -389,7 +424,7 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
       </div>}
       {!locked && <form className="im-composer-area" onSubmit={send}>
         <ChatComposer tools={<ComposerEmojiButton input={composerInput} onChange={editDraft} disabled={view.busy} />}
-          send={<ChatSendButton testId="agent-share-send" disabled={busy || view.busy || !draft.trim()} sending={busy} />}>
+          send={<ChatSendButton testId="agent-share-send" disabled={busy || Boolean(outgoing) || view.busy || !draft.trim()} sending={busy} />}>
           <textarea ref={composerInput} aria-label={`给 ${card.name} 的消息`} data-testid="agent-share-message-input" placeholder="发送消息…" rows={1} maxLength={4000}
             value={draft} onChange={event => editDraft(event.target.value)} onKeyDown={submitComposerOnEnter} />
         </ChatComposer>

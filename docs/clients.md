@@ -756,7 +756,7 @@ Mac 在支持的服务上通过 `im-agent-share-duration` 选择分享链接期�
 - iPhone Agent 资料通过 `room-agent-group-sharing` 进入群分享。群成员页入口为 `room-roster-share-agent-<source-agent-id>`。用 `room-group-sharing-select-<groupId>` 选择群并核对已验证的成员，再用 `room-group-sharing-confirm` 授权。停止分享使用 `room-group-sharing-revoke-<agentId>` 和 `room-group-sharing-confirm-revoke`。
 - 访客审批列表 `im-agent-visitor-request-<id>`，详情 `im-agent-visitor-approval`，决定 `im-agent-visitor-once`、`im-agent-visitor-1d`、`im-agent-visitor-7d`、`im-agent-visitor-30d`、`im-agent-visitor-deny`、`im-agent-visitor-withdraw`。
 - 网页名片 `agent-share-card`、`agent-share-name`、`agent-share-start`，进入名片对话后使用 AgentRoom 的双栏 IM 布局，窄屏显示单栏。对话 `agent-share-conversation`、`agent-share-timeline`、`agent-share-empty-title`、`agent-share-message-input`、`agent-share-send`、`agent-share-message-agent`，Mac 交接 `agent-share-open-mac`。
-- 网页名片发送回执只清除发出该条消息时的草稿。用户重新编辑后，晚到的回执会保留正在编辑的内容。原对话内重试未改动的草稿时，继续使用原消息请求 ID。会话切换、失去访客身份或名片撤权时清除该草稿及重试状态。
+- 网页名片在按下发送时清空输入框并显示 `agent-share-pending-message`。原对话内重试同一条待确认消息时沿用原请求 ID。回执保留发送后输入的新内容。会话切换、访客身份失效或名片撤权时清除草稿及待确认状态。
 - 收到的定向分享使用 `received-agent-invitations`。每位分享者为 `received-agent-owner`，`received-agent-owner-code` 显示其实际名称与账号标识。联系人内的 `received-agent-card` 按分享人和 Agent 标识合并。各项授权分别显示渠道、时间和状态。邀请 `received-agent-row` 的 `data-invitation-id` 标识分享，`data-status` 表示其当前状态。`received-agent-access-state` 显示访客访问状态，`received-agent-access-expiry` 显示已开放聊天的到期时间。`received-agent-open` 打开仍可聊天的对话，`received-agent-access` 打开原对话以查看等待批准、拒绝或过期状态。接受、拒绝和分页使用 `received-agent-accept`、`received-agent-decline` 和 `received-agent-more`。
 - 通过分享者的 `received-agent-owner-preferences` 展开联系人设置。筛选使用 `received-agent-contact-filter`，显示隐藏者使用 `received-agent-show-hidden`。在 `friend-contact-preferences` 内用 `friend-contact-preferences-edit`、`friend-contact-alias`、`friend-contact-note`、`friend-contact-label`、`friend-contact-label-add`、`friend-contact-label-remove-<name>`、`friend-contact-favorite`、`friend-contact-hide` 和 `friend-contact-preferences-save` 编辑。
 - 同一页面中，同一所有者下的两份邀请若名称、分享渠道和显示时间一致，行内的 `received-agent-share-number` 显示分享编号。操作的无障碍描述引用各自的邀请、有效 Agent 名称和准确的所有者。请求页与联系人页沿用各自的时间格式。
@@ -853,3 +853,7 @@ Mac 和 Web 的好友私信和群聊在还有更早消息时显示 `friends-olde
 | 无法读回原远端任务时的人工停止确认 | `im-task-team-check-stop`、`im-task-team-confirm-stop` |
 
 好友群的聚餐表单用 `friends-dining`，通过 `friends-dining-toggle` 展开。群主从 `friends-dining-area` 和 `friends-dining-agent` 选择公开地区和 Agent，再点 `friends-dining-start`。参与者可通过 `friends-dining-precision` 选择区域、精确定位或不提供位置，通过 `friends-dining-locate` 取当前位置，或填 `friends-dining-coordinates`。定位就绪通过 `friends-dining-location-ready` 显示。预算、饮食标签和直线距离分别通过 `friends-dining-budget`、`friends-dining-diet-<id>` 和 `friends-dining-distance` 设置。私下提交用 `friends-dining-submit`，撤回用 `friends-dining-withdraw`。
+
+### 发送和同步
+
+按下发送后，当前客户端先接受消息并清空输入框。文字会先以待发消息出现在时间线，后台继续同步好友服务、加密会话或来源工作区。存有下一条草稿时，上一条回执保留新草稿。Friends 私信和群聊按会话排队，以 `friends-pending-message` 显示待发内容。照片与说明一同移动到待发消息，预览为 `friends-pending-image`。通过 `friends-pending-retry` 重试时沿用原请求 ID。尚未确认的发送会保留相应的状态和恢复入口。配对运行器通过 `runner-pending-message` 显示本地消息，回执到达后保留此时正在编辑的新草稿。

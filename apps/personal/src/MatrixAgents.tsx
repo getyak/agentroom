@@ -393,7 +393,8 @@ export function MatrixAgentChat({ target, groupTitle, owner, callerAccount, call
   const [copyError, setCopyError] = useState("");
   const composerInput = useRef<HTMLTextAreaElement>(null);
   const nearBottom = useRef(true);
-  const attempt = useRef<Draft | undefined>(undefined);
+  const [attempt, setAttempt] = useState<Draft>();
+  const inFlight = useRef(false);
   const timeline = useRef<HTMLDivElement>(null);
   const card = view?.cards.find(item => item.targetKey === targetKey);
   const avatar = card?.avatar ?? (view?.ready ? null : target.avatar);
@@ -403,6 +404,9 @@ export function MatrixAgentChat({ target, groupTitle, owner, callerAccount, call
   const identityShared = !groupRoomId && Boolean(card?.identityFiles?.length || view?.identityOutbox.length);
   const calls = view?.outgoing.filter(call => call.targetKey === targetKey) ?? [];
   const last = calls.at(-1);
+  useEffect(() => {
+    if (attempt && !pending && calls.some(call => call.id === attempt.requestId)) setAttempt(undefined);
+  }, [attempt, calls, pending]);
   const waiting = !groupRoomId && last && (last.state === "pending" || (last.state === null && !!last.sentAt));
   const application = !groupRoomId && (!last || last.state === "denied" || last.state === "revoked" || last.state === "expired");
   const binding = callerAccount ? { expectedAccount: callerAccount, expectedDeviceId: callerDeviceId } : {};
@@ -414,10 +418,10 @@ export function MatrixAgentChat({ target, groupTitle, owner, callerAccount, call
   const needsShareAcknowledgement = sharedDirect && !hasSharedCalls;
   const canShareOwnerActivity = !sharedDirect || !needsShareAcknowledgement || shareAcknowledged;
   const canSend = card?.availability === "ready" && canShareOwnerActivity && !waiting && !pending &&
-    !readingChecklist && !requestTooLong && Boolean(requestText);
+    !attempt && !readingChecklist && !requestTooLong && Boolean(requestText);
   useEffect(() => {
     if (timeline.current && nearBottom.current) timeline.current.scrollTop = timeline.current.scrollHeight;
-  }, [last?.id, last?.state, last?.result]);
+  }, [attempt?.requestId, last?.id, last?.state, last?.result]);
 
   async function selectChecklist(file?: File) {
     if (!file || !canPickChecklist || waiting || pending || readingChecklist) return;
@@ -429,21 +433,28 @@ export function MatrixAgentChat({ target, groupTitle, owner, callerAccount, call
     finally { setReadingChecklist(false); }
   }
 
-  async function send() {
-    if (!canSend) return;
-    const prior = attempt.current;
-    const ownerReadable = sharedDirect ? true : undefined;
-    const command: Draft = prior?.purpose === requestText && prior.ownerReadable === ownerReadable ? prior : {
-      action: "agent-call", roomId, groupRoomId, publicationId, targetKey, requestId: crypto.randomUUID(), purpose: requestText, ownerReadable,
-    };
-    attempt.current = command;
-    nearBottom.current = true;
-    if (await perform({ ...command, ...binding })) {
-      setPurpose(current => current.trim() === purpose.trim() ? "" : current);
-      setChecklist(current => current === checklist ? undefined : current);
-      attempt.current = undefined;
+  async function transmit(command: Draft) {
+    if (inFlight.current || !canShareOwnerActivity || card?.availability !== "ready") return;
+    inFlight.current = true;
+    try {
+      if (await perform({ ...command, ...binding })) setAttempt(undefined);
+      void act({ action: "status" }).catch(() => {});
+    } finally {
+      inFlight.current = false;
     }
-    void act({ action: "status" }).catch(() => {});
+  }
+
+  function send() {
+    if (!canSend || inFlight.current) return;
+    const command: Draft = {
+      action: "agent-call", roomId, groupRoomId, publicationId, targetKey, requestId: crypto.randomUUID(),
+      purpose: requestText, ownerReadable: sharedDirect ? true : undefined,
+    };
+    nearBottom.current = true;
+    setAttempt(command);
+    setPurpose("");
+    setChecklist(undefined);
+    void transmit(command);
   }
 
   return <>
@@ -513,6 +524,14 @@ export function MatrixAgentChat({ target, groupTitle, owner, callerAccount, call
           <button type="button" className="im-text-button matrix-agent-retry" data-testid="matrix-agent-retry" disabled={pending}
             onClick={() => void perform({ action: "agent-call", roomId, groupRoomId, requestId: call.id, publicationId, targetKey, purpose: call.purpose, ownerReadable: call.ownerReadable, ...binding })}>{call.state ? "重新获取状态" : "重试发送"}</button>}
       </div>)}
+      {attempt && !calls.some(call => call.id === attempt.requestId) && <ChatBubble incoming={false} label="待发消息" testId="matrix-agent-pending-message">
+        <p className="im-pending-chat-text">{attempt.purpose}</p>
+        <p className="im-message-notice" role="status">{pending ? "发送中…" : "发送尚未确认"}</p>
+        {!pending && <>
+          <button className="im-text-button" type="button" onClick={() => void transmit(attempt)}>重试发送</button>
+          <button className="im-text-button" type="button" onClick={() => setAttempt(undefined)}>移除待发送消息</button>
+        </>}
+      </ChatBubble>}
     </div>
     <div className="im-composer-area">
       {(error || copyError || checklistError || requestTooLong) && <p className="im-error" role="alert">

@@ -232,7 +232,7 @@ export class PairedRunnerService {
     } else {
       rows = this.db.prepare('SELECT * FROM paired_runner_turns WHERE runner_id=? ORDER BY rowid DESC LIMIT ?').all(runner.id, limit + 1);
     }
-    const turns = rows.slice(0, limit).reverse().map(publicTurn);
+    const turns = rows.slice(0, limit).reverse().map(row => ({ ...publicTurn(row), outgoingClientId: row.client_id }));
     return { runner: publicRunner(runner, now), turns, nextBefore: rows.length > limit ? turns[0].id : null };
   }
 

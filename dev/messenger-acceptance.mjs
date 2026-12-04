@@ -231,7 +231,11 @@ try {
       expect(sent[1].request).toMatchObject({ actorCode: owner.code, expectedProfileCode: owner.code,
         code: sameNamed[0].code, text: draftedReply.text.trim(), clientId: `agent-draft-${draftedReply.id}` });
       await expect(page.getByTestId('friends-message-input')).toHaveJSProperty('readOnly', true);
-      await expect(page.getByTestId('friends-send')).toBeEnabled();
+      const pendingHandoff = page.getByTestId('friends-pending-message');
+      const retryHandoff = pendingHandoff.getByTestId('friends-pending-retry');
+      await expect(page.getByTestId('friends-message-input')).toHaveValue('');
+      await expect(retryHandoff).toBeEnabled();
+      await expect(pendingHandoff).toContainText(draftedReply.text.trim());
 
       const originalFriend = sameNamed[0];
       const { value: lookup } = await owner.request({ action: 'lookup', code: originalFriend.code });
@@ -249,8 +253,8 @@ try {
       await page.evaluate(() => window.dispatchEvent(new Event('focus')));
       await expect(page.getByTestId('friends-message').filter({ hasText: priorText })).toBeVisible();
       expect(sendRequests).toHaveLength(2);
-      await expect(page.getByTestId('friends-message-input')).toHaveValue(draftedReply.text.trim());
-      await expect(page.getByTestId('friends-send')).toBeEnabled();
+      await expect(page.getByTestId('friends-message-input')).toHaveValue('');
+      await expect(retryHandoff).toBeEnabled();
       check('a confirmed draft does not send itself when a Friends relationship is restored');
 
       await page.keyboard.press('Escape');
@@ -262,11 +266,12 @@ try {
       await expect(page.getByTestId('friends-draft-recipients').or(page.getByTestId('friends-chat'))).toBeVisible();
       await expect(page.getByTestId(`friends-draft-select-${sameNamed[1].code}`)).toHaveCount(0);
       await expect(page.getByTestId('friends-draft-confirmed-recipient')).toContainText(sameNamed[0].code);
-      await expect(page.getByTestId('friends-message-input')).toHaveValue(draftedReply.text.trim());
+      await expect(page.getByTestId('friends-message-input')).toHaveValue('');
+      await expect(pendingHandoff).toContainText(draftedReply.text.trim());
       expect(attempts).toBe(2);
       const priorReply = page.getByTestId('friends-message').filter({ hasText: priorText }).getByTestId('friends-reply-message');
       await expect(priorReply).toBeDisabled();
-      await page.getByTestId('friends-send').click();
+      await retryHandoff.click();
       await expect(page.getByTestId('friends-message-input')).toHaveValue('');
       await expect(page.getByTestId('friends-message-input')).toHaveJSProperty('readOnly', false);
       await expect(priorReply).toBeEnabled();
