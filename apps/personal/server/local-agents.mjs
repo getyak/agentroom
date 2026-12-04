@@ -410,7 +410,7 @@ export async function discoverLocalAgents({ force = false, forceQuota = false, d
     Promise.all(CATALOG.map(agent => readAgentProfile(agent.id, deps))),
     codexCredential(deps),
   ]);
-  const key = JSON.stringify([profiles.map(profile => profile.version), credential, deps.home, deps.env.PATH || '', LOCAL_AGENT_IDS.map((id) => deps.commands?.[id] ?? null)]);
+  const key = JSON.stringify([profiles.map(profile => profile.version), credential, deps.home, deps.env.CODEX_HOME || '', deps.env.PATH || '', LOCAL_AGENT_IDS.map((id) => deps.commands?.[id] ?? null)]);
   const previous = cache.get(key);
   // An explicit refresh should not hold up chats with a still-fresh inventory.
   if (!force && previous?.value && previous.expires > deps.now()) return structuredClone(previous.value);

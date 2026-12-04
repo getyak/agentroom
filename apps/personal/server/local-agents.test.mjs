@@ -331,6 +331,11 @@ test('Codex sends the default model at its lightest effort and honors per-Agent 
   assert.deepEqual(resolveExecution(refreshed), resolveExecution(profile));
   f.deps.env.LOCAL_AGENT_FIXTURE = JSON.stringify({ modelCatalogUnavailable: true });
   assert.deepEqual(await refreshProfile(), refreshed);
+  f.deps.env.CODEX_HOME = join(f.directory, 'another-codex-home');
+  await mkdir(f.deps.env.CODEX_HOME);
+  f.deps.env.LOCAL_AGENT_FIXTURE = JSON.stringify({ catalogLabel: 'Different Codex home' });
+  const other = (await discoverLocalAgents({ deps: f.deps })).agents.find(item => item.id === 'codex').profile;
+  assert.equal(other.models[0].name, 'Different Codex home');
 });
 
 test('missing trusted override never falls back to the host CLI; common user bin search needs no shell', async t => {
