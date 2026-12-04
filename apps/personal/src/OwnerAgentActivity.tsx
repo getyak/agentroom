@@ -119,14 +119,17 @@ export function OwnerAgentActivity({ bridge, account, friendNames, initialConver
   async function mutate(work: () => Promise<unknown>) {
     setBusy(true);
     setActionError("");
+    let succeeded = false;
     try {
       await work();
+      succeeded = true;
     } catch (error) { setActionError(error instanceof Error ? error.message : "操作失败，请重试"); }
     finally {
       try { setActivity(await reload()); setLoadError(""); }
       catch { setActivity(undefined); setHistory(undefined); setLoadError("暂时无法读取 Agent 活动"); }
       setBusy(false);
     }
+    return succeeded;
   }
 
   const names = new Map(activity?.agents.map(agent => [agent.id, agent.name]));
@@ -240,8 +243,8 @@ export function OwnerAgentActivity({ bridge, account, friendNames, initialConver
               <span>{sharing ? "已分享的好友" : "共享会话"}</span>
             </div>
           </div>
-          {sharing ? <OwnerAgentActivitySharing activity={activity} agent={selectedAgent} friendName={friendName} busy={busy}
-            onCommand={input => void mutate(() => command(input))} onOpen={open} openerId={openerId} openerRef={openerRef} />
+          {sharing ? <OwnerAgentActivitySharing key={selectedAgent?.id} activity={activity} agent={selectedAgent} friendName={friendName} busy={busy}
+            onCommand={input => mutate(() => command(input))} onOpen={open} openerId={openerId} openerRef={openerRef} />
             : rows.length > 0 ? <>
               <h3 className="owner-activity-section-title">最近会话</h3>
               <ul className="owner-activity-rows">

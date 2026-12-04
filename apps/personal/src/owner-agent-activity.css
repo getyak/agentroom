@@ -153,6 +153,8 @@
 .owner-activity-chevron { color: var(--im-muted); }
 .owner-activity-row:hover .owner-activity-chevron { color: var(--im-blue); }
 
+.owner-activity-content .owner-activity-mutation-status { margin-block: -18px 0; color: var(--im-blue); font-size: 13px; }
+.owner-activity-mutation-status:not(:empty) { padding-top: 12px; }
 .owner-activity-friends { margin-top: -5px; }
 .owner-activity-state { gap: 5px; color: var(--im-muted); font-size: 12px; }
 .owner-activity-person .owner-activity-state.available { color: var(--im-blue); }
@@ -285,7 +287,6 @@
 @container (max-width: 450px) {
   .owner-activity-controls > * { width: 100%; }
   .owner-activity-tabs button { flex: 1; }
-  .owner-activity-filter select { flex: 1; max-width: 100%; }
   .owner-activity-filter select { flex: 1; max-width: 100%; }
   .owner-activity-overview { grid-template-columns: minmax(0, 1fr) auto; gap: 12px; }
   .owner-activity-overview-icon { display: none; }

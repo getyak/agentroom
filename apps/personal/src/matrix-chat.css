@@ -190,6 +190,7 @@
 .matrix-discard-body p { margin: 0; font-size: 13px; line-height: 1.6; }
 .matrix-discard-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 
+.matrix-agent-consent { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px; padding: 5px; }
 .matrix-agent-turn .matrix-agent-delivery { width: fit-content; margin-inline-start: auto; padding: 4px 8px; border-radius: 6px; }
 .matrix-agent-turn .matrix-agent-delivery[data-approval-state="denied"] { color: var(--im-ink); background: var(--im-well); }
 

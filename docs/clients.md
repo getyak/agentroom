@@ -250,7 +250,7 @@ The left rail opens Agent Activity for the current Matrix source account and dev
 | First direct message | `matrix-agent-owner-disclosure`, `matrix-agent-owner-consent`, `matrix-agent-call-submit` |
 | Read-only activity and history | `owner-agent-activity`, `owner-agent-activity-back`, `owner-agent-activity-conversations`, `owner-agent-activity-row`, `owner-agent-activity-history`, `owner-agent-activity-more` |
 | Empty results and retry | `owner-agent-activity-empty`, `owner-agent-activity-clear-filter`, `owner-agent-activity-load-error`, `owner-agent-activity-retry` |
-| Share with friends and manage grants | `owner-agent-activity-sharing`, `owner-agent-activity-agent`, `owner-agent-activity-friend`, `owner-agent-activity-share`, `owner-agent-activity-grant`, `owner-agent-activity-grant-history`, `owner-agent-activity-revoke` |
+| Share with friends and manage grants | `owner-agent-activity-sharing`, `owner-agent-activity-agent`, `owner-agent-activity-friend`, `owner-agent-activity-share`, `owner-agent-activity-grant`, `owner-agent-activity-grant-history`, `owner-agent-activity-revoke`, `owner-agent-activity-mutation-status` |
 
 Local action rows and details identify the requesting Agent, original conversation, and bound request where available. Fallback names preserve an attributable service identity. Relationship details show the person, room or affected Agent and use the domain's existing actions. Matrix Agent calls preserve the explicit duration and selected file revisions. A changed workspace version keeps the conflict visible with the original review controls.
 
