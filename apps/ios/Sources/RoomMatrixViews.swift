@@ -1,5 +1,7 @@
+import CoreTransferable
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 struct RoomMatrixAccountView: View {
     let store: RoomStore
@@ -354,7 +356,11 @@ private struct RoomMatrixChatView: View {
     @State private var composer = RoomMatrixComposerState()
     @State private var friendsSessionID: UUID
     @State private var replyForegroundGeneration = UUID()
-    @FocusState private var composerFocused: Bool
+    @State private var composerFocused = false
+    @State private var isComposing = false
+    @State private var nearBottom = true
+    @State private var timestampReveal: CGFloat = 0
+    @Environment(\.calendar) private var calendar
     @Environment(\.scenePhase) private var scenePhase
     @AccessibilityFocusState private var quoteFocus: String?
     @State private var pendingQuoteFocus: RoomMatrixReplyJump?
@@ -381,8 +387,13 @@ private struct RoomMatrixChatView: View {
     }
 
     var body: some View {
-        ScrollViewReader { scroll in
-            timeline(scroll: scroll)
+        VStack(spacing: 0) {
+            ScrollViewReader { scroll in
+                timeline(scroll: scroll)
+            }
+            if matrix.owner == owner, matrix.account != nil {
+                composerBar
+            }
         }
         .background(RoomTheme.page.ignoresSafeArea())
         .navigationTitle(room.title)
@@ -400,6 +411,7 @@ private struct RoomMatrixChatView: View {
         }
         .onDisappear {
             composer = RoomMatrixComposerState()
+            composerFocused = false
             pendingQuoteFocus = nil
             quoteFocus = nil
             matrix.closeMessages(roomId: room.id, owner: owner)
@@ -437,34 +449,60 @@ private struct RoomMatrixChatView: View {
         )) {
             RoomMatrixTextFilePreviewView(matrix: matrix, owner: owner, roomID: room.id)
         }
-        .safeAreaInset(edge: .bottom) {
-            if matrix.owner == owner, matrix.account != nil {
-                VStack(alignment: .leading, spacing: 6) {
-                    if composer.hasUnknownOutcome {
-                        Text("Send status unknown. Check this conversation for the message.")
-                            .font(.footnote).foregroundStyle(.secondary)
-                            .accessibilityIdentifier("room-matrix-send-unknown")
+        .modifier(RoomMatrixErrorAlert(matrix: matrix))
+    }
+
+    private var composerBar: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if composer.hasUnknownOutcome {
+                Text("Send status unknown. Check this conversation for the message.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("room-matrix-send-unknown")
+            }
+            if composer.replyTarget != nil { replyDraft }
+            HStack(alignment: .bottom, spacing: 12) {
+                RoomChatInput(placeholder: String(localized: "Message"),
+                              text: Binding(get: { composer.text }, set: { composer.replaceText($0) }),
+                              focused: $composerFocused, isEditable: scenePhase == .active,
+                              isComposing: $isComposing,
+                              accessibilityID: "room-matrix-message-composer", onSend: send)
+                    .frame(minHeight: 44)
+                if composer.text.isEmpty, !isComposing {
+                    RoomChatDictationButton(isEnabled: canDictate, onTranscript: appendDictation) { message in
+                        if canDictate { matrix.errorMessage = message }
                     }
-                    if composer.replyTarget != nil { replyDraft }
-                    HStack(spacing: 12) {
-                        TextField("Message", text: Binding(get: { composer.text }, set: { composer.replaceText($0) }), axis: .vertical)
-                            .lineLimit(1...5)
-                            .focused($composerFocused)
-                            .accessibilityIdentifier("room-matrix-message-composer")
-                        Button("Send", systemImage: "arrow.up.circle.fill", action: send)
-                            .labelStyle(.iconOnly)
-                            .font(.title2)
-                            .frame(minWidth: 44, minHeight: 44)
-                            .disabled(scenePhase != .active || !composer.canSend ||
-                                      (composer.replyTarget != nil && replyOriginal == nil))
-                            .accessibilityIdentifier("room-matrix-message-send")
+                    .id(store.accountSessionID)
+                } else {
+                    Button(action: send) {
+                        Image(systemName: "return")
+                            .font(.body.weight(.semibold))
+                            .frame(width: 44, height: 44)
+                            .foregroundStyle(RoomTheme.onAccent)
+                            .background(RoomTheme.actionFill, in: .circle)
                     }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Send")
+                        .disabled(scenePhase != .active || isComposing || !composer.canSend ||
+                                  (composer.replyTarget != nil && replyOriginal == nil))
+                        .accessibilityIdentifier("room-matrix-message-send")
                 }
-                .padding(.horizontal)
-                .background(.bar)
             }
         }
-        .modifier(RoomMatrixErrorAlert(matrix: matrix))
+        .padding(.horizontal)
+        .background(.bar)
+    }
+
+    private var canDictate: Bool {
+        hasCurrentReplyOwner && !isComposing && !composer.isSending
+            && matrix.openTimelineID(roomID: room.id, owner: owner) != nil
+    }
+
+    private func appendDictation(_ transcript: String) {
+        guard scenePhase == .active, canDictate else { return }
+        let draft = composer.text
+        let separator = draft.isEmpty || draft.last?.isWhitespace == true ? "" : " "
+        composer.replaceText(draft + separator + transcript)
+        composerFocused = true
     }
 
     private func timeline(scroll: ScrollViewProxy) -> some View {
@@ -483,52 +521,16 @@ private struct RoomMatrixChatView: View {
                     .disabled(matrix.isLoadingEarlier)
                     .accessibilityIdentifier("room-matrix-load-earlier")
                 }
-                ForEach(rows, id: \.id) { message in
+                ForEach(Array(rows.enumerated()), id: \.element.id) { index, message in
                     let focusRequest = pending.flatMap { $0.targetID == message.id ? $0 : nil }
-                    VStack(alignment: message.isMine ? .trailing : .leading, spacing: 4) {
-                        if !message.isMine {
-                            HStack(spacing: 5) {
-                                RoomMatrixAvatarView(matrix: matrix, owner: owner, room: room, message: message, size: 20)
-                                Text(verbatim: message.sender).font(.caption).foregroundStyle(.secondary)
-                            }
+                    let previous = index > 0 ? rows[index - 1].time : nil
+                    VStack(spacing: 10) {
+                        if let date = message.time,
+                           RoomChatTimeGrouping.startsGroup(at: date, after: previous, calendar: calendar) {
+                            RoomChatTimeDivider(date: date, previous: previous)
                         }
-                        VStack(alignment: .leading, spacing: 6) {
-                            if message.replyTo != nil {
-                                replyReference(for: message, quote: replies.quote(for: message), scroll: scroll)
-                            }
-                            bubbleContent(message).textSelection(.enabled)
-                        }
-                        .padding(12)
-                        .background(message.isMine ? RoomTheme.accent.opacity(0.16) : RoomTheme.surface,
-                                    in: .rect(cornerRadius: 18))
-                        if message.time != nil || (timelineID != nil && message.supportsTextReply) {
-                            HStack(spacing: 4) {
-                                if let time = message.time {
-                                    Text(time, style: .time).font(.caption2).foregroundStyle(.secondary)
-                                }
-                                if timelineID != nil, message.supportsTextReply {
-                                    Button("Reply", systemImage: "arrowshape.turn.up.left") { selectReply(message) }
-                                        .labelStyle(.iconOnly)
-                                        .font(.footnote)
-                                        .frame(minWidth: 44, minHeight: 44)
-                                        .contentShape(Rectangle())
-                                        .buttonStyle(.plain)
-                                        .foregroundStyle(.secondary)
-                                        .disabled(scenePhase != .active || !hasCurrentReplyOwner || composer.isSending)
-                                        .accessibilityIdentifier("room-matrix-reply-to-\(message.id)")
-                                }
-                            }
-                        }
-                        if message.state == .sending {
-                            Text("Queued").font(.caption).foregroundStyle(.secondary)
-                        } else if message.state == .failed {
-                            Text("Send not confirmed").font(.caption).foregroundStyle(.secondary)
-                        }
+                        messageRow(message, quote: replies.quote(for: message), timelineID: timelineID, scroll: scroll)
                     }
-                    .frame(maxWidth: .infinity, alignment: message.isMine ? .trailing : .leading)
-                    .accessibilityElement(children: .contain)
-                    .accessibilityFocused($quoteFocus, equals: message.id)
-                    .accessibilityIdentifier("room-matrix-message-\(message.id)")
                     .id(message.id)
                     .task(id: focusRequest) {
                         // A lazy row may only be created after scrollTo. Already
@@ -550,12 +552,122 @@ private struct RoomMatrixChatView: View {
             .padding()
         }
         .defaultScrollAnchor(.bottom, for: .initialOffset)
+        .defaultScrollAnchor(.bottom, for: .alignment)
+        .defaultScrollAnchor(nearBottom ? .bottom : .top, for: .sizeChanges)
+        .scrollDismissesKeyboard(.interactively)
+        .roomChatTimestampSwipe(reveal: $timestampReveal)
+        .onScrollGeometryChange(for: Bool.self) { geometry in
+            let visibleBottom = geometry.contentOffset.y + geometry.containerSize.height - geometry.contentInsets.bottom
+            return geometry.contentSize.height - visibleBottom <= 36
+        } action: { _, current in
+            nearBottom = current
+        }
         .onChange(of: pendingIsCurrent) { _, current in
             if current == false, pendingQuoteFocus == pending { pendingQuoteFocus = nil }
         }
         .onChange(of: timelineID) { _, current in
             if pendingQuoteFocus?.timelineID != current { pendingQuoteFocus = nil }
             quoteFocus = nil
+        }
+    }
+
+    private func messageRow(_ message: RoomMatrixMessage, quote: RoomMatrixReplyTargets.Quote?,
+                            timelineID: UUID?, scroll: ScrollViewProxy) -> some View {
+        let canReply = timelineID != nil && message.supportsTextReply
+        let canSelectReply = scenePhase == .active && hasCurrentReplyOwner && !composer.isSending
+        let timestamp = message.time.map { $0.formatted(date: .omitted, time: .shortened) }
+        return RoomChatTimestampRow(date: message.time, reveal: timestampReveal) {
+            VStack(alignment: message.isMine ? .trailing : .leading, spacing: 4) {
+                if !message.isMine {
+                    HStack(spacing: 5) {
+                        RoomMatrixAvatarView(matrix: matrix, owner: owner, room: room, message: message, size: 20)
+                        Text(verbatim: message.sender).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                HStack(alignment: .bottom, spacing: 4) {
+                    if message.isMine, canReply {
+                        replyShortcut(for: message, isEnabled: canSelectReply)
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        if message.replyTo != nil {
+                            replyReference(for: message, quote: quote, scroll: scroll)
+                        }
+                        bubbleContent(message)
+                    }
+                    .padding(12)
+                    .background(message.isMine ? RoomTheme.accent.opacity(0.16) : RoomTheme.surface,
+                                in: .rect(cornerRadius: 18))
+                    .contextMenu {
+                        messageActions(message, timelineID: timelineID, canReply: canReply && canSelectReply)
+                    }
+                    if !message.isMine, canReply {
+                        replyShortcut(for: message, isEnabled: canSelectReply)
+                    }
+                }
+                if message.state == .sending {
+                    Text("Queued").font(.caption).foregroundStyle(.secondary)
+                } else if message.state == .failed {
+                    Text("Send not confirmed").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: message.isMine ? .trailing : .leading)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityValue(timestamp.map { String(localized: "Message time \($0)") } ?? "", isEnabled: timestamp != nil)
+        .accessibilityFocused($quoteFocus, equals: message.id)
+        .accessibilityIdentifier("room-matrix-message-\(message.id)")
+    }
+
+    private func replyShortcut(for message: RoomMatrixMessage, isEnabled: Bool) -> some View {
+        Button("Reply", systemImage: "arrowshape.turn.up.left") { selectReply(message) }
+            .labelStyle(.iconOnly)
+            .font(.footnote)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .disabled(!isEnabled)
+            .accessibilityIdentifier("room-matrix-reply-to-\(message.id)")
+    }
+
+    @ViewBuilder
+    private func messageActions(_ message: RoomMatrixMessage, timelineID: UUID?, canReply: Bool) -> some View {
+        if canReply {
+            Button("Reply", systemImage: "arrowshape.turn.up.left") { selectReply(message) }
+                .accessibilityIdentifier("room-matrix-message-reply")
+        }
+        if let timelineID, scenePhase == .active, hasCurrentReplyOwner, Self.decryptedText(of: message) != nil {
+            let foreground = replyForegroundGeneration
+            Button("Copy", systemImage: "doc.on.doc") {
+                guard replyForegroundGeneration == foreground,
+                      let text = currentDecryptedText(of: message, timelineID: timelineID) else { return }
+                UIPasteboard.general.string = text
+            }
+            .accessibilityIdentifier("room-matrix-message-copy")
+            ShareLink(item: RoomMatrixShareText(load: {
+                guard replyForegroundGeneration == foreground else { return nil }
+                return currentDecryptedText(of: message, timelineID: timelineID)
+            }), preview: SharePreview(Text("Message"))) {
+                Label("Forward or share", systemImage: "square.and.arrow.up")
+            }
+            .accessibilityIdentifier("room-matrix-message-share")
+        }
+    }
+
+    private func currentDecryptedText(of message: RoomMatrixMessage, timelineID: UUID) -> String? {
+        guard scenePhase == .active, hasCurrentReplyOwner,
+              matrix.openTimelineID(roomID: room.id, owner: owner) == timelineID,
+              let current = messages.first(where: { $0.id == message.id }),
+              current.sender == message.sender, current.body == message.body else { return nil }
+        return Self.decryptedText(of: current)
+    }
+
+    private static func decryptedText(of message: RoomMatrixMessage) -> String? {
+        guard message.state == .sent, message.isRemoteOriginal, message.id.hasPrefix("$") else { return nil }
+        switch message.body {
+        case .text(let text) where text.contains(where: { !$0.isWhitespace }): return text
+        case .image(_, let caption) where message.imageRevision != nil: return caption
+        default: return nil
         }
     }
 
@@ -682,7 +794,7 @@ private struct RoomMatrixChatView: View {
     }
 
     private func send() {
-        guard scenePhase == .active, let account = matrix.account,
+        guard scenePhase == .active, !isComposing, let account = matrix.account,
               let timelineID = matrix.openTimelineID(roomID: room.id, owner: owner),
               composer.replyTarget == nil || replyOriginal != nil,
               let submission = composer.begin() else { return }
@@ -698,6 +810,17 @@ private struct RoomMatrixChatView: View {
             }
             guard matrix.owner == owner, matrix.account == account, isSameReplyOwner() else { return }
             composer.complete(submission, outcome: outcome)
+        }
+    }
+}
+
+private struct RoomMatrixShareText: Transferable {
+    let load: @MainActor @Sendable () -> String?
+
+    static var transferRepresentation: some TransferRepresentation {
+        DataRepresentation(exportedContentType: .utf8PlainText) { item in
+            guard let text = await item.load() else { throw CocoaError(.userCancelled) }
+            return Data(text.utf8)
         }
     }
 }

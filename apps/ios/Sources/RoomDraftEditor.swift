@@ -47,6 +47,12 @@ final class RoomDraftEditor {
         }
     }
 
+    func append(_ text: String, chatID: String, access: RoomDraftAccess?, store: RoomStore) {
+        if let access { restore(access) }
+        let previous = draft(for: chatID).text
+        edit(previous.isEmpty ? text : previous + "\n\n" + text, chatID: chatID, access: access, store: store)
+    }
+
     func refresh(_ access: RoomDraftAccess, store: RoomStore) {
         restore(access)
         enqueue(access, read: true, store: store)

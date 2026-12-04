@@ -22,6 +22,9 @@
     <key>AgentRoomFriendsURL</key><string>$(AGENTROOM_FRIENDS_URL)</string>
     <key>AgentRoomPushEnvironment</key><string>$(AGENTROOM_PUSH_ENV)</string>
     <key>NSCameraUsageDescription</key><string>Scan an AgentRoom friend invitation.</string>
+    <key>NSMicrophoneUsageDescription</key><string>Use the microphone to dictate chat messages.</string>
+    <key>NSSpeechRecognitionUsageDescription</key><string>Turn your speech into a chat draft using on-device speech recognition.</string>
+    <key>NSPhotoLibraryUsageDescription</key><string>Show your recent photos when you add a photo to a chat.</string>
     <key>NSLocalNetworkUsageDescription</key><string>Connect to the AgentRoom workspace you paired.</string>
     <key>NSSupportsLiveActivities</key><true/>
     <key>NSAppTransportSecurity</key>

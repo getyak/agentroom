@@ -1686,6 +1686,17 @@ final class RoomStore {
         }
     }
 
+    func canStageForward(to chat: RoomChat) -> Bool {
+        switch chat.kind {
+        case .friend:
+            friendsConversationScope(in: chat) != nil
+        case .group:
+            session != nil && groupSummaries[chat.id]?.membership == "joined" && groupAccess.scope(for: chat.id) != nil
+        case .agent:
+            false
+        }
+    }
+
     private func friendsMessagePage(before messageID: String, in chat: RoomChat, account current: AccountCredentials)
         async throws -> (messages: [RoomMessage], cursor: String?) {
         let service = FriendsTransport(http: http, origin: current.origin)

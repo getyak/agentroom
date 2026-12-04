@@ -347,10 +347,15 @@ struct RoomMessage: Identifiable, Hashable, Sendable {
         isMine == other.isMine && sender == other.sender && senderId == other.senderId && isAgent == other.isAgent
     }
 
-    func sharesTimeGroup(with other: RoomMessage?, calendar: Calendar) -> Bool {
-        guard let other, hasSameAuthor(as: other) else { return false }
-        guard let time, let otherTime = other.time else { return time == nil && other.time == nil }
-        return calendar.isDate(time, equalTo: otherTime, toGranularity: .minute)
+}
+
+enum RoomChatTimeGrouping {
+    static let gap: TimeInterval = 15 * 60
+
+    static func startsGroup(at date: Date?, after previous: Date?, calendar: Calendar) -> Bool {
+        guard let date else { return false }
+        guard let previous else { return true }
+        return !calendar.isDate(previous, inSameDayAs: date) || date.timeIntervalSince(previous) >= gap
     }
 }
 

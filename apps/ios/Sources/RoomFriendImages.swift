@@ -1,6 +1,7 @@
 import CoreTransferable
 import Foundation
 import ImageIO
+import Photos
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
@@ -49,13 +50,44 @@ struct RoomFriendPhoto: Transferable, Sendable {
         RoomServerError(status: 0, message: String(localized: "This photo is too large. Choose a smaller photo."))
     }
 
+    @MainActor
+    static func loadRecent(assetID: String) async throws -> Self {
+        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        guard status == .authorized || status == .limited,
+              let asset = PHAsset.fetchAssets(withLocalIdentifiers: [assetID], options: nil).firstObject,
+              asset.mediaType == .image else { throw unreadable }
+        let options = PHImageRequestOptions()
+        options.deliveryMode = .highQualityFormat
+        options.isNetworkAccessAllowed = true
+        let data: Data? = await withCheckedContinuation { continuation in
+            PHImageManager.default().requestImageDataAndOrientation(for: asset, options: options) { data, _, _, _ in
+                continuation.resume(returning: data)
+            }
+        }
+        try Task.checkCancellation()
+        guard let data, !data.isEmpty else { throw unreadable }
+        guard data.count <= 32 * 1024 * 1024 else { throw tooLarge }
+        return try await normalize(data)
+    }
+
+    private static func normalize(_ data: Data) async throws -> Self {
+        let noCache = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let source = CGImageSourceCreateWithData(data as CFData, noCache) else { throw unreadable }
+        return try normalize(source)
+    }
+
     private static func normalize(_ url: URL) throws -> Self {
         guard let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 32 * 1024 * 1024 else {
             throw tooLarge
         }
         let noCache = [kCGImageSourceShouldCache: false] as CFDictionary
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, noCache),
-              let type = CGImageSourceGetType(source) as String?,
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, noCache) else { throw unreadable }
+        return try normalize(source)
+    }
+
+    private static func normalize(_ source: CGImageSource) throws -> Self {
+        let noCache = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let type = CGImageSourceGetType(source) as String?,
               [UTType.jpeg, .png, .heic, .heif, .tiff, .webP, .gif].contains(where: { $0.identifier == type }),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = properties[kCGImagePropertyPixelWidth] as? Int,

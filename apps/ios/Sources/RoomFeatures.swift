@@ -9,6 +9,7 @@ struct RoomChatView: View {
     let isActiveChat: Bool
     let allowReadObservation: Bool
     let openContact: (() -> Void)?
+    let stageForward: (RoomChat, String) -> Bool
     let excerpt: RoomAgentExcerptRoute?
     let stageExcerpt: (RoomAgentExcerptRoute, String) -> Bool
     let isExcerptActive: (RoomAgentExcerptRoute) -> Bool
@@ -22,6 +23,10 @@ struct RoomChatView: View {
     @State private var sending = false
     @State private var uncertainTextRemoval: String?
     @State private var nearBottom = true
+    @State private var timestampReveal: CGFloat = 0
+    @State private var composerSheet: RoomChatComposerSheet?
+    @State private var opensFilesAfterPanel = false
+    @State private var dictationError: String?
     @State private var visibleTailID: String?
     @State private var topVisibleMessageID: String?
     @State private var olderHistoryRequest: OlderHistoryRequest?
@@ -30,7 +35,7 @@ struct RoomChatView: View {
     @State private var groupTarget: String?
     @State private var showsGroupRoster = false
     @State private var replyTarget: RoomMessage?
-    @State private var photoSelection: PhotosPickerItem?
+    @State private var photoSelection: RoomChatPhotoSelection?
     @State private var photoSelectionScope: RoomFriendImageScope?
     @State private var photoDraft: RoomFriendPhoto?
     @State private var photoDraftScope: RoomFriendImageScope?
@@ -50,7 +55,8 @@ struct RoomChatView: View {
     @State private var excerptReview: RoomAgentExcerptReview?
     @State private var excerptSubmission: RoomAgentExcerptSubmission?
     @State private var excerptAttempt: ExcerptAttempt?
-    @FocusState private var composerFocused: Bool
+    @State private var composerFocused = false
+    @State private var isComposing = false
 
     private struct TimelineLoad: Equatable {
         let phase: ScenePhase
@@ -120,7 +126,7 @@ struct RoomChatView: View {
     }
 
     private var visibleRead: VisibleRead? {
-        guard allowReadObservation, scenePhase == .active, !showsGroupRoster, viewingPhoto == nil,
+        guard allowReadObservation, scenePhase == .active, !showsGroupRoster, viewingPhoto == nil, composerSheet == nil,
               let tail = store.friendsReadTailID(in: chat), visibleTailID == tail else { return nil }
         return VisibleRead(messageId: tail, sessionID: store.accountSessionID,
                            generation: store.friendsTimelineGeneration,
@@ -155,56 +161,59 @@ struct RoomChatView: View {
         let pickerID = textFilePickerID
         let reaction = reactionAttempt?.context == reactionAccess ? reactionAttempt : nil
         ScrollViewReader { scroll in
-            ScrollView {
-                timeline(scroll: scroll, tailID: tailID, loadingOlder: olderRequest != nil, pendingText: pendingText)
-                    .padding(.horizontal, 17)
-                    .padding(.vertical, 16)
-            }
-            .scrollPosition(id: $topVisibleMessageID, anchor: .top)
-            .defaultScrollAnchor(.bottom, for: .initialOffset)
-            .scrollDismissesKeyboard(.interactively)
-            .onChange(of: messages.last?.id) { _, _ in
-                if nearBottom || (chat.kind == .agent && messages.last?.isMine == true) {
-                    withAnimation(reduceMotion ? nil : .snappy) { scroll.scrollTo("timeline-bottom", anchor: .bottom) }
+            VStack(spacing: 0) {
+                ScrollView {
+                    timeline(scroll: scroll, tailID: tailID, loadingOlder: olderRequest != nil, pendingText: pendingText)
+                        .padding(.horizontal, 17)
+                        .padding(.vertical, 16)
                 }
-            }
-            .onChange(of: pendingText.last?.id) { _, id in
-                if id != nil {
-                    withAnimation(reduceMotion ? nil : .snappy) { scroll.scrollTo("timeline-bottom", anchor: .bottom) }
-                }
-            }
-            .confirmationDialog("Remove this pending message?", isPresented: Binding(
-                get: { uncertainTextRemoval != nil },
-                set: { if !$0 { uncertainTextRemoval = nil } }
-            ), titleVisibility: .visible) {
-                Button("Remove from queue", role: .destructive) {
-                    if let id = uncertainTextRemoval { store.removePendingFriendsText(in: chat, id: id) }
-                    uncertainTextRemoval = nil
-                }
-            } message: {
-                Text("The message may already have reached the conversation. Removing it only clears this iPhone’s pending copy.")
-            }
-            .accessibilityIdentifier("room-chat-detail")
-            .overlay(alignment: .bottomTrailing) {
-                if !nearBottom, tailID != nil {
-                    Button {
+                .scrollPosition(id: $topVisibleMessageID, anchor: .top)
+                .defaultScrollAnchor(.bottom, for: .initialOffset)
+                .defaultScrollAnchor(.bottom, for: .alignment)
+                .defaultScrollAnchor(nearBottom ? .bottom : .top, for: .sizeChanges)
+                .roomChatTimestampSwipe(reveal: $timestampReveal)
+                .scrollDismissesKeyboard(.interactively)
+                .onChange(of: messages.last?.id) { _, _ in
+                    if nearBottom || (chat.kind == .agent && messages.last?.isMine == true) {
                         withAnimation(reduceMotion ? nil : .snappy) { scroll.scrollTo("timeline-bottom", anchor: .bottom) }
-                    } label: {
-                        Label("Jump to latest message", systemImage: "arrow.down")
-                            .labelStyle(.iconOnly)
-                            .font(.headline)
-                            .frame(width: 44, height: 44)
-                            .background(RoomTheme.surface, in: .circle)
-                            .overlay { Circle().strokeBorder(RoomTheme.secondarySurface) }
                     }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(RoomTheme.accent)
-                    .accessibilityIdentifier("room-chat-latest")
-                    .padding(.trailing, 17)
-                    .padding(.bottom, 8)
                 }
-            }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
+                .onChange(of: pendingText.last?.id) { _, id in
+                    if id != nil {
+                        withAnimation(reduceMotion ? nil : .snappy) { scroll.scrollTo("timeline-bottom", anchor: .bottom) }
+                    }
+                }
+                .confirmationDialog("Remove this pending message?", isPresented: Binding(
+                    get: { uncertainTextRemoval != nil },
+                    set: { if !$0 { uncertainTextRemoval = nil } }
+                ), titleVisibility: .visible) {
+                    Button("Remove from queue", role: .destructive) {
+                        if let id = uncertainTextRemoval { store.removePendingFriendsText(in: chat, id: id) }
+                        uncertainTextRemoval = nil
+                    }
+                } message: {
+                    Text("The message may already have reached the conversation. Removing it only clears this iPhone’s pending copy.")
+                }
+                .accessibilityIdentifier("room-chat-detail")
+                .overlay(alignment: .bottomTrailing) {
+                    if !nearBottom, tailID != nil {
+                        Button {
+                            withAnimation(reduceMotion ? nil : .snappy) { scroll.scrollTo("timeline-bottom", anchor: .bottom) }
+                        } label: {
+                            Label("Jump to latest message", systemImage: "arrow.down")
+                                .labelStyle(.iconOnly)
+                                .font(.headline)
+                                .frame(width: 44, height: 44)
+                                .background(RoomTheme.surface, in: .circle)
+                                .overlay { Circle().strokeBorder(RoomTheme.secondarySurface) }
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(RoomTheme.accent)
+                        .accessibilityIdentifier("room-chat-latest")
+                        .padding(.trailing, 17)
+                        .padding(.bottom, 8)
+                    }
+                }
                 if let notice = store.sharedReadOnlyNotice(chat) {
                     let expired = store.isExpiredSharedChat(chat)
                     VStack(alignment: .leading, spacing: 0) {
@@ -230,8 +239,9 @@ struct RoomChatView: View {
                         if draftActions.hasConflict {
                             draftConflict
                         }
-                        composer(scroll: scroll)
+                        composer
                     }
+                    .background(RoomTheme.page)
                 }
             }
             .task(id: RoomChatPhotoTaskKey(scope: photoScope, attempt: photoSend.attempt)) { await sendPhoto(scroll: scroll) }
@@ -284,6 +294,37 @@ struct RoomChatView: View {
                         .accessibilityIdentifier("room-stop-tracking-run")
                 }
             }
+        }
+        .sheet(item: $composerSheet, onDismiss: {
+            if opensFilesAfterPanel {
+                opensFilesAfterPanel = false
+                if isActiveChat { chooseTextFiles() }
+            }
+        }) { sheet in
+            switch sheet {
+            case .attachments:
+                if isActiveChat { attachmentPanel(sessionID: store.accountSessionID) }
+            case .share(let request):
+                if let text = shareableText(for: request) {
+                    RoomChatSharePanel(text: text, destinations: forwardDestinations) { destination in
+                        guard let current = shareableText(for: request) else { return false }
+                        return stageForward(destination, current)
+                    }
+                }
+            }
+        }
+        .onChange(of: isActiveChat) { _, active in
+            if !active {
+                opensFilesAfterPanel = false
+                composerSheet = nil
+            }
+        }
+        .onChange(of: store.accountSessionID) { _, _ in
+            opensFilesAfterPanel = false
+            composerSheet = nil
+        }
+        .onChange(of: composerSheet != nil) { _, presented in
+            if presented { composerFocused = false }
         }
         .sheet(isPresented: $showsGroupRoster) {
             if let groupDetail { RoomGroupRoster(detail: groupDetail, store: store) }
@@ -408,11 +449,15 @@ struct RoomChatView: View {
             if messages.isEmpty && pending.isEmpty && pendingText.isEmpty {
                 emptyChat
             }
-            ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
-                let previous = index > 0 ? messages[index - 1] : nil
-                let next = index + 1 < messages.count ? messages[index + 1] : nil
-                messageRow(message, previous: previous, next: next, scroll: scroll)
-                    .id(message.id)
+            ForEach(timedMessages, id: \.message.id) { entry in
+                VStack(spacing: 5) {
+                    if let date = entry.message.time,
+                       RoomChatTimeGrouping.startsGroup(at: date, after: entry.previousTime, calendar: calendar) {
+                        RoomChatTimeDivider(date: date, previous: entry.previousTime)
+                    }
+                    messageRow(entry.message, previous: entry.previous, scroll: scroll)
+                }
+                .id(entry.message.id)
             }
             ForEach(pending, id: \.id) { approval in
                 NavigationLink {
@@ -430,7 +475,7 @@ struct RoomChatView: View {
                     guard messages.last?.id == tailID else { return }
                     visibleTailID = visible ? tailID : nil
                 }
-                .id(tailID)
+                .id("timeline-read-" + (tailID ?? "empty"))
                 .accessibilityHidden(true)
             ForEach(pendingText) { item in
                 pendingTextBubble(item, isFirst: item.id == pendingText.first?.id, scroll: scroll)
@@ -443,6 +488,17 @@ struct RoomChatView: View {
         .scrollTargetLayout(isEnabled: chat.kind != .agent)
     }
 
+    private var timedMessages: [(message: RoomMessage, previous: RoomMessage?, previousTime: Date?)] {
+        var previous: RoomMessage?
+        var previousTime: Date?
+        return messages.map { message in
+            let entry = (message, previous, previousTime)
+            previous = message
+            if let date = message.time { previousTime = date }
+            return entry
+        }
+    }
+
     private func pendingTextBubble(_ pending: RoomStore.PendingFriendsText, isFirst: Bool, scroll: ScrollViewProxy) -> some View {
         let item = pending.submission
         let quote = item.replyTo.flatMap { id in messages.first { $0.id == id } }
@@ -452,11 +508,11 @@ struct RoomChatView: View {
         let row = RoomMessage(id: pending.id, text: item.text, sender: store.session?.name ?? "",
                               isMine: true, time: item.createdAt, targetAgentName: target, replyTo: item.replyTo)
         return VStack(alignment: .trailing, spacing: 4) {
-            RoomMessageBubble(message: row, showsSender: false, showsTime: false, quote: quote,
+            RoomMessageBubble(message: row, showsSender: false, quote: quote,
                               avatar: store.avatar(for: row, in: chat), senderKind: .person, store: store,
                               usesMarkdownBlocks: false, onJump: {
                                   if let quote { scroll.scrollTo(quote.id, anchor: .center) }
-                              }, onReply: nil, onOpenPhoto: nil)
+                              }, onReply: nil, onShare: nil, reactions: nil, onOpenPhoto: nil)
             if pending.isSending {
                 Text("Sending…")
                     .accessibilityIdentifier("room-friends-text-sending")
@@ -555,33 +611,44 @@ struct RoomChatView: View {
     }
 
     @ViewBuilder
-    private func messageRow(_ message: RoomMessage, previous: RoomMessage?, next: RoomMessage?, scroll: ScrollViewProxy) -> some View {
+    private func messageRow(_ message: RoomMessage, previous: RoomMessage?, scroll: ScrollViewProxy) -> some View {
         let startsGroup = previous.map { !message.hasSameAuthor(as: $0) } ?? true
-        let endsGroup = !message.sharesTimeGroup(with: next, calendar: calendar)
-        if let time = message.time,
-           previous?.time.map({ !calendar.isDate($0, inSameDayAs: time) }) ?? true {
-            Text(time, style: .date)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 9)
-        }
         let quote = message.replyTo.flatMap { target in messages.first { $0.id == target } }
-        RoomMessageBubble(message: message, showsSender: startsGroup && !message.isMine, showsTime: endsGroup, quote: quote,
-            avatar: startsGroup ? store.avatar(for: message, in: chat) : nil,
-            senderKind: message.isAgent || (chat.kind == .agent && !message.isMine) ? .agent : .person, store: store,
-            usesMarkdownBlocks: message.isAgent || (chat.kind == .agent && !message.isMine),
-            onJump: {
-                if let quote {
-                    withAnimation(reduceMotion ? nil : .snappy) { scroll.scrollTo(quote.id, anchor: .center) }
-                }
-            }, onReply: store.supportsFriendReplies && chat.kind != .agent && !sending && photoSend.request == nil ? {
-                replyTarget = message
-                composerFocused = true
-            } : nil, onOpenPhoto: message.friendImage != nil && photoScope != nil ? {
-                photoViewer = RoomChatPhotoViewer(scope: photoScope, messageID: message.id)
-            } : nil)
-            .accessibilityIdentifier("room-message-\(message.id)")
+        let reactions = reactionControls(for: message)
+        let request = RoomChatShareRequest(messageID: message.id, sessionID: store.accountSessionID, text: message.text)
+        RoomChatTimestampRow(date: message.time, reveal: timestampReveal) {
+            RoomMessageBubble(message: message, showsSender: startsGroup && !message.isMine, quote: quote,
+                avatar: startsGroup ? store.avatar(for: message, in: chat) : nil,
+                senderKind: message.isAgent || (chat.kind == .agent && !message.isMine) ? .agent : .person, store: store,
+                usesMarkdownBlocks: message.isAgent || (chat.kind == .agent && !message.isMine),
+                onJump: {
+                    if let quote {
+                        withAnimation(reduceMotion ? nil : .snappy) { scroll.scrollTo(quote.id, anchor: .center) }
+                    }
+                }, onReply: canQuote(message) ? {
+                    guard canQuote(message), messages.contains(where: { $0.id == message.id && $0.text == message.text }) else { return }
+                    if chat.kind == .agent {
+                        let quoted = message.text.split(separator: "\n", omittingEmptySubsequences: false).map { "> " + $0 }.joined(separator: "\n")
+                        draft = draft.isEmpty ? quoted + "\n\n" : draft + "\n\n" + quoted + "\n\n"
+                    } else {
+                        replyTarget = message
+                    }
+                    composerFocused = true
+                } : nil, onShare: !message.text.isEmpty || message.friendImage != nil ? {
+                    if let photoScope, message.friendImage != nil {
+                        photoViewer = RoomChatPhotoViewer(scope: photoScope, messageID: message.id)
+                    } else if shareableText(for: request) != nil {
+                        composerSheet = .share(request)
+                    }
+                } : nil, reactions: reactions, onOpenPhoto: message.friendImage != nil && photoScope != nil ? {
+                    photoViewer = RoomChatPhotoViewer(scope: photoScope, messageID: message.id)
+                } : nil)
+                .accessibilityIdentifier("room-message-\(message.id)")
+        }
+        if let reactions, reactions.summary.total > 0 || reactions.unconfirmed {
+            reactions
+                .disabled(reactionsDisabled)
+        }
         if allowReadObservation, scenePhase == .active,
            let origin = store.agentExcerptOrigin(chat: chat, message: message) {
             Button {
@@ -595,16 +662,6 @@ struct RoomChatView: View {
             .buttonStyle(.borderless)
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityIdentifier("room-agent-excerpt-open-\(message.id)")
-        }
-        if let context = store.friendReactionContext(in: chat), store.canReact(to: message.id) {
-            RoomFriendReactionMenu(message: message,
-                                   summary: RoomFriendReactionSummary(message.friendReactions, actorCode: context.actorCode),
-                                   unconfirmed: reactionAttempt?.messageID != message.id &&
-                                       store.hasUnconfirmedFriendReaction(message.id, in: context)) { choice in
-                guard reactionAccess == context, reactionAttempt == nil else { return }
-                reactionAttempt = ReactionAttempt(context: context, messageID: message.id, choice: choice)
-            }
-            .disabled(reactionAccess != context || reactionAttempt != nil)
         }
         if message.isMine, let run = message.trackableRun, run.phase?.isTerminal == false,
            store.canTrackAgentRun(in: chat) {
@@ -623,7 +680,27 @@ struct RoomChatView: View {
         }
     }
 
-    private func composer(scroll: ScrollViewProxy) -> some View {
+    private var reactionsDisabled: Bool { reactionAccess == nil || reactionAttempt != nil }
+
+    private func reactionControls(for message: RoomMessage) -> RoomFriendReactionMenu? {
+        guard let context = store.friendReactionContext(in: chat), store.canReact(to: message.id) else { return nil }
+        return RoomFriendReactionMenu(message: message,
+                                      summary: RoomFriendReactionSummary(message.friendReactions, actorCode: context.actorCode),
+                                      unconfirmed: reactionAttempt?.messageID != message.id &&
+                                          store.hasUnconfirmedFriendReaction(message.id, in: context),
+                                      isDisabled: reactionsDisabled) { choice in
+            guard reactionAccess == context, reactionAttempt == nil else { return }
+            reactionAttempt = ReactionAttempt(context: context, messageID: message.id, choice: choice)
+        }
+    }
+
+    private func canQuote(_ message: RoomMessage) -> Bool {
+        guard isActiveChat, !sending, photoSend.request == nil, store.sharedReadOnlyNotice(chat) == nil else { return false }
+        if chat.kind != .agent { return store.supportsFriendReplies }
+        return excerpt == nil && textAttachmentDraft.pending == nil && !message.text.isEmpty
+    }
+
+    private var composer: some View {
         VStack(spacing: 2) {
             if let excerpt, isExcerptActive(excerpt) {
                 HStack {
@@ -684,7 +761,13 @@ struct RoomChatView: View {
                     .padding(.horizontal, 19)
                     .accessibilityIdentifier("room-friend-photo-error")
             }
-            messageComposer(scroll: scroll)
+            if let dictationError {
+                Text(dictationError).font(.caption).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 19)
+                    .accessibilityIdentifier("room-chat-dictation-error")
+            }
+            messageComposer
         }
     }
 
@@ -777,71 +860,124 @@ struct RoomChatView: View {
             .accessibilityIdentifier("room-account-draft-use-remote")
     }
 
-    private func messageComposer(scroll: ScrollViewProxy) -> some View {
-        HStack(alignment: .bottom, spacing: 10) {
-            let preparing = photoSelection != nil
-            if photoWriteEligible, photoDraft == nil {
-                PhotosPicker(selection: Binding(get: { photoSelection }, set: { item in
-                    photoSelectionScope = item == nil ? nil : photoScope
-                    photoSelection = item
-                }), matching: .images, preferredItemEncoding: .current) {
+    private var messageComposer: some View {
+        let sessionID = store.accountSessionID
+        let text = photoDraft == nil ? $draft : $photoCaption
+        let editable = photoSend.request == nil && textAttachmentDraft.pending == nil && excerptSubmission == nil && excerptAttempt == nil
+        return HStack(alignment: .bottom, spacing: 6) {
+            if showsAttachmentOffers {
+                Button {
+                    composerFocused = false
+                    composerSheet = .attachments
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.body.weight(.medium))
+                        .frame(width: 44, height: 44)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .disabled(sending || !editable || store.messages[chat.id] == nil)
+                .accessibilityLabel("Add to message")
+                .accessibilityIdentifier("room-chat-add")
+            }
+            RoomChatInput(placeholder: photoDraft == nil ? String(localized: "Message") : String(localized: "Caption (optional)"),
+                          text: text, focused: $composerFocused, isEditable: editable, isComposing: $isComposing,
+                          accessibilityID: "room-message-composer", onSend: send)
+                .padding(.leading, showsAttachmentOffers ? 0 : 14)
+            if sending || photoDraft != nil || !textAttachmentDraft.files.isEmpty || !text.wrappedValue.isEmpty || !editable || isComposing {
+                Button(action: send) {
                     Group {
-                        if preparing { ProgressView() }
-                        else { Image(systemName: "paperclip") }
+                        if sending {
+                            ProgressView().tint(RoomTheme.onAccent)
+                        } else {
+                            Image(systemName: editable ? "return" : "arrow.clockwise")
+                                .font(.body.weight(.semibold))
+                        }
                     }
                     .frame(width: 44, height: 44)
+                    .foregroundStyle(RoomTheme.onAccent)
+                    .background(RoomTheme.actionFill, in: .circle)
+                    .opacity(canSend || sending ? 1 : 0.38)
                 }
                 .buttonStyle(.plain)
-                .disabled(sending || preparing || store.messages[chat.id] == nil)
-                .accessibilityLabel("Choose photo")
-                .accessibilityIdentifier("room-friend-photo-picker")
+                .disabled(!canSend || isComposing)
+                .accessibilityLabel(sendAccessibilityLabel)
+                .accessibilityIdentifier("room-message-send")
+            } else {
+                RoomChatDictationButton(isEnabled: isActiveChat && store.messages[chat.id] != nil, onTranscript: { transcript in
+                    guard isActiveChat, store.accountSessionID == sessionID,
+                          store.sharedReadOnlyNotice(chat) == nil, photoDraft == nil else { return }
+                    draft = draft.isEmpty ? transcript : draft + " " + transcript
+                    dictationError = nil
+                    composerFocused = true
+                }, onFailure: { dictationError = $0 })
+                .id(sessionID)
             }
-            if textAttachmentsAvailable {
-                Button(action: chooseTextFiles) {
-                    Image(systemName: "paperclip").frame(width: 44, height: 44)
-                }
-                .buttonStyle(.plain)
-                .disabled(sending || textFileImport != nil || textAttachmentDraft.pending != nil
-                    || textAttachmentDraft.files.count >= RoomOwnedTextAttachment.fileLimit || store.messages[chat.id] == nil)
-                .accessibilityLabel("Attach text files")
-                .accessibilityIdentifier("room-owned-text-attachment-picker")
-            }
-            TextField(photoDraft == nil ? "Message" : "Caption (optional)", text: photoDraft == nil ? $draft : $photoCaption, axis: .vertical)
-                .focused($composerFocused)
-                .disabled(photoSend.request != nil || textAttachmentDraft.pending != nil || excerptSubmission != nil || excerptAttempt != nil)
-                .font(.body)
-                .lineLimit(1...6)
-                .padding(.leading, 14)
-                .padding(.vertical, 10)
-                .frame(minHeight: 46)
-                .accessibilityIdentifier("room-message-composer")
-            Button {
-                send()
-            } label: {
-                Group {
-                    if sending {
-                        ProgressView()
-                            .tint(RoomTheme.onAccent)
-                    } else {
-                        Image(systemName: photoSend.request == nil && textAttachmentDraft.pending == nil && excerptSubmission == nil
-                            ? "arrow.up" : "arrow.clockwise")
-                            .font(.body.weight(.semibold))
-                    }
-                }
-                .frame(width: 44, height: 44)
-                .foregroundStyle(RoomTheme.onAccent)
-                .background(RoomTheme.actionFill, in: .circle)
-                .opacity(canSend || sending ? 1 : 0.38)
-            }
-            .buttonStyle(.plain)
-            .disabled(!canSend)
-            .accessibilityLabel(sendAccessibilityLabel)
-            .accessibilityIdentifier("room-message-send")
         }
         .padding(5)
         .roomComposerSurface()
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
+        .onChange(of: composerFocused) { _, focused in
+            if focused { dictationError = nil }
+        }
+    }
+
+    private var contactOffers: [RoomFriend] {
+        guard excerpt == nil else { return [] }
+        return store.friends.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    private var showsAttachmentOffers: Bool {
+        photoWriteEligible || textAttachmentsAvailable || !contactOffers.isEmpty
+    }
+
+    private func attachmentPanel(sessionID: UUID) -> some View {
+        RoomChatAttachmentPanel(
+            allowPhotos: photoWriteEligible && photoDraft == nil && photoSelection == nil,
+            allowFiles: textAttachmentsAvailable && textFileImport == nil && textAttachmentDraft.pending == nil &&
+                textAttachmentDraft.files.count < RoomOwnedTextAttachment.fileLimit,
+            contacts: contactOffers,
+            selectPhoto: { item in
+                guard isActiveChat, store.accountSessionID == sessionID, photoWriteEligible, photoDraft == nil else { return }
+                photoSelectionScope = photoScope
+                photoSelection = item
+                composerSheet = nil
+            },
+            selectFiles: {
+                guard isActiveChat, store.accountSessionID == sessionID, textAttachmentsAvailable else { return }
+                opensFilesAfterPanel = true
+                composerSheet = nil
+            },
+            selectContact: { contact in
+                guard isActiveChat, store.accountSessionID == sessionID, contactOffers.contains(where: { $0.id == contact.id }),
+                      let link = store.contactShareURL(RoomContactRoute(code: contact.id, sessionID: sessionID)) else { return }
+                let card = contact.name + "\n" + link.absoluteString
+                if photoDraft != nil {
+                    photoCaption = photoCaption.isEmpty ? card : photoCaption + "\n\n" + card
+                } else {
+                    draft = draft.isEmpty ? card : draft + "\n\n" + card
+                }
+                composerSheet = nil
+            }
+        )
+    }
+
+    private var forwardDestinations: [RoomChat] {
+        let direct = store.friends.map { friend in
+            store.chats.first(where: { $0.kind == .friend && $0.id == friend.id })
+                ?? RoomChat(id: friend.id, title: friend.name, summary: "", kind: .friend, time: nil, unreadCount: 0)
+        }
+        return (direct + store.chats.filter { $0.kind == .group })
+            .filter { $0.id != chat.id && store.canStageForward(to: $0) }
+            .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+    }
+
+    private func shareableText(for request: RoomChatShareRequest) -> String? {
+        guard isActiveChat, request.sessionID == store.accountSessionID,
+              let current = messages.first(where: { $0.id == request.messageID }), current.text == request.text,
+              current.friendImage == nil, !current.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return current.text
     }
 
     private var sendAccessibilityLabel: String {
@@ -874,7 +1010,7 @@ struct RoomChatView: View {
     }
 
     private func send() {
-        guard canSend else { return }
+        guard canSend, !isComposing else { return }
         if let excerpt {
             sending = true
             let submission = excerptSubmission ?? RoomAgentExcerptSubmission(route: excerpt, text: draft)
@@ -999,7 +1135,7 @@ struct RoomChatView: View {
         textAttachmentError = nil
     }
 
-    private func preparePhoto(_ selected: PhotosPickerItem?) async {
+    private func preparePhoto(_ selected: RoomChatPhotoSelection?) async {
         guard let selected, let scope = photoScope, photoSelectionScope == scope else { return }
         photoError = nil
         defer {
@@ -1009,7 +1145,14 @@ struct RoomChatView: View {
             }
         }
         do {
-            guard let photo = try await selected.loadTransferable(type: RoomFriendPhoto.self) else { throw RoomFriendPhoto.unreadable }
+            let photo: RoomFriendPhoto
+            switch selected {
+            case .picker(let item):
+                guard let result = try await item.loadTransferable(type: RoomFriendPhoto.self) else { throw RoomFriendPhoto.unreadable }
+                photo = result
+            case .recent(let assetID):
+                photo = try await RoomFriendPhoto.loadRecent(assetID: assetID)
+            }
             guard !Task.isCancelled, photoScope == scope, photoSelection == selected else { return }
             photoCaption = draft
             draft = ""
@@ -1102,6 +1245,7 @@ private struct RoomFriendReactionMenu: View {
     let message: RoomMessage
     let summary: RoomFriendReactionSummary
     let unconfirmed: Bool
+    let isDisabled: Bool
     let choose: (RoomFriendReactionChoice) -> Void
 
     private var usedEmoji: [RoomFriendReactionEmoji] {
@@ -1122,30 +1266,34 @@ private struct RoomFriendReactionMenu: View {
         return values.formatted(.list(type: .and))
     }
 
+    @ViewBuilder var actions: some View {
+        if unconfirmed {
+            Button("Retry reaction", systemImage: "arrow.clockwise") { choose(.retry) }
+                .accessibilityIdentifier("room-friend-reaction-retry")
+        } else {
+            ForEach(RoomFriendReactionEmoji.allCases, id: \.self) { emoji in
+                Button { choose(.select(emoji)) } label: {
+                    if summary.ownEmoji == emoji {
+                        Label("\(emoji.rawValue) \(emoji.name)", systemImage: "checkmark")
+                    } else {
+                        Text("\(emoji.rawValue) \(emoji.name)")
+                    }
+                }
+                .accessibilityLabel(Text(emoji.name))
+                .accessibilityAddTraits(summary.ownEmoji == emoji ? .isSelected : [])
+                .accessibilityIdentifier("room-friend-reaction-choice-\(emoji.rawValue)")
+                .disabled(summary.ownEmoji == emoji)
+            }
+            if summary.ownEmoji != nil {
+                Button("Remove reaction", systemImage: "minus.circle") { choose(.remove) }
+                    .accessibilityIdentifier("room-friend-reaction-remove")
+            }
+        }
+    }
+
     var body: some View {
         Menu {
-            if unconfirmed {
-                Button("Retry reaction", systemImage: "arrow.clockwise") { choose(.retry) }
-                    .accessibilityIdentifier("room-friend-reaction-retry")
-            } else {
-                ForEach(RoomFriendReactionEmoji.allCases, id: \.self) { emoji in
-                    Button { choose(.select(emoji)) } label: {
-                        if summary.ownEmoji == emoji {
-                            Label("\(emoji.rawValue) \(emoji.name)", systemImage: "checkmark")
-                        } else {
-                            Text("\(emoji.rawValue) \(emoji.name)")
-                        }
-                    }
-                    .accessibilityLabel(Text(emoji.name))
-                    .accessibilityAddTraits(summary.ownEmoji == emoji ? .isSelected : [])
-                    .accessibilityIdentifier("room-friend-reaction-choice-\(emoji.rawValue)")
-                    .disabled(summary.ownEmoji == emoji)
-                }
-                if summary.ownEmoji != nil {
-                    Button("Remove reaction", systemImage: "minus.circle") { choose(.remove) }
-                        .accessibilityIdentifier("room-friend-reaction-remove")
-                }
-            }
+            actions
         } label: {
             HStack(spacing: 5) {
                 if summary.total == 0 {
@@ -1235,7 +1383,6 @@ private struct RoomReplyExcerpt: View {
 private struct RoomMessageBubble: View {
     let message: RoomMessage
     let showsSender: Bool
-    let showsTime: Bool
     let quote: RoomMessage?
     let avatar: RoomAvatarContent?
     let senderKind: RoomAvatar.Kind
@@ -1243,6 +1390,8 @@ private struct RoomMessageBubble: View {
     let usesMarkdownBlocks: Bool
     let onJump: () -> Void
     let onReply: (() -> Void)?
+    let onShare: (() -> Void)?
+    let reactions: RoomFriendReactionMenu?
     let onOpenPhoto: (() -> Void)?
 
     @ScaledMetric(relativeTo: .body) private var oppositeInset = 39
@@ -1280,37 +1429,31 @@ private struct RoomMessageBubble: View {
                         .foregroundStyle(RoomTheme.accent)
                         .accessibilityLabel("Sent to \(target)")
                 }
-                Grid(alignment: .leading, verticalSpacing: 3) {
-                    GridRow {
-                        bubbleContent(blocks: blocks)
-                            .font(.body)
-                            .multilineTextAlignment(.leading)
-                            .textSelection(.enabled)
-                    }
-                    if showsTime, let time = message.time {
-                        GridRow {
-                            Text(time, style: .time)
-                                .font(.caption2)
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
-                                .accessibilityHidden(true)
-                                .gridCellAnchor(.trailing)
+                bubbleContent(blocks: blocks)
+                    .font(.body)
+                    .multilineTextAlignment(.leading)
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 9)
+                    .background(message.isMine ? RoomTheme.outgoing : RoomTheme.surface, in: .rect(cornerRadius: 17))
+                    .contextMenu {
+                        if let reactions {
+                            Menu("React", systemImage: "face.smiling") { reactions.actions }
+                                .disabled(reactions.isDisabled)
+                                .accessibilityIdentifier("room-message-react")
+                        }
+                        if let onReply {
+                            Button("Reply", systemImage: "arrowshape.turn.up.left", action: onReply)
+                                .accessibilityIdentifier("room-message-reply")
+                        }
+                        if !message.text.isEmpty {
+                            Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
+                                .accessibilityIdentifier("room-message-copy")
+                        }
+                        if let onShare {
+                            Button("Forward or share", systemImage: "square.and.arrow.up", action: onShare)
+                                .accessibilityIdentifier("room-message-share")
                         }
                     }
-                }
-                .padding(.horizontal, 13)
-                .padding(.vertical, 9)
-                .background(message.isMine ? RoomTheme.outgoing : RoomTheme.surface, in: .rect(cornerRadius: 17))
-                .contextMenu {
-                    if let onReply {
-                        Button("Reply", systemImage: "arrowshape.turn.up.left", action: onReply)
-                            .accessibilityIdentifier("room-message-reply")
-                    }
-                    Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
-                    if let timestamp = message.formattedTimestamp {
-                        Text(timestamp)
-                    }
-                }
                 if let job = message.agentJobState {
                     groupJobLabel(job)
                 }
@@ -1324,6 +1467,8 @@ private struct RoomMessageBubble: View {
             .accessibilityValue(timestampAccessibilityValue, isEnabled: combinesAccessibilityChildren && message.time != nil)
             .accessibilityActions {
                 if let onReply { Button("Reply", action: onReply) }
+                if !message.text.isEmpty { Button("Copy") { UIPasteboard.general.string = message.text } }
+                if let onShare { Button("Forward or share", action: onShare) }
             }
             if message.isMine {
                 if let avatar {

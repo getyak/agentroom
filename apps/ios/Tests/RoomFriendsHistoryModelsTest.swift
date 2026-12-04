@@ -62,28 +62,29 @@ struct RoomFriendsHistoryModelsTest {
     private static func verifyMessageTimeGroups() {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 0)!
-        let minute = Date(timeIntervalSince1970: 1_765_929_600)
+        let minute = Date(timeIntervalSince1970: 1_765_972_800)
         func row(_ id: String, _ time: Date?, senderID: String = "friend", isAgent: Bool = false) -> RoomMessage {
             RoomMessage(id: id, text: id, sender: "Shared name", isMine: false, time: time, isAgent: isAgent, senderId: senderID)
         }
         let first = row("one", minute)
         precondition(first.formattedTimestamp == minute.formatted(date: .abbreviated, time: .shortened))
         precondition(row("untimed", nil).formattedTimestamp == nil)
-        precondition(first.sharesTimeGroup(with: row("two", minute.addingTimeInterval(59)), calendar: calendar))
-        precondition(!first.sharesTimeGroup(with: row("two", minute.addingTimeInterval(60)), calendar: calendar))
+        func starts(_ date: Date?, after previous: Date?, in calendar: Calendar) -> Bool {
+            RoomChatTimeGrouping.startsGroup(at: date, after: previous, calendar: calendar)
+        }
+        precondition(starts(minute, after: nil, in: calendar))
+        precondition(!starts(nil, after: minute, in: calendar))
+        precondition(!starts(minute.addingTimeInterval(60), after: minute, in: calendar))
+        precondition(!starts(minute.addingTimeInterval(899), after: minute, in: calendar))
+        precondition(starts(minute.addingTimeInterval(900), after: minute, in: calendar))
+        precondition(!starts(minute.addingTimeInterval(-1), after: minute, in: calendar))
         precondition(first.hasSameAuthor(as: row("two", minute.addingTimeInterval(60))))
+        precondition(!first.hasSameAuthor(as: row("two", minute, senderID: "other-friend")))
+        precondition(!first.hasSameAuthor(as: row("two", minute, isAgent: true)))
         var localCalendar = calendar
         localCalendar.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
-        let localMidnight = minute.addingTimeInterval(-8 * 3600)
-        let dayStart = row("today", localMidnight)
-        let endOfYesterday = row("yesterday", localMidnight.addingTimeInterval(-1))
-        precondition(!dayStart.sharesTimeGroup(with: endOfYesterday, calendar: localCalendar))
-        precondition(!first.sharesTimeGroup(with: row("two", minute.addingTimeInterval(-1)), calendar: calendar))
-        precondition(!first.sharesTimeGroup(with: row("two", minute, senderID: "other-friend"), calendar: calendar))
-        precondition(!first.sharesTimeGroup(with: row("two", minute, isAgent: true), calendar: calendar))
-        precondition(!first.sharesTimeGroup(with: row("two", nil), calendar: calendar))
-        precondition(row("untimed", nil).sharesTimeGroup(with: row("also-untimed", nil), calendar: calendar))
-        precondition(!first.sharesTimeGroup(with: nil, calendar: calendar))
+        let localMidnight = localCalendar.startOfDay(for: minute)
+        precondition(starts(localMidnight, after: localMidnight.addingTimeInterval(-1), in: localCalendar))
     }
 
     private static func verifyPaginationSurvivesUnrelatedRefresh() {
