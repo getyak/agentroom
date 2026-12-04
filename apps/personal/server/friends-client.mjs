@@ -166,13 +166,15 @@ export class FriendsClient {
     return this.act({ action: 'card-received-handoff', actorCode, token, conversationId });
   }
 
-  async call(input, signal, fixedPath) {
-    const verifiedActor = Boolean(fixedPath) || verifiedActorActions.has(input?.action);
+  async call(input, signal, fixedPath, expectedSessionRef) {
+    const verifiedActor = Boolean(fixedPath) || verifiedActorActions.has(input?.action) ||
+      (input?.action === 'respond' && input.actorCode !== undefined && Boolean(this.session));
     const sessionRef = verifiedActor ? this.requireSessionActor(input.actorCode) : this.session?.credentialRef;
+    if (expectedSessionRef !== undefined && sessionRef !== expectedSessionRef) throw loginChanged();
     const usesProvider = ['auth-provider-start', 'auth-provider-finish'].includes(input?.action) ||
       (['auth-start', 'auth-verify'].includes(input?.action) && ('providerReceipt' in input || 'providerVerifier' in input));
     if (sessionRef && usesProvider) throw loginChanged();
-    const checksSession = verifiedActor || usesProvider || !input || ['lookup-email', 'set-email-discovery', 'auth-logout', 'card-handoff'].includes(input.action);
+    const checksSession = expectedSessionRef !== undefined || verifiedActor || usesProvider || !input || ['lookup-email', 'set-email-discovery', 'auth-logout', 'card-handoff'].includes(input.action);
     const assertSameSession = () => {
       if (this.session?.credentialRef !== sessionRef) throw loginChanged();
     };
@@ -238,7 +240,13 @@ export class FriendsClient {
   }
 
   async actForProfile(input, expectedProfileCode) {
-    const sessionRef = this.session?.credentialRef;
+    const session = this.session;
+    const sessionRef = session?.credentialRef;
+    if (input?.action === 'respond' && sessionRef) {
+      if (session.profileCode !== expectedProfileCode ||
+          (input.actorCode !== undefined && input.actorCode !== expectedProfileCode)) throw loginChanged();
+      return this.call(readFriendAction(input), undefined, undefined, sessionRef);
+    }
     const state = await this.state();
     if (state.profile?.code !== expectedProfileCode || this.session?.credentialRef !== sessionRef) throw loginChanged();
     if (typeof input === 'function') input = input(state);

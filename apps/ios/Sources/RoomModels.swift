@@ -898,6 +898,11 @@ struct FriendState: Decodable, Sendable {
         let state: String
         let version: Int
         let updatedAt: Date?
+
+        func confirmsDecision(peer: String, version: Int, choice: String) -> Bool {
+            let expectedState = ["accept": "accepted", "decline": "declined"][choice]
+            return person.code == peer && direction == "incoming" && version < Int.max && self.version == version + 1 && state == expectedState
+        }
     }
 
     struct SocialContact: Decodable, Sendable {
@@ -920,7 +925,7 @@ struct FriendState: Decodable, Sendable {
     let profile: RoomAccount?
     let auth: Auth?
     let sessionToken: String?
-    let relationships: [Relationship]?
+    private(set) var relationships: [Relationship]?
     let socialContacts: [SocialContact]?
     let contactPreferences: [RoomContactPreference]?
     let contactLabelOverrides: Bool?
@@ -958,6 +963,16 @@ struct FriendState: Decodable, Sendable {
 
     var supportsMobileInboxReadPositions: Bool { mobileInboxReadPositions == true }
     var supportsGroupReadPositions: Bool { supportsMobileInboxReadPositions && friendInbox != nil }
+
+    @discardableResult
+    mutating func applyDecision(_ receipt: Relationship, peer: String, version: Int, choice: String) -> Bool {
+        guard receipt.confirmsDecision(peer: peer, version: version, choice: choice),
+              let index = relationships?.firstIndex(where: {
+                  $0.person.code == peer && $0.state == "pending" && $0.direction == "incoming" && $0.version == version
+              }) else { return false }
+        relationships?[index] = receipt
+        return true
+    }
 
     func directMessageAccess(for peer: String) -> DirectMessageAccess? {
         if let relationship = relationships?.first(where: { $0.person.code == peer && $0.state == "accepted" }) {

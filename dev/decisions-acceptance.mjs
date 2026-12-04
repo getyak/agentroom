@@ -158,12 +158,13 @@ try {
   const friendWrites = [];
   let friendState = 'pending';
   const friends = () => ({ enabled: true, profile: { code: 'OWNER-CODE', name: '合成账号' }, invitation: null,
-    relationships: [{ person: { code: 'FRIEND-CODE', name: '合成好友' }, state: friendState, direction: 'incoming', source: 'invite', version: 3, updatedAt: new Date().toISOString() },
+    relationships: [{ person: { code: 'FRIEND-CODE', name: '合成好友' }, state: friendState, direction: 'incoming', source: 'invite', version: friendState === 'accepted' ? 4 : 3, updatedAt: new Date().toISOString() },
       { person: { code: 'WAITING-CODE', name: '待接受好友' }, state: 'pending', direction: 'outgoing', source: 'code', version: 1 }] });
   await page.route('**/api/friends', async route => {
     if (route.request().method() === 'POST') {
       friendWrites.push(route.request().postDataJSON());
       friendState = 'accepted';
+      return route.fulfill({ json: { relationship: friends().relationships[0] } });
     }
     await route.fulfill({ json: friends() });
   });

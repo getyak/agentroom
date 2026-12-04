@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { SentAgentRequests } from "./SentAgentRequests";
 import { RequestError } from "./api";
-import { friendAction, friendError } from "./friend-api";
+import { friendAction, friendError, readFriendDecision, type FriendDecisionReply } from "./friend-api";
 import { useFriendsAccount } from "./FriendsAccount";
+import { applyFriendDecision } from "./friends-account-state";
 import { ReceivedAgentInvitations } from "./ReceivedAgentInvitations";
 import { WebOwnedApprovalPreviews } from "./WebOwnedApprovalPreviews";
 import { WebAgentAccessRequests } from "./WebAgentAccessRequests";
@@ -17,7 +18,7 @@ const groupKey = (id: string) => `group:${id}`;
 export function WebFriendRequests({ actorCode, onSessionChanged }: {
   actorCode: string; onSessionChanged: () => void;
 }) {
-  const { state, error: accountError, getSnapshot, refresh } = useFriendsAccount();
+  const { state, error: accountError, getSnapshot, setState, refresh } = useFriendsAccount();
   const [busy, setBusy] = useState(false);
   const [decisionError, setDecisionError] = useState("");
   const [notice, setNotice] = useState("");
@@ -41,13 +42,20 @@ export function WebFriendRequests({ actorCode, onSessionChanged }: {
     setDecisionError("");
     setNotice("");
     try {
-      await friendAction(action, { ...fields, actorCode });
-      if (!matchesAccount()) return;
-      setCommitted(current => new Set(current).add(key));
-      const fresh = await refresh({ fresh: true });
+      const reply = await friendAction<FriendDecisionReply>(action, { ...fields, actorCode });
       if (!matchesAccount()) return;
       const result = fields.decision === "decline" ? "已拒绝请求。" : "已接受请求。";
-      setNotice(fresh ? result : `${result} 列表将重新同步。`);
+      if (decision.action === "respond") {
+        const receipt = readFriendDecision(reply, decision.code, decision.version, decision.decision);
+        setState(current => applyFriendDecision(current, actorCode, receipt));
+        setNotice(result);
+        void refresh({ fresh: true });
+      } else {
+        setCommitted(current => new Set(current).add(key));
+        const fresh = await refresh({ fresh: true });
+        if (!matchesAccount()) return;
+        setNotice(fresh ? result : `${result} 列表将重新同步。`);
+      }
       heading.current?.focus();
     } catch (error) {
       if (!matchesAccount()) return;

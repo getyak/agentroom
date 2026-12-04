@@ -596,6 +596,14 @@ control = createServer(async (request, response) => {
         return responseJSON(response, { ok: count === 3 });
       } finally { db.close(); }
     }
+    if (command === 'request-friend-on-iphone') {
+      const { relationship } = await friend({ action: 'request', code: phone.profile.code, version: 0 }, peerAuth);
+      return responseJSON(response, { ok: relationship.state === 'pending' });
+    }
+    if (command === 'iphone-friend-accepted') {
+      const { relationship } = await friend({ action: 'lookup', code: phone.profile.code }, peerAuth);
+      return responseJSON(response, { ok: relationship?.state === 'accepted' });
+    }
     if (command === 'prepare-im') {
       timeOffset += 60_001; // Each isolated app signs in with the same test email.
       const phoneAuth = { bearer: phone.sessionToken };

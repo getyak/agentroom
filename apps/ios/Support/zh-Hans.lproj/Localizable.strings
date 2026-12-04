@@ -204,6 +204,9 @@
 "Verification failed" = "核验未通过";
 "Verification unconfirmed" = "核验结果尚未确认";
 "Recording decision" = "正在记录决定";
+"Friend added" = "已添加好友";
+"Friend request declined" = "已拒绝好友申请";
+"Could not confirm the friend request decision." = "未收到好友申请处理回执，请刷新后查看结果。";
 "Share Agent" = "分享 Agent";
 "Share agent" = "分享 Agent";
 "Share link" = "分享链接";

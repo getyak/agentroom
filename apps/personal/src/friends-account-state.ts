@@ -24,6 +24,14 @@ export function contactPreferenceRequest(value: FriendContactPreference, labelsE
   return { ...contact, labels: labelsEdited ? labels : previous };
 }
 
+type Relationship = FriendsState["relationships"][number];
+export function applyFriendDecision(state: FriendsState | null, actorCode: string, receipt: Relationship) {
+  if (!state || state.profile?.code !== actorCode || (state.auth?.required && !state.auth.signedIn)) return state;
+  const previous = state.relationships.find(item => item.person.code === receipt.person.code);
+  if (!previous || previous.version !== receipt.version - 1) return state;
+  return { ...state, relationships: state.relationships.map(item => item === previous ? receipt : item) };
+}
+
 type Snapshot = {
   state: FriendsState | null;
   error: string;

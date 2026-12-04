@@ -1974,6 +1974,7 @@ struct RoomApprovalView: View {
     @State private var selected: RoomApprovalConsent?
     @State private var submission: RoomApprovalConsent?
     @State private var reviewChanged = false
+    @State private var recordedFriendDecision: RoomApprovalChoice?
 
     init(store: RoomStore, initialApproval: RoomApproval, openChat: ((RoomChat) -> Void)? = nil) {
         self.store = store
@@ -1999,6 +2000,10 @@ struct RoomApprovalView: View {
             }
             if let approval = currentApproval {
                 approvalContent(approval)
+            } else if let recordedFriendDecision, store.accountSessionID == openedSessionID {
+                RoomEmptyView(title: recordedFriendDecision.id == "accept" ? "Friend added" : "Friend request declined",
+                              symbol: "checkmark.circle", detail: LocalizedStringKey(initialApproval.summary))
+                    .accessibilityIdentifier("room-approval-resolved-state")
             } else {
                 RoomEmptyView(title: "Request unavailable", symbol: "tray", detail: "Refresh when the source is reachable.")
             }
@@ -2026,6 +2031,7 @@ struct RoomApprovalView: View {
             guard let consent = submission else { return }
             let result = await store.decide(consent)
             guard !Task.isCancelled, submission?.id == consent.id, store.accountSessionID == openedSessionID else { return }
+            if case .recorded = result, case .friend = consent.scope { recordedFriendDecision = consent.choice }
             submission = nil
             if case .changed = result { markReviewChanged() }
             if case .recorded = result, case .group(let id) = consent.scope, consent.choice.id == "join",

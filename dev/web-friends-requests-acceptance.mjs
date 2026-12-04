@@ -301,8 +301,20 @@ try {
     }))).toEqual({ tag: 'H1', text: '请求' });
   };
 
-  await decide(friendRow(acceptPeer), 'web-friend-request-accept',
-    { action: 'respond', code: acceptPeer.code, version: accept.version, decision: 'accept' });
+  const delayedSnapshot = Promise.withResolvers();
+  const holdSnapshot = async route => {
+    if (snapshotRequest(route.request())) await delayedSnapshot.promise;
+    await route.continue();
+  };
+  await page.route('**/api/friends', holdSnapshot);
+  try {
+    await decide(friendRow(acceptPeer), 'web-friend-request-accept',
+      { action: 'respond', code: acceptPeer.code, version: accept.version, decision: 'accept' });
+    await expect(friendRow(declinePeer).getByTestId('web-friend-request-decline')).toBeEnabled();
+  } finally {
+    delayedSnapshot.resolve();
+    await page.unrouteAll({ behavior: 'wait' });
+  }
   await decide(friendRow(declinePeer), 'web-friend-request-decline',
     { action: 'respond', code: declinePeer.code, version: decline.version, decision: 'decline' });
   await decide(groupRow(joinGroup), 'web-group-invitation-join',
