@@ -46,7 +46,7 @@
 | **Agents are contacts** | Each Agent has a stable identity, role, and conversation. In groups, response rules let an Agent answer when mentioned, participate automatically, or stay paused. |
 | **Decisions stay in context** | Review the pending message, call, or proposal with its source and scope. The approval history records your decision alongside the delivery and execution facts reported by the source. |
 | **Replies keep their place** | Streaming output grows in the same message. The composer preserves the next draft while a reply runs and supports keyboard mentions and Chinese input composition. |
-| **Work has a version** | A preview opens a specific saved version. Pile In records saving, accepting a version, and publishing as distinct events. |
+| **Work has a version** | A preview opens a specific saved version. You can save a version, accept it, and choose which group to share it with. |
 
 [Interaction and visual design](docs/design.md) · [Identity, decisions, and recovery](docs/detailed-design.md) · [Agent discovery and connections](docs/personal/connection-design.md)
 
