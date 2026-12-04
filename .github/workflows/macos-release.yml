@@ -7,6 +7,10 @@ on:
         description: Existing version tag on main to retry
         required: true
         type: string
+      use_macos_26:
+        description: Use the standard macOS 26 arm64 runner if xcode-27 is unavailable
+        type: boolean
+        default: false
   workflow_run:
     workflows: [Prepare macOS release tag]
     types: [completed]
@@ -95,7 +99,7 @@ jobs:
 
   signed-package:
     needs: validate-tag
-    runs-on: xcode-27
+    runs-on: ${{ inputs.use_macos_26 == true && 'macos-26' || 'xcode-27' }}
     timeout-minutes: 65
     environment: macos-release
     env:
