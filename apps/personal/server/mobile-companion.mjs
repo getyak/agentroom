@@ -343,8 +343,8 @@ export function createMobileCompanion({
         message.contactId !== 'self' || store.get('mcp_request', run.id)) return null;
     return projectRunStatus(run, thread.decisions);
   };
-  const mobileThreadDetail = (thread, includeTrackedRuns = false) => {
-    const { thread: detail } = threadDetail(thread);
+  const mobileThreadDetail = (thread, includeTrackedRuns = false, beforeMessageId) => {
+    const { thread: detail } = threadDetail(thread, beforeMessageId);
     const visibleIds = new Set(detail.messages.map(message => message.id));
     const byId = new Map((thread.messages || []).filter(message => visibleIds.has(message.id)).map(message => [message.id, message]));
     const messages = detail.messages.map(message => {
@@ -639,9 +639,11 @@ export function createMobileCompanion({
     await refreshAgents();
     await revalidate();
     if (attachments.length && requireThread(id).sharedAgent) throw missing();
-    const { ownedMessageId } = chats.send(id, command);
+    const accepted = chats.send(id, command);
+    const { ownedMessageId } = accepted;
     const thread = requireThread(id);
     const detail = mobileThreadDetail(thread);
+    if (accepted.thread.sentMessageId) detail.thread.sentMessageId = accepted.thread.sentMessageId;
     if (!attachments.length) return detail;
     const sent = thread.messages.find(message => message.id === ownedMessageId && message.contactId === 'self');
     const textAttachments = projectTextAttachments(sent);
@@ -831,6 +833,8 @@ export function createMobileCompanion({
       return activity.bind({ registrationId, bindSecret, phoneProof: token, threadId, runId, deviceId,
         verifyCurrent: access.revalidate });
     }
+    const historyPath = method === 'GET' && path.match(/^\/threads\/([A-Za-z0-9_-]{1,128})\/history\/([A-Za-z0-9_-]{1,128})$/);
+    if (historyPath) return mobileThreadDetail(requireThread(historyPath[1]), false, historyPath[2]);
     const match = path.match(/^\/(agents|threads|decisions)\/([A-Za-z0-9_-]{1,128})(?:\/([A-Za-z0-9_/-]{1,128}))?$/);
     if (!match) throw missing();
     const [, type, id, suffix] = match;

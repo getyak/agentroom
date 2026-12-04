@@ -54,7 +54,7 @@ struct RoomConversationPreference: Decodable, Sendable {
     let muted: Bool?
 }
 
-struct RoomAgent: Identifiable, Hashable, Sendable {
+struct RoomAgent: Identifiable, Codable, Hashable, Sendable {
     let id: String
     let name: String
     let summary: String
@@ -326,12 +326,13 @@ struct RoomSource: Identifiable, Hashable, Sendable {
     var accountWorkspace = false
 }
 
-struct RoomMessage: Identifiable, Hashable, Sendable {
+struct RoomMessage: Identifiable, Codable, Hashable, Sendable {
     let id: String
     let text: String
     let sender: String
     let isMine: Bool
     let time: Date?
+    var outgoingClientID: String? = nil
     var isAgent = false
     var senderId: String? = nil
     var targetAgentName: String? = nil
@@ -343,6 +344,8 @@ struct RoomMessage: Identifiable, Hashable, Sendable {
     var friendReactions: [RoomFriendReaction] = []
     var ownedAgentReplyID: String? = nil
     var sharedRequestWithdrawn = false
+
+    var timelineID: String { outgoingClientID.map { "outgoing/" + $0.lowercased() } ?? id }
 
     var chatPreview: String {
         if sharedRequestWithdrawn { return String(localized: "Message withdrawn") }
@@ -380,7 +383,7 @@ enum RoomFriendReactionChoice: Equatable {
     case retry
 }
 
-struct RoomFriendReaction: Decodable, Hashable, Sendable {
+struct RoomFriendReaction: Codable, Hashable, Sendable {
     let from: String
     let emoji: String
 }
@@ -461,7 +464,7 @@ enum RoomFriendReactionFailure: Equatable {
     }
 }
 
-struct RoomFriendsMessageHistory {
+struct RoomFriendsMessageHistory: Equatable {
     private(set) var latest: [RoomMessage] = []
     private(set) var older: [RoomMessage] = []
     private(set) var cursor: String?
@@ -488,6 +491,15 @@ struct RoomFriendsMessageHistory {
         return .init(chatID: chatID, sessionID: sessionID, generation: paginationGeneration, cursor: cursor, scope: scope)
     }
 
+    mutating func restoreCache(_ cached: RoomCachedTimeline) {
+        latest = cached.messages
+        older = []
+        cursor = cached.olderCursor == cached.messages.first?.id ? cached.olderCursor : nil
+        generation = nil
+        loadedOlder = false
+        paginationGeneration = UUID()
+    }
+
     mutating func replaceLatest(_ page: [RoomMessage], cursor next: String?, generation: Int) {
         let verifiedCursor = next == page.first?.id ? next : nil
         let previousCursor = cursor
@@ -508,6 +520,18 @@ struct RoomFriendsMessageHistory {
         self.generation = generation
     }
 
+    mutating func bridge(_ gap: [RoomMessage], to page: [RoomMessage], generation: Int) -> Bool {
+        guard !latest.isEmpty, !page.isEmpty else { return false }
+        let appended = gap + page
+        let ids = Set(appended.map(\.id))
+        guard ids.count == appended.count, !messages.contains(where: { ids.contains($0.id) }) else { return false }
+        older += latest + gap
+        latest = page
+        self.generation = generation
+        loadedOlder = true
+        return true
+    }
+
     mutating func prepend(_ page: [RoomMessage], before requested: String, cursor next: String?) -> Bool {
         guard cursor == requested, (older.first ?? latest.first)?.id == requested else { return false }
         let ids = Set(page.map(\.id))
@@ -526,6 +550,7 @@ struct RoomFriendsHistoryContext: Equatable, Sendable {
         case accepted(version: Int)
         case mutualContact
         case group(UUID)
+        case workspace(String)
     }
 
     let chatID: String
@@ -854,7 +879,11 @@ struct FriendState: Decodable, Sendable {
     let directImageWrites: Bool?
     let mobileSourceRetirement: Bool?
     let mobileSourceDiscovery: Bool?
+    let mobileCatalogRevision: String?
+    let ownedAgentThreads: RoomAccountWorkspaceThreadIndex?
     let liveActivityRegistration: Bool?
+    let mobileInboxRevisions: Bool?
+    let mobileHistoryTail: Bool?
     private let mobileInboxReadPositions: Bool?
     let friendInbox: FriendUnreadInbox?
     let conversationPreferences: [RoomConversationPreference]?
@@ -911,6 +940,7 @@ struct FriendGroupSummary: Decodable, Sendable {
     let owner: String
     let membership: String
     var avatarMembers: [String]? = nil
+    var historyScope: String? = nil
 }
 
 struct FriendGroupDetail: Decodable, Sendable {
@@ -966,8 +996,42 @@ struct FriendInbox: Decodable, Sendable {
         let createdAt: Date?
         let readMessageId: String?
     }
-    let entries: [Entry]
+    struct GroupEntry: Decodable, Sendable {
+        let groupId: String
+        let id: String
+        let text: String
+        let createdAt: Date?
+    }
+
+    let revision: Int?
+    let entries: [Entry]?
+    let groupEntries: [GroupEntry]?
 }
+
+struct RoomMobileHistoryTail<Message: Decodable & Sendable>: Decodable, Sendable {
+    let messages: [Message]?
+    let more: Bool?
+    let reset: Bool?
+    let historyScope: String?
+}
+
+struct RoomCachedTimeline: Codable, Equatable, Sendable {
+    let scope: String
+    let messages: [RoomMessage]
+    let olderCursor: String?
+
+    init(scope: String, messages: [RoomMessage], olderCursor: String?) {
+        self.scope = scope
+        var remaining = 240 * 1024
+        let suffix = messages.reversed().prefix(100).prefix { message in
+            remaining -= message.text.utf8.count + 256
+            return remaining >= 0
+        }
+        self.messages = Array(suffix.reversed())
+        self.olderCursor = self.messages.count == messages.count ? olderCursor : self.messages.first?.id
+    }
+}
+
 
 struct FriendMessage: Decodable, Sendable {
     let id: String
@@ -995,7 +1059,7 @@ struct FriendMessage: Decodable, Sendable {
     }
 }
 
-struct RoomFriendImageDescriptor: Decodable, Hashable, Sendable {
+struct RoomFriendImageDescriptor: Codable, Hashable, Sendable {
     static let byteLimit = 512 * 1024
     static let dimensionLimit = 1600
 
@@ -1010,7 +1074,7 @@ struct RoomFriendImageDescriptor: Decodable, Hashable, Sendable {
     }
 }
 
-struct RoomAgentRunStatus: Decodable, Hashable, Sendable {
+struct RoomAgentRunStatus: Codable, Hashable, Sendable {
     let runId: String
     let messageId: String?
     private let rawPhase: String
@@ -1063,6 +1127,8 @@ struct SourceState: Decodable, Sendable {
         let status: String?
         let messages: [Message]?
         let trackedRuns: [RoomAgentRunStatus]?
+        let sentMessageId: String?
+        let historyCursor: String?
     }
 
     struct Approval: Decodable, Sendable {
@@ -1125,6 +1191,13 @@ struct SourceState: Decodable, Sendable {
     let approvals: [Approval]
 }
 
+extension SourceState {
+    func removedHistory(comparedWith current: SourceState) -> [String] {
+        let newOwners = Dictionary(current.threads.map { ($0.id, $0.agentId) }, uniquingKeysWith: { first, _ in first })
+        return threads.filter { newOwners[$0.id] != $0.agentId }.map(\.id)
+    }
+}
+
 struct AccountSourceDirectory: Decodable, Sendable {
     struct Entry: Decodable, Sendable {
         struct AccountChat: Decodable, Sendable {
@@ -1151,6 +1224,7 @@ struct AccountSourceDirectory: Decodable, Sendable {
     }
 
     let sources: [Entry]
+    let catalogRevision: String?
     let retiredSourceIds: [String]?
     let matrixConnections: [MatrixConnection]?
 }
@@ -1158,6 +1232,7 @@ struct AccountSourceDirectory: Decodable, Sendable {
 enum RoomAccountWorkspaceCommand {
     case open(clientID: String)
     case read(threadID: String, clientID: String)
+    case history(threadID: String, before: String, clientID: String)
     case send(threadID: String, clientID: String, text: String)
 
     var isSend: Bool {
@@ -1168,7 +1243,7 @@ enum RoomAccountWorkspaceCommand {
     var threadID: String? {
         switch self {
         case .open: nil
-        case .read(let threadID, _), .send(let threadID, _, _): threadID
+        case .read(let threadID, _), .send(let threadID, _, _), .history(let threadID, _, _): threadID
         }
     }
 
@@ -1178,6 +1253,8 @@ enum RoomAccountWorkspaceCommand {
             ["operation": "open", "clientId": clientID]
         case .read(let threadID, let clientID):
             ["operation": "read", "threadId": threadID, "clientId": clientID]
+        case .history(let threadID, let before, let clientID):
+            ["operation": "history", "threadId": threadID, "beforeMessageId": before, "clientId": clientID]
         case .send(let threadID, let clientID, let text):
             ["operation": "send", "threadId": threadID, "clientId": clientID, "text": text]
         }
@@ -1428,6 +1505,7 @@ struct RoomSharedConversation: Decodable, Sendable {
     let access: String
     let shareExpired: Bool?
     let pendingRequestId: String?
+    let sentMessageId: String?
     let messages: [Message]
     let expiresAt: Date?
 }

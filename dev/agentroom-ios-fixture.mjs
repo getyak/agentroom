@@ -613,7 +613,7 @@ control = createServer(async (request, response) => {
     }
     if (['hold-im', 'release-im'].includes(command)) {
       const action = url.searchParams.get('action');
-      if (!['send', 'mobile-inbox'].includes(action)) return responseJSON(response, {}, 400);
+      if (!['send', 'messages', 'mobile-inbox'].includes(action)) return responseJSON(response, {}, 400);
       if (command === 'hold-im' && !imGates.has(action)) {
         imGates.set(action, { arrived: false, afterCommit: url.searchParams.get('phase') === 'response',
           release: Promise.withResolvers(), timer: setTimeout(() => releaseIM(action), 30_000) });

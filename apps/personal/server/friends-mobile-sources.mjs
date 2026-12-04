@@ -143,7 +143,7 @@ export class FriendsMobileSources {
     if (this.db.prepare('SELECT 1 FROM mobile_discovered_sources WHERE owner=? AND source_id=?').get(owner, sourceId)) {
       throw new APIError(409, 'mobile_source_changed', '请使用配对工作区的标识');
     }
-    const present = this.db.prepare('SELECT agents FROM mobile_sources WHERE owner=? AND source_id=?').get(owner, sourceId);
+    const present = this.db.prepare('SELECT source_name,agents FROM mobile_sources WHERE owner=? AND source_id=?').get(owner, sourceId);
     if (!present && this.db.prepare('SELECT count(*) AS count FROM mobile_sources WHERE owner=?').get(owner).count >= 20) throw invalid();
     const result = this.db.prepare(`
       INSERT INTO mobile_sources (owner,source_id,source_origin,source_name,agents,updated_at,publisher_device) VALUES (?,?,?,?,?,?,?)
@@ -167,9 +167,8 @@ export class FriendsMobileSources {
       DELETE FROM mobile_source_threads WHERE owner=? AND source_id=? AND agent_id NOT IN (SELECT value FROM json_each(?))
     `).run(owner, sourceId, JSON.stringify([...identifiers]));
     this.pruneAgentPortraits(owner, sourceId, projection);
-    const appearanceChanged = previousAgents && digest(JSON.stringify(previousAgents.map(({ id, appearance }) => [id, appearance]))) !==
-      digest(JSON.stringify(projection.map(({ id, appearance }) => [id, appearance])));
-    if (!present || agentsChanged || removed.changes || appearanceChanged) this.onChange?.(owner);
+    if (!present || present.source_name !== sourceName.trim() || present.agents !== JSON.stringify(projection) ||
+        removed.changes) this.onChange?.(owner);
     const entry = this.db.prepare('SELECT active FROM mobile_source_thread_indexes WHERE owner=? AND source_id=?').get(owner, sourceId);
     return { ok: true, threadIndexGeneration: entry?.active ?? null, ...this.missingPortraits(owner, sourceId, projection) };
   }
@@ -189,16 +188,21 @@ export class FriendsMobileSources {
     if (this.db.prepare('SELECT 1 FROM mobile_sources WHERE owner=? AND source_id=?').get(code, sourceId)) {
       throw new APIError(409, 'mobile_source_changed', '此工作区已配置配对');
     }
-    const prior = this.db.prepare('SELECT publisher_device FROM mobile_discovered_sources WHERE owner=? AND source_id=?').get(code, sourceId);
+    const prior = this.db.prepare('SELECT source_name,agents,matrix_connection FROM mobile_discovered_sources WHERE owner=? AND source_id=?').get(code, sourceId);
     if (!prior && this.db.prepare('SELECT count(*) AS count FROM mobile_discovered_sources WHERE owner=?').get(code).count >= 20) throw invalid();
+    const connection = matrixConnection(matrix);
+    const catalog = JSON.stringify(projection);
     const changed = this.db.prepare(`
       INSERT INTO mobile_discovered_sources VALUES (?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(owner,source_id) DO UPDATE SET source_name=excluded.source_name,
         agents=excluded.agents, updated_at=excluded.updated_at, matrix_connection=excluded.matrix_connection
       WHERE mobile_discovered_sources.publisher_device=excluded.publisher_device
-    `).run(code, sourceId, sourceName.trim(), JSON.stringify(projection), this.clock(), device, matrixConnection(matrix));
+    `).run(code, sourceId, sourceName.trim(), catalog, this.clock(), device, connection);
     if (!changed.changes) throw new APIError(409, 'mobile_source_changed', '只能从原 Mac 更新这个工作区');
     this.pruneAgentPortraits(code, sourceId, projection);
+    if (!prior || prior.source_name !== sourceName.trim() || prior.agents !== catalog || prior.matrix_connection !== connection) {
+      this.onChange?.(code);
+    }
     return { ok: true, ...this.missingPortraits(code, sourceId, projection) };
   }
 
@@ -280,6 +284,18 @@ export class FriendsMobileSources {
     });
     const last = threads.at(-1);
     return { threads, snapshot, ...(rows.length > threads.length && { nextCursor: { updatedAt: last.updatedAt, sourceId: last.sourceId, threadId: last.id } }) };
+  }
+
+  catalogRevision(owner) {
+    const paired = this.db.prepare(`
+      SELECT source_id,source_name,source_origin,publisher_device,agents FROM mobile_sources
+      WHERE owner=? ORDER BY source_id
+    `).all(owner);
+    const discovered = this.db.prepare(`
+      SELECT source_id,source_name,publisher_device,agents,matrix_connection FROM mobile_discovered_sources
+      WHERE owner=? ORDER BY source_id
+    `).all(owner);
+    return digest(JSON.stringify([paired, discovered]));
   }
 
   list(owner, { includeOrigin = false, includeDiscovered = false, knownSourceIds } = {}) {

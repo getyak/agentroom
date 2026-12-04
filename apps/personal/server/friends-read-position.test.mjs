@@ -509,3 +509,62 @@ test('legacy Friends conversations keep the existing recent-only response', asyn
     actorCode: first.code, code: second.code, beforeMessageId: sent[1].id,
   })).status, 401);
 });
+
+test('mobile inbox batches private and group previews at the account revision', async t => {
+  const login = await fixture(t);
+  const reader = await login('mobile-inbox-reader'), sender = await login('mobile-inbox-sender');
+  const outsider = await login('mobile-inbox-outsider'), browser = await login('mobile-inbox-reader', true);
+  await befriend(reader, sender);
+  const { message: direct } = await sender.act('send', {
+    code: reader.code, text: 'Private preview', clientId: randomUUID(),
+  });
+  const { room } = await sender.act('group-create', {
+    title: 'Recent group', people: [reader.code], clientId: randomUUID(),
+  });
+  await sender.act('group-send', { groupId: room.id, text: 'Before join', clientId: randomUUID() });
+  await reader.act('group-answer', { groupId: room.id, decision: 'join' });
+  const first = await reader.act('mobile-inbox');
+  assert.equal(first.revision, await reader.revision());
+  assert.equal(first.entries.find(entry => entry.code === sender.code)?.id, direct.id);
+  assert.equal(first.groupEntries.find(entry => entry.groupId === room.id)?.id, undefined);
+  const { message: visible } = await sender.act('group-send', {
+    groupId: room.id, text: 'Visible latest message', clientId: randomUUID(),
+  });
+  const changed = await reader.act('mobile-inbox', { revision: first.revision });
+  assert.equal(changed.groupEntries.find(entry => entry.groupId === room.id)?.id, visible.id);
+  assert.equal(changed.groupEntries.find(entry => entry.groupId === room.id)?.text, visible.text);
+  assert.deepEqual(await reader.act('mobile-inbox', { revision: changed.revision }), { revision: changed.revision });
+  assert.deepEqual((await outsider.act('mobile-inbox')).groupEntries, []);
+  assert.equal((await browser.call('mobile-inbox')).status, 401);
+});
+
+test('mobile history resumes from an authorized message in insertion order', async t => {
+  const login = await fixture(t);
+  const reader = await login('resume-reader'), sender = await login('resume-sender');
+  const browser = await login('resume-reader', true);
+  await befriend(reader, sender);
+  const { message: anchor } = await sender.act('send', { code: reader.code, text: 'Anchor', clientId: randomUUID() });
+  const { message: reply } = await sender.act('send', { code: reader.code, text: 'Reply', clientId: randomUUID() });
+  const fields = { code: sender.code, actorCode: reader.code, afterMessageId: anchor.id };
+  const page = await reader.act('mobile-history-tail', fields);
+  assert.deepEqual(page.messages.map(message => message.id), [reply.id]);
+  assert.equal(page.more, false);
+  assert.deepEqual(await reader.act('mobile-history-tail', { ...fields, afterMessageId: randomUUID() }), { reset: true });
+  assert.equal((await browser.call('mobile-history-tail', fields)).status, 401);
+  assert.equal((await reader.call('mobile-history-tail', { ...fields, actorCode: sender.code })).status, 409);
+
+  const { room } = await sender.act('group-create', { title: 'Resume', people: [reader.code], clientId: randomUUID() });
+  const group = { groupId: room.id, actorCode: reader.code };
+  const { message: hidden } = await sender.act('group-send', { groupId: room.id, text: 'Hidden', clientId: randomUUID() });
+  assert.equal((await reader.call('mobile-history-tail', { ...group, afterMessageId: hidden.id })).status, 403);
+  await reader.act('group-answer', { groupId: room.id, decision: 'join' });
+  const reset = await reader.act('mobile-history-tail', { ...group, afterMessageId: hidden.id });
+  assert.equal(reset.reset, true);
+  assert.equal(typeof reset.historyScope, 'string');
+  const { message: joined } = await sender.act('group-send', { groupId: room.id, text: 'Joined', clientId: randomUUID() });
+  const { message: after } = await sender.act('group-send', { groupId: room.id, text: 'After', clientId: randomUUID() });
+  const groupPage = await reader.act('mobile-history-tail', { ...group, afterMessageId: joined.id });
+  assert.deepEqual(groupPage.messages.map(message => message.id), [after.id]);
+  assert.equal(typeof groupPage.historyScope, 'string');
+  assert.equal((await reader.act()).rooms.find(value => value.id === room.id).historyScope, groupPage.historyScope);
+});

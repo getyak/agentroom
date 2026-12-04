@@ -24,6 +24,9 @@ struct RoomMatrixMessage: Identifiable, Equatable, Sendable {
     var textFileRevision: Data? = nil
     var supportsTextReply = false
     var avatarURL: String? = nil
+    var sdkTimelineID: String? = nil
+
+    var displayID: String { sdkTimelineID ?? id }
 }
 
 struct RoomMatrixReplyTarget: Equatable, Sendable {

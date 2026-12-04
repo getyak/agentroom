@@ -26,6 +26,7 @@
 		417AC83BBF57B5547C529934 /* AgentRunLiveActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA32E97B8FA8F2D745906684 /* AgentRunLiveActivity.swift */; };
 		53E2C324D663BF80DC308EE8 /* RoomTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A5A5F2A27D5D02C606B6975 /* RoomTransport.swift */; };
 		5A4FEC7A0D7DD90245DEC042 /* RoomAgentExcerptView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A85A3CD22ADD000B278859DB /* RoomAgentExcerptView.swift */; };
+		5E6DFF0D4B6EBB5716E6865F /* RoomLocalHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56C40EE66F43ED2160CC9A7B /* RoomLocalHistory.swift */; };
 		6632554D9F2D77399D5E5EAE /* RoomOwnedTextAttachments.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52130ECE7EAE101005CEA7DB /* RoomOwnedTextAttachments.swift */; };
 		72A9FCFE97E5BC6508D77869 /* RoomMatrixSendState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 570F87BA4EB1A43352899C19 /* RoomMatrixSendState.swift */; };
 		7612BCE5437D5EB312630AD2 /* RoomIdentityViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9796B450085E04BC38CE22E /* RoomIdentityViews.swift */; };
@@ -98,6 +99,7 @@
 		498D886FC38935F3128AE375 /* RoomGroupViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomGroupViews.swift; sourceTree = "<group>"; };
 		4F34463A064CF341F08F6F32 /* RoomChatActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomChatActions.swift; sourceTree = "<group>"; };
 		52130ECE7EAE101005CEA7DB /* RoomOwnedTextAttachments.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomOwnedTextAttachments.swift; sourceTree = "<group>"; };
+		56C40EE66F43ED2160CC9A7B /* RoomLocalHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomLocalHistory.swift; sourceTree = "<group>"; };
 		56FEB0324E9CE84EB3338638 /* RoomModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomModels.swift; sourceTree = "<group>"; };
 		570F87BA4EB1A43352899C19 /* RoomMatrixSendState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomMatrixSendState.swift; sourceTree = "<group>"; };
 		595B881007BE61F118961506 /* RoomAgentMarkdown.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomAgentMarkdown.swift; sourceTree = "<group>"; };
@@ -198,6 +200,7 @@
 				B7C7463F3517D22F3A006C8D /* RoomFriendImages.swift */,
 				498D886FC38935F3128AE375 /* RoomGroupViews.swift */,
 				D9796B450085E04BC38CE22E /* RoomIdentityViews.swift */,
+				56C40EE66F43ED2160CC9A7B /* RoomLocalHistory.swift */,
 				23A3954CC3E88CCC8884188A /* RoomManagedMatrixGrant.swift */,
 				191C1058770A46F45D1A03E3 /* RoomMatrixContactEvidence.swift */,
 				2719460B67998EE8DE019114 /* RoomMatrixContactVerifier.swift */,
@@ -397,6 +400,7 @@
 				3807A5EFCA1576B508060B84 /* RoomFriendImages.swift in Sources */,
 				C1FEC1CB0666AF7BC1B5D6E4 /* RoomGroupViews.swift in Sources */,
 				7612BCE5437D5EB312630AD2 /* RoomIdentityViews.swift in Sources */,
+				5E6DFF0D4B6EBB5716E6865F /* RoomLocalHistory.swift in Sources */,
 				C55B25F40ADEC7419D75FFFE /* RoomManagedMatrixGrant.swift in Sources */,
 				BA19729B5AD7CAC258CFF747 /* RoomMatrixContactEvidence.swift in Sources */,
 				AC7BC7A429DEE2C400E352F6 /* RoomMatrixContactVerifier.swift in Sources */,
@@ -501,7 +505,7 @@
 		6B492CB0CD9584EA5A7708A2 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				AGENTROOM_FRIENDS_DOMAIN = agentroom-friends.roamorrow.com;
+				AGENTROOM_FRIENDS_DOMAIN = "agentroom-friends.roamorrow.com";
 				AGENTROOM_FRIENDS_URL = "https://agentroom-friends.roamorrow.com";
 				AGENTROOM_PUSH_ENV = "";
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
@@ -596,7 +600,7 @@
 		BB7D97C47DBEEE8D30787DDD /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				AGENTROOM_FRIENDS_DOMAIN = agentroom-friends.roamorrow.com;
+				AGENTROOM_FRIENDS_DOMAIN = "agentroom-friends.roamorrow.com";
 				AGENTROOM_FRIENDS_URL = "https://agentroom-friends.roamorrow.com";
 				AGENTROOM_PUSH_ENV = "";
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
