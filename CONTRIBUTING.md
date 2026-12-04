@@ -1,6 +1,6 @@
 # Contributing to Pile In
 
-Development now happens at **[getyak/agentroom](https://github.com/getyak/agentroom)**. Open new issues and PRs here, targeting `main`. The [repository guide](docs/repository.md) explains existing checkouts and the internal AgentStudio identifiers that remain compatible.
+Development now happens at **[getyak/agentroom](https://github.com/getyak/pile-in)**. Open new issues and PRs here, targeting `main`. The [repository guide](docs/repository.md) explains existing checkouts and the internal AgentStudio identifiers that remain compatible.
 
 ## Before you start
 
@@ -13,7 +13,7 @@ Read [AGENTS.md](AGENTS.md), [architecture](docs/architecture.md), [detailed des
 Use macOS, Node **22.13+** and the pnpm version pinned in `package.json`:
 
 ```sh
-git clone https://github.com/getyak/agentroom.git
+git clone https://github.com/getyak/pile-in.git
 cd agentroom
 pnpm install --frozen-lockfile
 pnpm --filter @agentstudio/core build

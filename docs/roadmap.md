@@ -1,6 +1,6 @@
 # Pile In 路线图
 
-基线为 2026-11-12 的 `v0.2.0-alpha.1`。主仓库是 [getyak/agentroom](https://github.com/getyak/agentroom)，本轮 GET-519 交付文档与后续实施方案。表中的实现、实际验收与未来提议分别记录。
+基线为 2026-11-12 的 `v0.2.0-alpha.1`。主仓库是 [getyak/agentroom](https://github.com/getyak/pile-in)，本轮 GET-519 交付文档与后续实施方案。表中的实现、实际验收与未来提议分别记录。
 
 ## 已发布与当前实现
 

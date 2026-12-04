@@ -16,7 +16,10 @@ delete env.AGENTROOM_AUTOMATION_VISIBLE;
 const front = () => process.platform === 'darwin' ? execFileSync('/usr/bin/lsappinfo', ['front'], { encoding: 'utf8' }).trim() : null;
 const before = front();
 const target = process.env.AGENTSTUDIO_PACKAGED_APP;
-const app = await launchDesktopTest(_electron, { executablePath: target ? join(target, 'Contents/MacOS/AgentRoom') : require('electron'), args: target ? [] : [join(root, 'apps/desktop')], env });
+const executablePath = target ? join(target, 'Contents/MacOS/AgentRoom') : require('electron');
+const app = await launchDesktopTest(_electron, { executablePath, args: target ? [] : [join(root, 'apps/desktop')], env }, {
+  runtimePath: target ? executablePath : undefined,
+});
 const errors = [];
 try {
   const page = await app.firstWindow();

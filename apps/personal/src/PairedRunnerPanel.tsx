@@ -26,7 +26,7 @@ const failureReason: Record<string, string> = {
   stop_unconfirmed: "无法确认本机进程已经停止。", runner_revoked: "配对已撤销。",
 };
 const turnStatus = { queued: "正在等待本机领取。", running: "本机 Agent 正在回复。", cancelling: "正在等待本机确认停止。", cancelled: "已取消。" };
-const archivePath = "/downloads/agentroom-runner.tar.gz";
+const archivePath = "/downloads/pile-in-runner";
 const platforms = [
   { id: "darwin", label: "macOS", detail: "", Icon: Laptop },
   { id: "wsl2", label: "Windows", detail: "需要 WSL 2", Icon: AppWindow },
@@ -266,7 +266,7 @@ function RunnerPanel({ initiallyExpanded = false, initiallySetupOpen = false, ac
   const waiting = chat?.turns.some(turn => ["queued", "running", "cancelling"].includes(turn.status));
   const downloads = <>
     <a className="friends-text" href={archivePath} download data-testid="runner-download">下载运行器</a>
-    <a className="friends-text" href="/downloads/agentroom-runner.sha256" download>SHA-256</a>
+    <a className="friends-text" href="/downloads/pile-in-runner-checksum" download>SHA-256</a>
   </>;
   const management = !sessionInvalid && !conversationId && <>
       <div className="friends-actions">
@@ -318,7 +318,7 @@ function RunnerPanel({ initiallyExpanded = false, initiallySetupOpen = false, ac
               </select>
             </label>
             <ShareField label={platform === "wsl2" ? "在 WSL 终端下载并解压" : "在主机终端下载并解压"}
-              value={`curl -fSLo agentroom-runner.tar.gz ${shellArgument(location.origin + archivePath)} && tar -xzf agentroom-runner.tar.gz && cd agentroom-runner`}
+              value={`curl -fSLo pile-in-runner.tar.gz ${shellArgument(location.origin + archivePath)} && tar -xzf pile-in-runner.tar.gz && cd agentroom-runner`}
               testId="runner-install-command" onCopied={setNotice} />
             <div className="friends-actions">{downloads}</div>
             <p className="friends-muted">需要 Node.js 22.13+。在解压目录运行 <code>node runner.mjs doctor --harness {harness}</code> 检查配置。</p>

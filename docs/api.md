@@ -691,7 +691,7 @@ Explicit role planning now accepts 0–3 model-authored roles; a proposed group 
 
 网页通过验证账号的 Cookie 调用同源 `POST /api/agent-runner`，并附当前页面的 `actorCode`。账号已切换时返回 `409 friend_login_changed`，旧客户端可以省略该字段。`start-pair` 可同时传入 `platform`（`darwin`、`linux`、`wsl2`）和 `harness`（`codex`、`pi`），将一次性码绑定到所选运行环境。两项均省略时兼容旧网页。CLI 上报的系统或助手与绑定不一致时返回 `409 runner_pair_target_mismatch`，保留配对码供正确的运行器使用。`chat` 接受 `runnerId`、可选的 `limit` 和 `before`，返回 `turns`、`runner` 和下一页的 `nextBefore`。`send` 接受 `runnerId`、`clientId` 和正文。`cancel` 接受 `runnerId` 和 `jobId`，正在运行的任务须等运行器回执才显示已取消。
 
-后台进程以一次性 `pair` 换取独立运行器凭据，之后用 `Runner` 授权和短期租约轮询、领取、发送心跳和提交结果。配对与诊断 `probe` 不改变在线状态。运行器发布状态使用固定枚举。独立运行包从同源 `GET /downloads/agentroom-runner.tar.gz` 下载。见[网页配对本机 Agent](personal/paired-runner.md)。
+后台进程以一次性 `pair` 换取独立运行器凭据，之后用 `Runner` 授权和短期租约轮询、领取、发送心跳和提交结果。配对与诊断 `probe` 不改变在线状态。运行器发布状态使用固定枚举。独立运行包和 SHA-256 校验和分别使用同源 `GET /downloads/pile-in-runner` 和 `GET /downloads/pile-in-runner-checksum`。既有 `/downloads/agentroom-runner.tar.gz` 和 `/downloads/agentroom-runner.sha256` 仍可访问。见[网页配对本机 Agent](personal/paired-runner.md)。
 
 ## 浏览器工作区与远程 Agent
 

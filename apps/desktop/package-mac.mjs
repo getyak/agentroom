@@ -70,9 +70,8 @@ try {
       // Packager derives the display name from the legacy executable. Apply
       // product metadata after it writes the plist, before signing seals it.
       const info = join(buildPath, "AgentRoom.app", "Contents", "Info.plist");
-      for (const key of ["CFBundleDisplayName", "CFBundleName"]) {
-        execFileSync("/usr/libexec/PlistBuddy", ["-c", `Set :${key} Pile In`, info]);
-      }
+      // Electron uses CFBundleName to locate its AgentRoom Helper bundles.
+      execFileSync("/usr/libexec/PlistBuddy", ["-c", "Set :CFBundleDisplayName Pile In", info]);
     }],
     osxSign: { ...macSigningOptions(signing, Boolean(notaryProfile)), ...(releaseKeychain ? { keychain: releaseKeychain } : {}) },
     ...(notaryProfile ? {
@@ -82,8 +81,8 @@ try {
   if (paths.length !== 1) throw new Error("Expected exactly one local application bundle.");
   const bundle = join(paths[0], "AgentRoom.app");
   const info = join(bundle, "Contents", "Info.plist");
-  for (const key of ["CFBundleDisplayName", "CFBundleName"]) {
-    if (execFileSync("/usr/libexec/PlistBuddy", ["-c", `Print :${key}`, info], { encoding: "utf8" }).trim() !== "Pile In") {
+  for (const [key, expected] of [["CFBundleDisplayName", "Pile In"], ["CFBundleName", "AgentRoom"]]) {
+    if (execFileSync("/usr/libexec/PlistBuddy", ["-c", `Print :${key}`, info], { encoding: "utf8" }).trim() !== expected) {
       throw new Error(`Unexpected Mac display name in ${key}.`);
     }
   }

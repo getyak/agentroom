@@ -14,7 +14,7 @@ The macOS Electron app opens the personal messenger by default: contacts, direct
 
 ## Build and run the Mac app
 
-Packaged macOS builds check [GitHub Releases](https://github.com/getyak/agentroom/releases). See [macOS updates](#macos-updates) for eligibility and the release workflow.
+Packaged macOS builds check [GitHub Releases](https://github.com/getyak/pile-in/releases). See [macOS updates](#macos-updates) for eligibility and the release workflow.
 
 From the repository root, with Node 22.13+ and pnpm installed:
 
