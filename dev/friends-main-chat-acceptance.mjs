@@ -1,0 +1,125 @@
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { join, resolve } from 'node:path';
+import assert from 'node:assert/strict';
+import { openFriendsService } from '../apps/personal/server/friends-service.mjs';
+import { createPersonalServer } from '../apps/personal/server/index.mjs';
+
+const evidence = process.env.AGENTROOM_EVIDENCE_DIR;
+assert.ok(evidence, 'Set AGENTROOM_EVIDENCE_DIR to an isolated evidence directory');
+const staticDir = resolve(process.env.AGENTROOM_FRIENDS_STATIC_DIR || 'apps/personal/dist');
+await mkdir(evidence, { recursive: true, mode: 0o700 });
+const fixture = await mkdtemp(join(evidence, 'friends-main-chat-'));
+const { chromium, expect } = createRequire(new URL('../apps/desktop/package.json', import.meta.url))('@playwright/test');
+const codes = new Map();
+let clock = Date.now();
+let service, personal, browser;
+
+try {
+  service = await openFriendsService({ dataDir: join(fixture, 'service'), staticDir, clock: () => clock,
+    sendCode: async (email, code) => { codes.set(email, code); } });
+  personal = await createPersonalServer({ dataDir: join(fixture, 'personal'), port: 0,
+    staticDir, friendsOrigin: service.origin, codexCommand: '/agentroom-acceptance-no-codex' });
+  personal.store.put('contact', { ...personal.store.require('contact', 'self'), name: 'Codex' });
+  await personal.listen();
+  browser = await chromium.launch({ headless: true, ...(process.platform === 'darwin' ? { channel: 'chrome' } : {}) });
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const workspace = `http://127.0.0.1:${personal.address().port}`;
+  const ownerEmail = 'main-chat-owner@example.test';
+  await page.goto(workspace);
+  await expect.poll(() => page.getByTestId('im-profile').ariaSnapshot()).toContain('Codex');
+  await page.getByTestId('im-nav-contacts').click();
+  await page.getByTestId('im-friends-open').click();
+  await page.getByTestId('friends-account-email').fill(ownerEmail);
+  await page.getByTestId('friends-account-start').click();
+  const nickname = page.getByTestId('friends-account-name');
+  await expect(nickname).toHaveValue('');
+  await page.getByTestId('friends-account-code').fill(codes.get(ownerEmail));
+  await page.getByTestId('friends-account-verify').click();
+  await expect(page.getByTestId('friends-my-code')).toBeVisible();
+  const { profile: owner } = await (await page.request.get(workspace + '/api/friends')).json();
+  assert.equal(owner.name, 'AgentRoom 用户');
+  const ownerCode = owner.code;
+
+  const peerContext = await browser.newContext();
+  const act = async (action, fields) => {
+    const response = await peerContext.request.post(service.origin + '/api/friends', {
+      headers: { Origin: service.origin }, data: { action, ...fields },
+    });
+    assert.equal(response.status(), 200, action);
+    return response.json();
+  };
+  const peerEmail = 'main-chat-peer@example.test';
+  const { challengeId } = await act('auth-start', { email: peerEmail });
+  const { profile: peer } = await act('auth-verify', { challengeId, code: codes.get(peerEmail), name: '小林' });
+  const { relationship } = await act('request', { code: ownerCode, version: 0 });
+  clock += 60_000;
+  await page.getByTestId('friends-refresh').click();
+  await page.getByTestId(`friends-accept-${peer.code}`).click();
+  const main = page.getByTestId('im-main');
+  const chat = main.getByTestId('friends-chat');
+  const welcome = chat.getByTestId('friends-friendship-notice');
+  const row = page.getByTestId(`friends-social-chat-${peer.code}`);
+  await expect(page.getByTestId('friends-notice')).toHaveText('已添加好友');
+  assert.equal((await act('messages', { code: ownerCode })).messages.length, 0);
+  const accepted = (await (await peerContext.request.get(service.origin + '/api/friends')).json())
+    .relationships.find(item => item.person.code === ownerCode);
+  assert.equal(accepted.updatedAt, new Date(clock).toISOString());
+  assert.equal(accepted.version, relationship.version + 1);
+
+  await page.getByTestId(`friends-open-${peer.code}`).click();
+  await expect(chat).toBeVisible();
+  await expect(page.getByTestId('friends-chat')).toHaveCount(1);
+  await expect(page.getByTestId('im-nav-chats')).toHaveAttribute('aria-current', 'page');
+  await expect(row).toContainText('已成为好友');
+  await expect(welcome).toContainText('打个招呼');
+  await expect(welcome.locator('time')).toHaveAttribute('datetime', accepted.updatedAt);
+  await expect(chat.getByTestId('friends-message')).toHaveCount(0);
+  await page.screenshot({ path: join(evidence, 'friends-main-chat.png') });
+
+  await chat.getByTestId('friends-chat-contact').click();
+  await expect(main.getByTestId('friends-peer-identity')).toBeVisible();
+  await main.getByTestId('friend-contact-preferences-edit').click();
+  await main.getByTestId('friend-contact-alias').fill('林同学');
+  await main.getByTestId('friend-contact-preferences-save').click();
+  await expect(main.getByTestId('friend-contact-preferences-summary')).toHaveText('林同学');
+  await main.getByTestId('friends-peer-profile-back').click();
+  await expect(chat.getByTestId('friends-chat-contact')).toBeFocused();
+  await expect(chat).toContainText('林同学');
+  await expect(row).toContainText('林同学');
+  await chat.getByTestId('friends-message-input').fill('你好，小林！');
+  await chat.getByTestId('friends-send').click();
+  await expect(chat.getByTestId('friends-message')).toContainText('你好，小林！');
+  assert.deepEqual((await act('messages', { code: ownerCode })).messages.map(message => message.text), ['你好，小林！']);
+
+  await page.getByTestId('im-nav-contacts').click();
+  await page.getByTestId('im-search').fill('小林');
+  await page.getByTestId(`im-tagged-friend-${peer.code}`).click();
+  await expect(chat.getByTestId('friends-message')).toContainText('你好，小林！');
+  await page.getByTestId('im-nav-chats').click();
+  await row.click();
+  await expect(welcome).toHaveCount(1);
+  await expect(chat).toBeVisible();
+
+  await page.setViewportSize({ width: 430, height: 800 });
+  await expect(chat.getByTestId('friends-message-input')).toBeInViewport();
+  await main.getByTestId('im-back').click();
+  await expect(row).toBeVisible();
+  await row.click();
+  await expect(chat).toBeVisible();
+
+  const peerPage = await peerContext.newPage();
+  await peerPage.goto(service.origin + `/app?person=${ownerCode}`);
+  const peerWelcome = peerPage.getByTestId('friends-friendship-notice');
+  await expect(peerWelcome.locator('time')).toHaveAttribute('datetime', accepted.updatedAt);
+  await expect(peerPage.getByTestId('friends-message')).toContainText('你好，小林！');
+  assert.deepEqual(errors, []);
+  console.log('PASS Friends nickname, acceptance timestamp on both sides, main chat routes, contact card and message delivery');
+} finally {
+  await browser?.close();
+  await personal?.close();
+  await service?.close();
+  await rm(fixture, { recursive: true, force: true });
+}

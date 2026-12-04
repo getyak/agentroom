@@ -81,6 +81,18 @@
 .friends-error { color: #a3392d; background: #fff2ee; }
 .friends-notice { color: #165b3d; background: #e9f5ed; }
 .friends-messages { height: clamp(170px, 40vh, 360px); overflow: auto; border: 1px solid var(--friends-border); border-radius: 9px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.friends-workspace-panel { flex: 1; display: flex; flex-direction: column; min-height: 0; gap: 0; }
+.friends-workspace-panel > .friends-card { flex: 1; overflow: auto; border: 0; border-radius: 0; padding: clamp(16px, 4vw, 40px); }
+.friends-workspace-chat { flex: 1; display: flex; flex-direction: column; min-height: 0; gap: 0; }
+.friends-workspace-timeline { display: flex; flex-direction: column; gap: 14px; }
+.friends-workspace-chat .friends-message { border: 0; border-radius: 18px; background: var(--im-well); color: var(--im-ink); padding: 10px 14px; }
+.friends-workspace-chat .friends-message.mine { background: var(--im-outgoing); color: #fff; }
+.friends-workspace-chat > :is(.friends-muted, .friends-error) { margin-inline: clamp(18px, 4vw, 64px); }
+.friends-friendship-notice { display: grid; justify-items: center; gap: 8px; align-self: center; text-align: center; margin-block: 10px 16px; }
+.friends-friendship-notice time { font-size: .75rem; color: var(--im-muted, #59645e); }
+.friends-friendship-notice span { display: flex; align-items: center; gap: 6px; border-radius: 18px; padding: 6px 12px; font-size: .8125rem;
+  color: var(--im-ink, #25372d); background: color-mix(in srgb, var(--friends-accent) 9%, transparent); }
+.friends-friendship-notice svg { flex: none; color: var(--friends-accent); }
 .friends-history { align-self: center; text-align: center; }
 .friends-history .friends-button { min-height: 44px; }
 .friends-message { align-self: flex-start; border: 1px solid var(--friends-border); border-radius: 10px; max-width: 85%; padding: 6px 10px; overflow-wrap: anywhere; }

@@ -37,7 +37,7 @@ export function WebWorkspace() {
         {!state && !error && <p role="status">{browserAuthPending ? "正在核对当前账号…" : "正在连接 AgentRoom…"}</p>}
         {state?.enabled && <>
           {state.sessionExpired && <p role="status">登录已过期，请重新登录以继续。</p>}
-          <FriendsSignIn<FriendsState> available={state.enabled && state.auth?.available === true} providers={state.auth?.providers} ownerName="" onSignedIn={setState} />
+          <FriendsSignIn<FriendsState> available={state.enabled && state.auth?.available === true} providers={state.auth?.providers} onSignedIn={setState} />
         </>}
       </section>
     </div>
