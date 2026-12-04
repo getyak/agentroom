@@ -68,7 +68,7 @@ import { WorkspaceFilePicker } from "./WorkspaceFilePicker";
 import { isOwnerDirectChat, supportsWorkingDirectory, useWorkingDirectory, WorkingDirectoryPicker } from "./WorkingDirectoryPicker";
 import { ConversationList, ListToolbar, NavigationRail, type ConversationEntry } from "./MessengerNavigation";
 import { DesktopUpdateControl } from "./DesktopUpdateControl";
-import { emptyDraft, localPendingText, restoreDraft, settleCreatedDraft, type ConversationDraft as Draft } from "./conversation-state";
+import { emptyDraft, localPendingText, rejectWorkingDirectory, restoreDraft, retryWorkingDirectory, settleCreatedDraft, type ConversationDraft as Draft } from "./conversation-state";
 import { RichText } from "./Markdown";
 import { Avatar, availabilityText, ContactEditor, GroupEditor } from "./MessengerDialogs";
 import type { Approval, Artifact, Attachment, Bootstrap, Contact, Message, Run, Thread, ThreadSummary, WorkspaceArtifact } from "./types";
@@ -726,6 +726,11 @@ function Messenger() {
     const id = currentId.current;
     if (!id || attachmentUploads.current.has(id) || sendingRef.current || !connected || workingDirectoryPending || (id !== "new" && thread?.id !== id)) return;
     const snapshot = draftRef.current;
+    const pending = snapshot.pending;
+    if (pending?.workingDirectoryRejected && workingProjectId === undefined) {
+      setError("请回到本机 Agent 会话确认工作目录，再重试待发消息。");
+      return;
+    }
     const text = accountDraft.enabled ? composerText : snapshot.text;
     const sendingView = viewEpoch.current;
     if (snapshot.recoveryError) { setError(snapshot.recoveryError); return; }
@@ -744,7 +749,9 @@ function Messenger() {
     }
     const task = id === "new" || !thread?.kind;
     const delivery = !snapshot.pending && accountDraft.enabled && text ? accountDraft.captureDelivery() : undefined;
-    const request: NonNullable<Draft["pending"]> = snapshot.pending || { body: task
+    const retried = pending?.workingDirectoryRejected && workingProjectId !== undefined
+      ? retryWorkingDirectory(pending, workingProjectId, key()) : undefined;
+    const request: NonNullable<Draft["pending"]> = retried || pending || { body: task
       ? { text, clientId: key(), attachments: snapshot.attachments.map(({ name, text }) => ({ name, text })), mode: snapshot.mode ?? (thread?.runs.at(-1)?.requestedMode || thread?.runs.at(-1)?.mode) ?? "local", connectionId: (snapshot.connectionId ?? thread?.runs.at(-1)?.connectionId) || undefined, memoryIds: data?.memories.map(m => m.id) || [] }
       : { text, attachments: snapshot.attachments.map(attachment => attachment.media ? { mediaId: attachment.media.id } : attachment), replyTo: snapshot.replyTo, memoryIds: data?.memories.map(m => m.id) || [], clientId: key(),
         ...(workingProjectId !== undefined && { workingProjectId }),
@@ -755,6 +762,7 @@ function Messenger() {
     }
     const isLocalText = Boolean(localPendingText(request));
     let clearedDraftGeneration: number | undefined;
+    if (retried && !persistDraft(id, { ...snapshot, pending: retried }, true)) return;
     if (!snapshot.pending) {
       const queued = { ...snapshot, text: "", replyTo: undefined, attachments: [], workspaceFiles: undefined,
         pending: isLocalText ? { ...request, localTextPreview: true as const } : request };
@@ -790,19 +798,21 @@ function Messenger() {
       refreshSafely();
     } catch (e) {
       const rejected = e instanceof RequestError && e.status >= 400 && e.status < 500 && e.status !== 408 && e.code !== "idempotency_conflict";
+      const directoryRejected = rejected && e instanceof RequestError &&
+        ["working_directory_changed", "working_directory_unavailable"].includes(e.code);
       if (rejected) {
         if (syncedSubmission.current?.clientId === request.body.clientId) syncedSubmission.current = undefined;
         const current = currentId.current === id ? draftRef.current : savedDraft(id);
-        if (current.revision === request.revision && currentId.current === id && viewEpoch.current === sendingView && (!accountDraft.enabled || clearedDraftGeneration === accountDraft.captureDelivery().generation)) {
+        if (directoryRejected) {
+          const marked = rejectWorkingDirectory(current, request.body.clientId);
+          if (marked !== current) persistDraft(id, marked);
+        } else if (current.revision === request.revision && currentId.current === id && viewEpoch.current === sendingView && (!accountDraft.enabled || clearedDraftGeneration === accountDraft.captureDelivery().generation)) {
           if (accountDraft.enabled) accountDraft.edit(typeof request.body.text === "string" ? request.body.text : "");
           persistDraft(id, { ...snapshot, text: accountDraft.enabled ? "" : snapshot.text || String(request.body.text ?? ""), pending: undefined });
         }
       }
       if (currentId.current === id && viewEpoch.current === sendingView) {
-        if (currentLocalChat.current === id && rejected && e instanceof RequestError &&
-            ["working_directory_changed", "working_directory_unavailable"].includes(e.code)) {
-          workingDirectory.reload();
-        }
+        if (currentLocalChat.current === id && directoryRejected) workingDirectory.reload();
         setError(errorText(e));
       }
     }
@@ -1609,7 +1619,7 @@ function Messenger() {
           {visiblePendingText && <ChatBubble incoming={false} label="待发消息" testId="im-message">
             <p className="im-pending-chat-text">{visiblePendingText.text}</p>
             <p className="im-message-notice" role="status" data-testid="im-pending-chat-send">
-              {sendingScope?.threadId === selected && sendingScope?.clientId === visiblePendingText.clientId ? "发送中" : "发送尚未确认"}
+              {sendingScope?.threadId === selected && sendingScope?.clientId === visiblePendingText.clientId ? "发送中" : draft.pending?.workingDirectoryRejected ? "工作目录已变化，待重新发送" : "发送尚未确认"}
             </p>
             {!sending && <button className="im-text-button" type="button" onClick={() => {
               persistDraft(selected, { ...draftRef.current, pending: undefined });
@@ -1658,8 +1668,8 @@ function Messenger() {
               <ComposerEmojiButton input={input} disabled={!connected || Boolean(draft.recoveryError)}
                 onChange={text => { setMentionCaretAtEnd(false); editDraft({ text }); }} />
               {workingDirectoryPath && <WorkingDirectoryPicker key={workingDirectoryPath} directory={workingDirectory} thread
-                disabled={!connected || sending || Boolean(draft.pending)} />}
-            </>} send={<ChatSendButton label={draft.pending ? "重试发送原消息" : "发送消息"} sending={sending}
+                disabled={!connected || sending || Boolean(draft.pending && !draft.pending.workingDirectoryRejected)} />}
+            </>} send={<ChatSendButton label={draft.pending?.workingDirectoryRejected ? "按当前工作目录重试" : draft.pending ? "重试发送原消息" : "发送消息"} sending={sending}
               disabled={sending || uploadingAttachments.includes(selected || "") || !connected || workingDirectoryPending || Boolean(draft.recoveryError) || (selected !== "new" && thread?.id !== selected) || (!draft.pending && !composerText.trim() && !draft.attachments.length)} />}>
               <textarea ref={input} rows={1} maxLength={30000} value={composerText}
                 onChange={e => { setManualMention(undefined); setMentionCaretAtEnd(e.target.selectionStart === e.target.value.length && e.target.selectionEnd === e.target.value.length); editDraft({ text: e.target.value }); }}

@@ -12,7 +12,7 @@ export type ConversationDraft = {
   connectionId?: string;
   recoveryError?: string;
   revision: number;
-  pending?: { body: Record<string, unknown>; revision: number; create?: boolean; localTextPreview?: true; accountDraft?: AccountDraftReceipt };
+  pending?: { body: Record<string, unknown>; revision: number; create?: boolean; localTextPreview?: true; accountDraft?: AccountDraftReceipt; workingDirectoryRejected?: true };
 };
 export const emptyDraft = (): ConversationDraft => ({ text: "", attachments: [], revision: 0 });
 
@@ -23,6 +23,16 @@ export function localPendingText(pending: ConversationDraft["pending"]) {
   if (typeof text === "string" && text.trim()) return { text, clientId };
   if (Array.isArray(attachments) && attachments.length) return { text: `附件（${attachments.length}）`, clientId };
 }
+export function rejectWorkingDirectory(current: ConversationDraft, clientId: unknown): ConversationDraft {
+  if (!current.pending || current.pending.body.clientId !== clientId) return current;
+  return { ...current, pending: { ...current.pending, workingDirectoryRejected: true } };
+}
+
+export function retryWorkingDirectory(pending: NonNullable<ConversationDraft["pending"]>, projectId: string | null, clientId: string) {
+  if (!pending.workingDirectoryRejected) return pending;
+  return { ...pending, body: { ...pending.body, clientId, workingProjectId: projectId }, workingDirectoryRejected: undefined };
+}
+
 export function settleCreatedDraft(current: ConversationDraft, revision: number, destination: ConversationDraft, ownsView: boolean): { source: ConversationDraft; target: ConversationDraft | null } {
   const remaining = current.revision === revision ? { ...emptyDraft(), mode: current.mode, connectionId: current.connectionId } : { ...current, pending: undefined };
   const occupied = Boolean(destination.text || destination.attachments.length || destination.workspaceFiles?.length || destination.pending || destination.recoveryError);
