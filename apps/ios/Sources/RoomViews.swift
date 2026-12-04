@@ -2010,8 +2010,6 @@ enum RoomTheme {
     static let actionFill = adaptive(light: 0x3B44EC, dark: 0xB9B9FF)
     static let onAccent = adaptive(light: 0xFFFFFF, dark: 0x191935)
     static let outgoing = adaptive(light: 0xE9E7FF, dark: 0x383868)
-    static let outgoingOutline = adaptive(light: 0xD2D0F8, dark: 0x565489)
-    static let incomingOutline = adaptive(light: 0xE3DDD1, dark: 0x424050)
 
     private static func adaptive(light: UInt32, dark: UInt32) -> Color {
         Color(uiColor: UIColor { traits in

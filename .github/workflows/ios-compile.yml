@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   ios-compile:
-    name: Compile Pile In for iOS Simulator
+    name: Compile AgentRoom for iOS Simulator
     runs-on: xcode-27
     timeout-minutes: 20
     env:
