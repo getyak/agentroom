@@ -2,6 +2,8 @@
 
 /* Portraits carry identity, and text carries the reply. */
 .im-app {
+  --pile-canvas: #fff; --pile-paper: #fff; --pile-sidebar: #f3f5f7;
+  --pile-line: #e3e8ec; --pile-incoming: #f2f2f2;
   --im-blue: var(--pile-blue); --im-blue-soft: var(--pile-lilac); --im-bg: var(--pile-canvas);
   --im-paper: var(--pile-paper); --im-ink: var(--pile-ink); --im-muted: var(--pile-muted); --im-line: var(--pile-line);
   --im-outgoing: var(--pile-fill); --im-hover: color-mix(in srgb, var(--im-blue) 7%, transparent);

@@ -2,18 +2,18 @@
 .web-workspace-page,
 .friends-page {
   color-scheme: light;
-  --pile-canvas: #fff;
-  --pile-paper: #fff;
-  --pile-sidebar: #f3f5f7;
+  --pile-canvas: #fbfaf7;
+  --pile-paper: #fffdf9;
+  --pile-sidebar: #f7f5eb;
   --pile-ink: #24243a;
   --pile-muted: #5d6076;
-  --pile-line: #e3e8ec;
+  --pile-line: #e7e1d8;
   --pile-blue: #3b44ec;
   --pile-fill: #383fcb;
   --pile-lilac: #ede8fc;
   --pile-lime: #d5ef63;
   --pile-peach: #ffad90;
-  --pile-incoming: #f2f2f2;
+  --pile-incoming: #f1eee8;
   --pile-danger: #a13c33;
 }
 
@@ -22,16 +22,16 @@
   .web-workspace-page,
   .friends-page {
     color-scheme: dark;
-    --pile-canvas: #1d232a;
-    --pile-paper: #262e36;
-    --pile-sidebar: #232a32;
+    --pile-canvas: #1c1c2a;
+    --pile-paper: #262637;
+    --pile-sidebar: #232332;
     --pile-ink: #f0eff8;
     --pile-muted: #b0afc6;
-    --pile-line: #39434e;
+    --pile-line: #3e3d53;
     --pile-blue: #c0bcff;
     --pile-fill: #4548ad;
     --pile-lilac: #393453;
-    --pile-incoming: #343434;
+    --pile-incoming: #303045;
     --pile-danger: #ffaba0;
   }
 }

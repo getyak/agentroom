@@ -63,6 +63,9 @@ try {
   await shot('home-light');
   check('empty workspace shows real empty state, without invented conversations');
   await page.getByTestId('im-nav-contacts').click();
+  const reducedTransparency = await page.evaluate(() => matchMedia('(prefers-reduced-transparency: reduce)').matches);
+  await expect(page.getByTestId('im-list-panel')).toHaveCSS('background-color',
+    native ? (reducedTransparency ? 'rgb(244, 244, 243)' : 'rgba(247, 247, 246, 0.7)') : 'rgb(243, 245, 247)');
   for (const agent of ['codex', 'claude', 'pi', 'gemini', 'opencode']) {
     const avatar = page.getByTestId(`im-contact-agent_${agent}`).getByTestId('im-avatar');
     await expect(avatar).toHaveAttribute('data-avatar-source', agent);
@@ -226,7 +229,7 @@ try {
 
   if (native) await application.evaluate(({ nativeTheme }) => { nativeTheme.themeSource = 'dark'; });
   await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
-  await expect.poll(() => page.getByTestId('im-main').evaluate(node => getComputedStyle(node).backgroundColor)).toBe('rgb(28, 28, 42)');
+  await expect.poll(() => page.getByTestId('im-main').evaluate(node => getComputedStyle(node).backgroundColor)).toBe('rgb(29, 35, 42)');
   await expect.poll(() => page.getByTestId('im-send').evaluate(node => getComputedStyle(node).transitionDuration)).toBe('0s');
   await shot('conversation-dark');
   await page.getByTestId('im-new').click();
