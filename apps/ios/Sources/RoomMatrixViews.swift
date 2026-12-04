@@ -476,17 +476,17 @@ private struct RoomMatrixChatView: View {
                     .id(store.accountSessionID)
                 } else {
                     Button(action: send) {
-                        Image(systemName: "return")
+                        Image(systemName: "arrow.up")
                             .font(.body.weight(.semibold))
                             .frame(width: 44, height: 44)
                             .foregroundStyle(RoomTheme.onAccent)
                             .background(RoomTheme.actionFill, in: .circle)
                     }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Send")
-                        .disabled(scenePhase != .active || isComposing || !composer.canSend ||
-                                  (composer.replyTarget != nil && replyOriginal == nil))
-                        .accessibilityIdentifier("room-matrix-message-send")
+                    .buttonStyle(RoomSendButtonStyle())
+                    .accessibilityLabel("Send")
+                    .disabled(scenePhase != .active || isComposing || !composer.canSend ||
+                              (composer.replyTarget != nil && replyOriginal == nil))
+                    .accessibilityIdentifier("room-matrix-message-send")
                 }
             }
         }
@@ -603,8 +603,7 @@ private struct RoomMatrixChatView: View {
                         bubbleContent(message)
                     }
                     .padding(12)
-                    .background(message.isMine ? RoomTheme.accent.opacity(0.16) : RoomTheme.surface,
-                                in: .rect(cornerRadius: 18))
+                    .roomMessageBubble(isMine: message.isMine)
                     .contextMenu {
                         messageActions(message, timelineID: timelineID, canReply: canReply && canSelectReply)
                     }

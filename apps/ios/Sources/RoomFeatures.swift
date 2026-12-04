@@ -1088,7 +1088,7 @@ struct RoomChatView: View {
                         if sending {
                             ProgressView().tint(RoomTheme.onAccent)
                         } else {
-                            Image(systemName: editable ? "return" : "arrow.clockwise")
+                            Image(systemName: editable ? "arrow.up" : "arrow.clockwise")
                                 .font(.body.weight(.semibold))
                         }
                     }
@@ -1097,7 +1097,7 @@ struct RoomChatView: View {
                     .background(RoomTheme.actionFill, in: .circle)
                     .opacity(canSend || sending ? 1 : 0.38)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(RoomSendButtonStyle())
                 .disabled(!canSend || isComposing)
                 .accessibilityLabel(sendAccessibilityLabel)
                 .accessibilityIdentifier("room-message-send")
@@ -1652,7 +1652,7 @@ private struct RoomMessageBubble: View {
                     .multilineTextAlignment(.leading)
                     .padding(.horizontal, 13)
                     .padding(.vertical, 9)
-                    .background(message.isMine ? RoomTheme.outgoing : RoomTheme.surface, in: .rect(cornerRadius: 17))
+                    .roomMessageBubble(isMine: message.isMine)
                     .contextMenu {
                         if let reactions {
                             Menu("React", systemImage: "face.smiling") { reactions.actions }

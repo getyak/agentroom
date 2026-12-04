@@ -12,6 +12,9 @@ struct RoomChatTimeDivider: View {
         Text(date.formatted(date: sameDay || calendar.isDateInToday(date) ? .omitted : .abbreviated, time: .shortened))
             .font(.caption.weight(.medium))
             .foregroundStyle(.secondary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(RoomTheme.secondarySurface, in: .capsule)
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity)
             .accessibilityIdentifier("room-chat-time-divider")
@@ -48,6 +51,34 @@ struct RoomChatTimestampRow<Content: View>: View {
 extension View {
     func roomChatTimestampSwipe(reveal: Binding<CGFloat>) -> some View {
         modifier(RoomChatTimestampSwipe(reveal: reveal))
+    }
+
+    func roomMessageBubble(isMine: Bool) -> some View {
+        let shape = UnevenRoundedRectangle(
+            topLeadingRadius: 19,
+            bottomLeadingRadius: isMine ? 19 : 6,
+            bottomTrailingRadius: isMine ? 6 : 19,
+            topTrailingRadius: 19
+        )
+        return background {
+            shape.fill(isMine ? RoomTheme.outgoing : RoomTheme.surface)
+        }
+        .overlay {
+            shape.strokeBorder(isMine ? RoomTheme.outgoingOutline : RoomTheme.incomingOutline)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+struct RoomSendButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.9 : 1)
+            .opacity(configuration.isPressed ? 0.86 : 1)
+            .animation(reduceMotion ? nil : .spring(duration: 0.27, bounce: 0.24), value: configuration.isPressed)
     }
 }
 
