@@ -4,10 +4,24 @@ import { homedir } from 'node:os';
 import { join, resolve, dirname, basename, delimiter, isAbsolute, relative, sep } from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
 import { spawn as nativeSpawn } from 'node:child_process';
-import { AssistantManagerError, fail, boundedDownload, safeRelative, webURL, runChild, installBinary, npmExecutable, ownedExecutable, ownedDirectory, installerEnvironment, installedNpmOwner, processGroupAlive } from './assistant-install.mjs';
+import { AssistantManagerError, fail, boundedDownload, safeRelative, webURL, runChild, installBinary, npmExecutable, ownedExecutable, ownedDirectory, installerEnvironment, installedNpmOwner, processGroupAlive, uvExecutable } from './assistant-install.mjs';
 export { AssistantManagerError } from './assistant-install.mjs';
 export const ASSISTANT_REGISTRY_URL = 'https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json';
 const DAY = 24 * 60 * 60 * 1000;
+const LEGACY_UV_REASON = '这个助手需要 Python/uv 安装，暂请从项目主页安装';
+const runtimeMissing = {
+  npm: '需要 Node.js 和 npm。安装后重新检查即可继续。',
+  uv: '需要 uv。安装后重新检查即可继续。'
+};
+const packageRuntime = plan => plan?.type === 'npm' || plan?.type === 'uv' ? plan.type : null;
+
+export function assistantEnvironment(env = process.env, home = homedir()) {
+  const dirs = [...(env.PATH || '').split(delimiter).filter(isAbsolute),
+    join(home, '.local/bin'), join(home, 'bin'), join(home, 'Library/pnpm'), join(home, 'Library/pnpm/bin'),
+    join(home, '.volta/bin'), join(home, '.bun/bin')];
+  if (home === homedir()) dirs.push('/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin');
+  return { ...env, PATH: [...new Set(dirs)].join(delimiter) };
+}
 const NATIVE = Object.freeze([{
   id: 'codex',
   name: 'Codex',
@@ -53,6 +67,7 @@ const safeId = value => typeof value === 'string' && /^[a-z0-9][a-z0-9_-]{0,99}$
 const safeVersion = value => typeof value === 'string' && value.length <= 100 && /^\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?$/.test(value);
 const text = (value, max = 200) => typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, '').trim().slice(0, max) : '';
 const safeArgs = value => value === undefined ? [] : Array.isArray(value) && value.length <= 32 && value.every(item => typeof item === 'string' && item.length <= 1024 && !/[\u0000\r\n]/.test(item)) ? value : null;
+const pythonPackage = value => typeof value === 'string' && value.length < 200 && /^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$/i.test(value);
 const packageName = value => typeof value === 'string' && value.length < 200 && /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(value);
 const versionOf = value => value.match(/\b(\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?)\b/)?.[1] || null;
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -136,9 +151,16 @@ function distribution(agent, platform, arch) {
       }
     };
   }
-  if (dist.uvx) return {
-    reason: '这个助手需要 Python/uv 安装，暂请从项目主页安装'
-  };
+  if (dist.uvx) {
+    const { package: spec, args: rawArgs, env } = dist.uvx;
+    const args = safeArgs(rawArgs);
+    const [pkg, version = agent.version, ...extra] = typeof spec === 'string' ? spec.split(/==|@/) : [];
+    if (!pythonPackage(pkg) || version !== agent.version || extra.length || !args) return null;
+    if (!['darwin', 'linux'].includes(platform) || env && Object.keys(env).length) return {
+      reason: '此助手需要项目专用的 Python/uv 安装方式'
+    };
+    return { plan: { type: 'uv', package: pkg, version, args, protocol: 'acp' } };
+  }
   return {
     reason: '目录暂未提供适合这台电脑的安装包'
   };
@@ -175,9 +197,7 @@ export class AssistantManager {
     if (typeof options.dataDir !== 'string' || !isAbsolute(options.dataDir)) throw Error('AssistantManager requires an absolute dataDir');
     this.options = options;
     this.home = resolve(options.home || homedir());
-    this.env = {
-      ...(options.env || process.env)
-    };
+    this.env = assistantEnvironment(options.env, this.home);
     this.spawn = options.spawn || nativeSpawn;
     this.fetch = options.fetch || globalThis.fetch;
     this.clock = options.now || Date.now;
@@ -312,6 +332,9 @@ export class AssistantManager {
       args: safeArgs(plan.args),
       protocol: plan.protocol
     };
+    if (plan.type === 'uv' && plan.protocol === 'acp' && pythonPackage(plan.package) && ['darwin', 'linux'].includes(this.platform)) return {
+      type: 'uv', package: plan.package, version: plan.version, args: safeArgs(plan.args), protocol: 'acp'
+    };
     if (plan.type === 'binary' && webURL(plan.archive) && /^[a-f0-9]{64}$/i.test(plan.sha256 || '') && safeRelative(plan.cmd)) return {
       type: 'binary',
       archive: webURL(plan.archive),
@@ -347,9 +370,7 @@ export class AssistantManager {
       override = Object.hasOwn(this.commands, id) ? this.commands[id] : this.env[`AGENTSTUDIO_${id.toUpperCase()}_BIN`];
     const name = override ?? definition?.bin ?? id;
     if (typeof name !== 'string' || !name || /[\u0000\r\n]/.test(name)) return null;
-    const dirs = [...(this.env.PATH || '').split(delimiter).filter(isAbsolute), join(this.home, '.local/bin'), join(this.home, 'bin'), join(this.home, 'Library/pnpm'), join(this.home, '.volta/bin'), join(this.home, '.bun/bin')];
-    if (this.home === homedir()) dirs.push('/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin');
-    const candidates = isAbsolute(name) || name.includes('/') ? [resolve(name)] : [...new Set(dirs)].map(dir => join(dir, name));
+    const candidates = isAbsolute(name) || name.includes('/') ? [resolve(name)] : this.env.PATH.split(delimiter).map(dir => join(dir, name));
     for (const path of candidates) try {
       await access(path, constants.X_OK);
       if ((await stat(path)).isFile()) return await realpath(path);
@@ -483,7 +504,9 @@ export class AssistantManager {
     });
   }
   shouldRefresh() {
-    return this.now() - atTime(this.state.catalog.checkedAt) >= DAY && this.now() - this.lastAttemptAt >= 5 * 60 * 1000;
+    if (this.now() - this.lastAttemptAt < 5 * 60 * 1000) return false;
+    return this.now() - atTime(this.state.catalog.checkedAt) >= DAY
+      || this.state.catalog.registry.some(entry => entry.reason === LEGACY_UV_REASON);
   }
   async refresh() {
     await this.ready;
@@ -560,7 +583,8 @@ export class AssistantManager {
   } = {}) {
     await this.ready;
     if (refresh) await this.refresh();else if (background && !this.refreshing && this.shouldRefresh()) this.refreshInBackground();
-    const npm = await this.findCommand('npm');
+    const [npm, uv] = await Promise.all([this.findCommand('npm'), this.findCommand('uv')]);
+    const runtimes = { npm, uv };
     const native = await Promise.all(NATIVE.map(async item => {
       const managed = await this.managedLaunch(item.id),
         launch = managed || (await this.systemLaunch(item.id)),
@@ -579,10 +603,12 @@ export class AssistantManager {
         source: managed ? 'managed' : launch ? 'system' : null,
         path: launch?.command || null,
         repository: item.repository,
-        ...(!npm ? {
-          reason: '安装或升级需要本机 Node.js/npm'
+        ...(!this.storageAvailable ? {
+          reason: '助手管理目录暂不可写'
         } : !latest ? {
           reason: '正在检查官方最新版本'
+        } : !npm ? {
+          runtimeRequired: 'npm', reason: runtimeMissing.npm
         } : {})
       };
     }));
@@ -603,6 +629,8 @@ export class AssistantManager {
       const managed = await this.managedLaunch(item.id),
         launch = managed || (await this.registrySystemLaunch(item.id)),
         plan = this.validatePlan(item.plan);
+      const runtime = packageRuntime(plan);
+      const missing = runtime && !runtimes[runtime] ? runtime : null;
       return {
         id: item.id,
         localAgentId: item.id,
@@ -613,14 +641,16 @@ export class AssistantManager {
         installedVersion: launch?.version || null,
         latestVersion: item.latestVersion,
         updateAvailable: Boolean(launch && newer(item.latestVersion, launch.version)),
-        installSupported: Boolean(this.storageAvailable && plan && (plan.type !== 'npm' || npm)),
+        installSupported: Boolean(this.storageAvailable && plan && !missing),
         source: managed ? 'managed' : launch ? 'system' : null,
         path: launch?.command || null,
-        repository: item.repository || null,
+        repository: webURL(item.repository),
         ...(item.reason ? {
           reason: item.reason
-        } : plan?.type === 'npm' && !npm ? {
-          reason: '安装这个助手需要本机 Node.js/npm'
+        } : !this.storageAvailable && plan ? {
+          reason: '助手管理目录暂不可写'
+        } : missing ? {
+          runtimeRequired: missing, reason: runtimeMissing[missing]
         } : {})
       };
     }));
@@ -684,7 +714,8 @@ export class AssistantManager {
     }
     if (!plan) fail(409, 'install_unsupported', '这个助手暂不能自动安装，请查看项目主页或重新检查目录');
     if (expectedVersion !== undefined && expectedVersion !== plan.version) fail(409, 'version_changed', '目录版本已更新，请重新检查后再安装');
-    if (plan.type === 'npm' && !(await this.findCommand('npm'))) fail(409, 'npm_missing', '请先安装 Node.js/npm，再安装这个助手');
+    const runtime = packageRuntime(plan);
+    if (runtime && !(await this.findCommand(runtime))) fail(409, `${runtime}_missing`, runtimeMissing[runtime]);
     if (this.state.operations.some(op => op.agentId === agentId && ['queued', 'running'].includes(op.state))) fail(409, 'install_in_progress', '这个助手正在安装或升级');
     if (this.closed) fail(503, 'manager_closed', '助手管理已停止');
     const entry = this.state.catalog.registry.find(item => item.id === agentId);
@@ -759,24 +790,32 @@ export class AssistantManager {
       });
       staging = await mkdtemp(join(stagingRoot, `${op.agentId}-`));
       op._staging = staging;
-      op.progress = plan.type === 'npm' ? '正在安装选定版本…' : '正在下载并校验安装包…';
+      op.progress = plan.type === 'binary' ? '正在下载并校验安装包…' : '正在安装选定版本…';
       op.updatedAt = this.stamp();
       await this.persist();
       this.notify();
       let command;
-      if (plan.type === 'npm') {
-        const npm = await this.findCommand('npm');
-        if (!npm) fail(409, 'npm_missing', '本机 npm 已不可用，请重新检查');
-        const installEnv = await installerEnvironment(this.root, this.env);
-        const result = await runChild(npm, ['install', '--prefix', staging, '--no-audit', '--no-fund', '--save-exact', `${plan.package}@${plan.version}`], {
-          spawn: this.spawn,
-          env: installEnv,
-          cwd: staging,
-          signal: controller.signal,
-          onChild: child => this.trackInstallerChild(op, controller, child)
-        });
-        if (result.code !== 0) fail(503, 'install_failed', '安装未完成，原有助手和账号配置保持不变');
-        command = await npmExecutable(staging, plan);
+      const runtime = packageRuntime(plan);
+      if (runtime) {
+        const executable = await this.findCommand(runtime);
+        if (!executable) fail(409, `${runtime}_missing`, runtimeMissing[runtime]);
+        const env = await installerEnvironment(this.root, this.env);
+        const runInstaller = async (args, extraEnv = {}) => {
+          const result = await runChild(executable, args, {
+            spawn: this.spawn,
+            env: { ...env, ...extraEnv },
+            cwd: staging,
+            signal: controller.signal,
+            onChild: child => this.trackInstallerChild(op, controller, child)
+          });
+          if (result.code !== 0) fail(503, 'install_failed', '安装未完成，请检查网络和运行环境后重试');
+        };
+        if (runtime === 'npm') {
+          await runInstaller(['install', '--prefix', staging, '--no-audit', '--no-fund', '--save-exact', `${plan.package}@${plan.version}`]);
+          command = await npmExecutable(staging, plan);
+        } else {
+          command = await uvExecutable(staging, plan, runInstaller, env);
+        }
       } else command = await installBinary(plan, staging, {
         fetch: this.fetch,
         signal: controller.signal

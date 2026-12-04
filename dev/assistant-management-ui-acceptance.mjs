@@ -17,6 +17,7 @@ const catalog = { checkedAt: now, source: { status: 'fresh', checkedAt: now }, e
   entry('codex', 'Codex', { installed: true, installedVersion: '1.0.0', latestVersion: '1.1.0', updateAvailable: true, source: 'system', path: '/synthetic/codex' }),
   entry('gemini', 'Gemini CLI'),
   entry('acp_fixture', '研究伙伴', { kind: 'acp', latestVersion: '3.0.0' }),
+  entry('acp_needs_uv', '缺少 uv 的伙伴', { kind: 'acp', installSupported: false, runtimeRequired: 'uv', reason: '需要 uv。' }),
   entry('acp_unsupported', '需要其他运行环境的伙伴', { kind: 'acp', installSupported: false, reason: '当前系统暂不支持这种安装方式。' }),
 ], operations: [{ id: 'historical-result', agentId: 'acp_fixture', action: 'install', version: '2.0.0', state: 'succeeded', progress: '旧版本安装记录', createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z' }] };
 const host = await createPersonalServer({ dataDir: join(output, `data-${Date.now()}`), port: 0, staticDir: resolve('apps/personal/dist'), autoGroupNetwork: false, discoverLocalAgents: async () => inventory });
@@ -61,7 +62,10 @@ try {
   await page.getByTestId('im-local-search').fill('不存在的伙伴');
   await expect(page.getByTestId('im-assistant-catalog-empty')).toContainText('没有找到');
   await page.getByTestId('im-local-search-clear').click();
-  await expect(page.getByTestId('im-assistant-install-action-acp_unsupported')).toBeDisabled();
+  await expect(page.getByTestId('im-assistant-install-action-gemini')).toBeEnabled();
+  await expect(page.getByTestId('im-assistant-install-action-acp_unsupported')).toHaveCount(0);
+  await expect(page.getByTestId('im-assistant-setup-acp_unsupported')).toHaveAttribute('href', 'https://example.invalid/synthetic');
+  await expect(page.getByTestId('im-assistant-setup-acp_needs_uv')).toHaveAttribute('href', 'https://docs.astral.sh/uv/getting-started/installation/');
   await page.screenshot({ path: join(output, '01-discover-desktop.png') });
   check('local/discover tabs, keyboard navigation and search expose a catalog without installing');
 

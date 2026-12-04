@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, stat, access, readdir, symlink } from 'node:fs/promises';
-import { join, dirname } from 'node:path';
+import { mkdtemp, mkdir, writeFile, readFile, stat, access, readdir, symlink, rename } from 'node:fs/promises';
+import { join, dirname, delimiter } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawn as realSpawn, execFileSync } from 'node:child_process';
 import { EventEmitter, on } from 'node:events';
@@ -208,6 +208,69 @@ function installer({
     stats
   };
 }
+const minion = {
+  id: 'minion-code',
+  name: 'Minion Code',
+  version: '0.1.44',
+  distribution: { uvx: { package: 'minion-code@0.1.44', args: ['acp'] } }
+};
+
+test('desktop PATH finds npm under the pnpm bin subdirectory and passes it to installers', async () => {
+  const i = installer();
+  const f = await fixture({ spawn: i.spawn });
+  try {
+    const pnpmBin = join(f.home, 'Library', 'pnpm', 'bin');
+    const temp = await f.executable('npm');
+    await mkdir(pnpmBin, { recursive: true });
+    await rename(temp, join(pnpmBin, 'npm'));
+    const snapshot = await f.manager.snapshot({ refresh: true });
+    assert.equal(snapshot.entries.find(x => x.id === 'gemini').installSupported, true);
+    const op = await f.manager.start({ agentId: 'gemini', action: 'install', clientId: 'pnpm-path' });
+    assert.equal((await f.wait(op.id)).state, 'succeeded');
+    assert.ok(i.stats.calls[0].options.env.PATH.split(delimiter).includes(pnpmBin));
+  } finally {
+    await f.manager.close();
+  }
+});
+
+test('ACP uvx entries expose setup when uv is missing and accept an isolated install when found', async () => {
+  const calls = [];
+  const f = await fixture({ agents: [minion], spawn(command, args, options) {
+    calls.push({ args, env: options.env });
+    return realSpawn(command, args, { ...options, env: { ...options.env, PATH: '/usr/bin:/bin' } });
+  } });
+  try {
+    let snapshot = await f.manager.snapshot({ refresh: true });
+    assert.equal(snapshot.entries.find(x => x.id === 'acp_minion-code').installSupported, false);
+    assert.equal(snapshot.entries.find(x => x.id === 'acp_minion-code').runtimeRequired, 'uv');
+    const uv = await f.executable('uv');
+    await writeFile(uv, [
+      '#!/bin/sh',
+      'if [ "$1" = "venv" ]; then',
+      '  mkdir -p venv/bin',
+      'elif [ "$1" = "pip" ]; then',
+      '  printf "#!/bin/sh\\nprintf minion-fixture\\n" > venv/bin/minion-code',
+      '  chmod +x venv/bin/minion-code',
+      'fi',
+      ''
+    ].join('\n'));
+    snapshot = await f.manager.snapshot();
+    assert.equal(snapshot.entries.find(x => x.id === 'acp_minion-code').installSupported, true);
+    const op = await f.manager.start({ agentId: 'acp_minion-code', action: 'install', clientId: 'uvx-install', expectedVersion: minion.version });
+    assert.equal((await f.wait(op.id)).state, 'succeeded');
+    const launch = await f.manager.launch('acp_minion-code');
+    assert.equal(execFileSync(launch.command, launch.args, { encoding: 'utf8' }), 'minion-fixture');
+    assert.equal(launch.version, minion.version);
+    assert.deepEqual(launch.args, ['acp']);
+    assert.equal(calls.length, 2);
+    assert.ok(calls[0].args.includes('--relocatable'));
+    assert.equal(calls[1].args.at(-1), 'minion-code==0.1.44');
+    assert.equal(calls[1].env.UV_CACHE_DIR.startsWith(f.manager.root + '/'), true);
+  } finally {
+    await f.manager.close();
+  }
+});
+
 test('catalog refresh keeps native and ACP versions distinct, with no install side effects', async () => {
   const f = await fixture();
   try {
@@ -1242,7 +1305,7 @@ test('npm installs use stable owned HOME and cache without inherited assistant c
     assert.equal(env.npm_config_userconfig, join(owned, 'npmrc'));
     assert.equal(await readFile(env.npm_config_userconfig, 'utf8'), '');
     assert.equal(env.npm_config_registry, 'https://registry.npmjs.org');
-    assert.equal(env.PATH, f.bin);
+    assert.equal(env.PATH.split(delimiter)[0], f.bin);
     assert.equal(env.HTTPS_PROXY, 'https://proxy.example');
     assert.equal(env.LANG, 'zh_CN.UTF-8');
     for (const key of ['CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'PI_CODING_AGENT_DIR', 'XDG_CONFIG_HOME', 'OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'NODE_OPTIONS']) assert.equal(env[key], undefined, key);

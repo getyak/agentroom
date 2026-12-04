@@ -12,6 +12,7 @@ export type AssistantEntry = {
   source: "system" | "managed" | null;
   path: string | null;
   repository: string | null;
+  runtimeRequired?: "npm" | "uv";
   reason?: string;
 };
 
