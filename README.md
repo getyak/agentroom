@@ -1,20 +1,19 @@
-<p align="center"><img src="apps/desktop/resources/icon.png" alt="AgentRoom" width="112"></p>
-<h1 align="center">AgentRoom</h1>
-<p align="center">Your agents, under one roof.</p>
+<p align="center"><img src="apps/desktop/resources/icon.png" alt="Pile In" width="112"></p>
+<h1 align="center">Pile In</h1>
+<p align="center">Bring your friends. Invite your AI.</p>
+<p align="center">A group chat for you, your friends, and the AI you already use.</p>
 <p align="center"><a href="https://github.com/getyak/agentroom/releases">Download for Mac</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="docs/README.md">Documentation</a></p>
 
-AgentRoom is a local-first Mac app for conversations with your own AI agents. Meet **阿屋 Roo**, find the assistants already configured on your computer, give them distinct roles, and bring them into a direct conversation or group. Review requests and keep the resulting work beside the conversation.
+Pile In is a local-first Mac app for conversations with your own AI agents. Meet **Kit**, find the assistants already configured on your computer, give them distinct roles, and bring them into a direct conversation or group. Review requests and keep the resulting work beside the conversation.
 
-**The project now lives at [getyak/agentroom](https://github.com/getyak/agentroom).** New issues, pull requests and releases belong here. AgentStudio history and notices are retained; internal package and storage identifiers remain compatible.
+**Development happens in [the Pile In repository](https://github.com/getyak/agentroom).** GitHub issues, pull requests and releases share the same project through the rename. The [repository migration guide](docs/repository.md) covers both addresses and existing installations.
 
-<p align="center"><img src="docs/media/roo-first-chat.png" alt="Roo opens the first conversation with environment discovery, local assistants, connections and role suggestions." width="1000"></p>
+## Start with Kit
 
-## Start with Roo
-
-Roo uses the AgentRoom icon and an eligible local Codex, Claude Code or Pi backend. It explains its choice and opens the existing setup flows. Discovering a configuration does not verify a model call; opening the app does not invoke a model. With no eligible assistant, the guide still helps you connect one.
+Kit uses the Pile In icon and an eligible local Codex, Claude Code or Pi backend. It explains its choice and opens the existing setup flows. Discovering a configuration does not verify a model call; opening the app does not invoke a model. With no eligible assistant, the guide still helps you connect one.
 
 1. Download the Apple Silicon archive from [Releases](https://github.com/getyak/agentroom/releases), unzip it and move the app into Applications.
-2. Open Roo's first conversation. Inspect this computer, add a local assistant or connect an existing account/device.
+2. Open Kit's first conversation. Inspect this computer, add a local assistant or connect an existing account/device.
 3. Send a message, or create a group and choose which partners to include. Adopt role suggestions after reviewing them.
 
 The Apple Silicon download includes checksums and build provenance on its release page. Install the first notarized Developer ID build manually to enable future [in-app updates](apps/desktop/README.md#macos-updates). Existing workspaces keep their data. Settings → 测试与引导 reopens the guide or creates an isolated test profile.
@@ -66,6 +65,7 @@ The first launch opens a real local workspace. To test with separate app data, u
 | --- | --- |
 | `apps/desktop` | Native lifecycle, trusted IPC, owned utility, service connectors and preview windows |
 | `apps/personal` | Shared Messenger UI and the local workspace engine |
+| `apps/marketing` | Pile In website, interactive group demo and launch film |
 | `packages/brand` | Product/service assets with provenance |
 | `packages/core`, `server`, `apps/mobile` | [iOS Friends login](apps/mobile/README.md) and the [retained Matrix clients](docs/legacy-matrix.md) |
 | `dev`, `e2e` | Development tools, isolated acceptance and retained Matrix end-to-end tests |
@@ -89,20 +89,20 @@ Open issues and PRs against **`getyak/agentroom:main`**. Start with [CONTRIBUTIN
 
 ## Privacy and use
 
-Use AgentRoom with your own accounts and trusted devices. The existing personal learning/research disclaimer excludes commercial use and operating a service for others; read the full [disclaimer](#disclaimer) before connecting services. Generic Bearer credentials use a protected local AES-GCM file vault; service-specific sign-ins have their own storage. A separate CLI working directory and prompt rules do not sandbox every preconfigured plugin.
+Use Pile In with your own accounts and trusted devices. The existing personal learning/research disclaimer excludes commercial use and operating a service for others; read the full [disclaimer](#disclaimer) before connecting services. Generic Bearer credentials use a protected local AES-GCM file vault; service-specific sign-ins have their own storage. A separate CLI working directory and prompt rules do not sandbox every preconfigured plugin.
 
-AgentRoom is alpha. The desktop app connects to the [AgentRoom Friends service](docs/personal/friends.md) by default for friend requests, invitations and human direct messages. Self-hosted deployments can set their own service address. Shared desktop database synchronization and general friend grants for Agent tools are outside the current scope. Current limits are listed with the [architecture](docs/architecture.md#当前范围与演进) and [security policy](SECURITY.md).
+Pile In is alpha. The desktop app connects to the [Pile In Friends service](docs/personal/friends.md) by default for friend requests, invitations and human direct messages. Self-hosted deployments can set their own service address. Shared desktop database synchronization and general friend grants for Agent tools are outside the current scope. Current limits are listed with the [architecture](docs/architecture.md#当前范围与演进) and [security policy](SECURITY.md).
 
 ## Disclaimer
 
-**⚖️ FOR PERSONAL LEARNING AND RESEARCH USE ONLY.** Read this before you use AgentRoom, and in particular its connectors for Grok Bot, Muse, ChatGPT Dots and Cue.
+**⚖️ FOR PERSONAL LEARNING AND RESEARCH USE ONLY.** Read this before you use Pile In, and in particular its connectors for Grok Bot, Muse, ChatGPT Dots and Cue.
 
-- **Personal use only.** Use AgentRoom on your own Mac, with your own accounts, to reach your own agents. Explicit, bounded guest-room invitations use restricted local agents; they do not authorize third-party personal connectors for other people's use. Don't use it commercially, as a general hosted service, to automate at scale, or with accounts that aren't yours.
+- **Personal use only.** Use Pile In on your own Mac, with your own accounts, to reach your own agents. Explicit, bounded guest-room invitations use restricted local agents; they do not authorize third-party personal connectors for other people's use. Don't use it commercially, as a general hosted service, to automate at scale, or with accounts that aren't yours.
 - **Local app and storage.** Personal workspace data lives on your Mac. Selected context is sent to your configured model provider or an approved remote agent/tool. The Friends service stores its own friend profiles, invitations and direct messages. Legacy sign-ins use Electron safeStorage; personal Bearer credentials use the documented local file vault, not Keychain.
-- **Not affiliated.** AgentRoom isn't affiliated with or endorsed by xAI / SpaceX AI, Cursor (Anysphere), Meta, OpenAI, Manus, Nous Research or OpenClaw. Their names and logos are trademarks of their owners and appear only to say which service a connector reaches.
+- **Not affiliated.** Pile In isn't affiliated with or endorsed by xAI / SpaceX AI, Cursor (Anysphere), Meta, OpenAI, Manus, Nous Research or OpenClaw. Their names and logos are trademarks of their owners and appear only to say which service a connector reaches.
 - **Unofficial connectors.** Except for Cue's messaging (Manus's documented API), the connectors work the way each service's own app or website does. That may be against a service's terms, and it can stop working at any time.
 - **Your responsibility.** You are responsible for following each service's terms and the laws where you live. If you aren't sure, don't connect it.
-- **Use at your own risk.** AgentRoom comes "as is", without warranty of any kind (see the Apache-2.0 license). The authors aren't liable for any loss, account restriction or other consequence of using it.
+- **Use at your own risk.** Pile In comes "as is", without warranty of any kind (see the Apache-2.0 license). The authors aren't liable for any loss, account restriction or other consequence of using it.
 
 Details per service: [docs/connectors.md](docs/connectors.md).
 
@@ -110,4 +110,4 @@ Details per service: [docs/connectors.md](docs/connectors.md).
 
 [Apache-2.0](LICENSE). Original attribution is retained in [NOTICES.md](NOTICES.md). Service names and brand images belong to their owners; see [asset sources](packages/brand/README.md).
 
-Merged AgentStudio features are tracked in the [migration audit](docs/migrations/agentstudio-merged-features.md), including reviewed guest group invitations, shared notes/games, Roo project setup and automatic member portraits.
+Merged AgentStudio features are tracked in the [migration audit](docs/migrations/agentstudio-merged-features.md), including reviewed guest group invitations, shared notes/games, Kit project setup and automatic member portraits.

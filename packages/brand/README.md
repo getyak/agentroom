@@ -1,10 +1,12 @@
 # @agentstudio/brand
 
-AgentRoom's own icon, and official images of the services AgentRoom connects to. The services' images appear only where AgentRoom names that service, for example on the Connect screen and as an agent's avatar fallback. Each one is a trademark of its owner, and none of these companies endorses AgentRoom.
+Pile In's brand assets and official images of the services it connects to. The service images appear alongside their names on the Connect screen and as avatar fallbacks. Each service owns its mark.
 
 | File | What | Source |
 |---|---|---|
-| `agentstudio.png` | AgentRoom's forest roommate: an original green doorway creature with uneven eyes and one tooth | Generated with the built-in imagegen tool on 2026-11-11; Apache-2.0 like the rest of the repo. [Design, source, prompts and native exports](../../docs/personal/brand/agentroom-icon.md). Reproduce PNG/ICNS variants with `swift dev/export-brand-icons.swift`. |
+| `pile-in.png`, `pile-in-favicon.png` | Three seats around a shared center, on a cobalt tile | Reproduce with `swift dev/export-brand-icons.swift` from the repository root. The same geometry produces the iPhone, Mac and Expo icon variants. |
+| `kit.png` | Kit's chartreuse portrait | Produced by the same icon export, with a separate face from the product mark. |
+| `agentstudio.png`, `agentroom-favicon.png` | Historic AgentRoom artwork and favicon | [Original design and source](../../docs/personal/brand/agentroom-icon.md). |
 | `people-anime-*.png` | Six original anime human portraits for the owner and people contacts | Generated with built-in imagegen on 2026-11-13; Apache-2.0 like the repo. [Prompts and source](../../docs/personal/brand/people-anime-prompts.md). |
 | `grokbot.png` | Grok Bot app icon | The macOS app bundle `Grok Bot.app/Contents/Resources/icon.icns` (0.78.3), cropped |
 | `cue.png` | Cue app icon | The macOS app bundle `Cue.app/Contents/Resources/icon.icns` (1.0.12), cropped |
@@ -23,7 +25,7 @@ AgentRoom's own icon, and official images of the services AgentRoom connects to.
 
 Grok Bot's bot avatars (its shapes) are not shipped: the Mac app draws them on the user's Mac with the installed Grok Bot app's own code (see `apps/desktop/src/main/connectors/grokavatar.ts`).
 
-AgentRoom's own UI icons come from [Lucide](https://lucide.dev) (ISC) on desktop and [Ionicons](https://ionic.io/ionicons) (MIT) on mobile.
+Pile In's UI glyphs come from [Lucide](https://lucide.dev) (ISC) on desktop and [Ionicons](https://ionic.io/ionicons) (MIT) on mobile.
 
 ## Generated role portraits
 

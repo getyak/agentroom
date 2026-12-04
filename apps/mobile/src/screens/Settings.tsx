@@ -31,7 +31,7 @@ export function SettingsScreen() {
           </Row>
         </View>
         <Text style={s.note}>The server is set at build time with EXPO_PUBLIC_AGENTSTUDIO_SERVER_URL.</Text>
-        {openFriends && <Button title="AgentRoom 账号和联系人" variant="secondary" testID="settings-open-friends" onPress={openFriends} />}
+        {openFriends && <Button title="Pile In 账号和联系人" variant="secondary" testID="settings-open-friends" onPress={openFriends} />}
         <Button testID="settings-signout" variant="danger" title="Sign out" onPress={() => void sessions.logout()} />
       </ScrollView>
     </View>

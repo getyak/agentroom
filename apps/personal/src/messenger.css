@@ -1,9 +1,9 @@
 /* A quiet room for people and agents: portraits carry identity, text carries the reply. */
 .im-app {
-  --im-blue: #35627b; --im-blue-soft: #e7eff4; --im-bg: #fff;
-  --im-paper: #fff; --im-ink: #27343e; --im-muted: #5d6b77; --im-line: #e3e8ec;
-  --im-outgoing: #294f68; --im-hover: rgb(45 70 90 / 5%);
-  --im-incoming: #f2f2f2; --im-sidebar: #f3f5f7;
+  --im-blue: #3b44ec; --im-blue-soft: #e9e7ff; --im-bg: #fff;
+  --im-paper: #fff; --im-ink: #24243a; --im-muted: #5d6076; --im-line: #e7e3df;
+  --im-outgoing: #383fcb; --im-hover: rgb(59 68 236 / 6%);
+  --im-incoming: #f3f1eb; --im-sidebar: #f7f5eb;
   --im-well: rgb(45 70 90 / 5%); --im-selection: #fff;
   --im-row-shadow: 0 1px 3px rgb(25 30 43 / 6%), inset 0 0 0 1px rgb(25 30 43 / 3%);
   --attention: #86580b; --attention-soft: #fff0d6; --porch: #f2a93b; --danger: #b14135;
@@ -320,9 +320,9 @@
 @media (prefers-color-scheme: dark) {
   .im-app {
     color-scheme: dark;
-    --im-paper: #262e36; --im-bg: #1d232a; --im-ink: #edf0f3; --im-muted: #a6b0ba;
-    --im-line: #39434e; --im-blue: #9ac4df; --im-blue-soft: #2d4353; --im-outgoing: #345970;
-    --im-incoming: #343434; --im-sidebar: #232a32;
+    --im-paper: #262637; --im-bg: #1c1c2a; --im-ink: #f0eff8; --im-muted: #b0afc6;
+    --im-line: #3e3d53; --im-blue: #b9b9ff; --im-blue-soft: #353459; --im-outgoing: #4245ac;
+    --im-incoming: #33324a; --im-sidebar: #232332;
     --im-hover: rgb(255 255 255 / 6%); --im-well: rgb(0 0 0 / 15%); --im-selection: #35363e;
     --im-row-shadow: 0 1px 3px #0002, inset 0 0 0 1px #ffffff08;
     --attention: #f0c98b; --attention-soft: #3a3022; --danger: #ffaba0;

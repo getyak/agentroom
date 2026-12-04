@@ -1156,7 +1156,7 @@ function waitForJoined(active: MatrixClient, roomId: string): Promise<Room> {
 }
 
 async function registerMatrixAccount(auth: MatrixClient, username: string, password: string) {
-  const input = { username, password, initial_device_display_name: "AgentRoom" };
+  const input = { username, password, initial_device_display_name: "Pile In" };
   try { return await auth.registerRequest(input); }
   catch (error) {
     if (!(error instanceof MatrixError)) throw error;
@@ -1220,7 +1220,7 @@ async function execute(command: MatrixRuntimeCommand, signal: AbortSignal): Prom
       type: "m.login.password",
       identifier: { type: "m.id.user", user: command.username },
       password: command.password,
-      initial_device_display_name: "AgentRoom",
+      initial_device_display_name: "Pile In",
     });
     if (!login.user_id || !login.device_id || !login.access_token) {
       throw new MatrixActionError(command.action === "register" ? "请用新账号重新登录" : "服务端没有提供可用的 Matrix 登录");

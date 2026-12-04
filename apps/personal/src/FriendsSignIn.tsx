@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, Mail } from "lucide-react";
-import mark from "@agentstudio/brand/assets/agentroom-favicon.png";
+import mark from "@agentstudio/brand/assets/pile-in-favicon.png";
 import apple from "@agentstudio/brand/assets/sign-in-apple.png";
 import google from "@agentstudio/brand/assets/sign-in-google.png";
 import { authenticateFriends, friendsProviderLabels, type FriendsProvider, type ProviderProof } from "./friends-provider";
@@ -158,7 +158,7 @@ export function FriendsSignIn<T>({ available, providers, origin, focusOnMount, o
     setLinkConflict(false);
     setShowEmail(true);
   };
-  const title = challenge ? "输入验证码" : emailVisible && linkProof ? "验证邮箱" : emailVisible && showEmail ? "邮箱登录" : "登录 AgentRoom";
+  const title = challenge ? "输入验证码" : emailVisible && linkProof ? "验证邮箱" : emailVisible && showEmail ? "邮箱登录" : "登录 Pile In";
   return <form className="friends-card friends-sign-in" data-testid="friends-account-login" onSubmit={event => {
     event.preventDefault();
     if (emailVisible && !linkConflict) void (challenge ? verify() : send());
@@ -204,7 +204,7 @@ export function FriendsSignIn<T>({ available, providers, origin, focusOnMount, o
       <label className="friends-field">邮箱验证码<input key="code" ref={focusFriendsInput} required inputMode="numeric" autoComplete="one-time-code"
         pattern="[0-9]{6}" maxLength={6} value={code} readOnly={busy}
         onChange={event => setCode(event.target.value.replace(/\D/g, ""))} data-testid="friends-account-code" /></label>
-      <label className="friends-field">名片昵称（首次登录选填）<input value={name} maxLength={64} autoComplete="nickname" placeholder="AgentRoom 用户" readOnly={busy}
+      <label className="friends-field">名片昵称（首次登录选填）<input value={name} maxLength={64} autoComplete="nickname" placeholder="Pile In 用户" readOnly={busy}
         onChange={event => setName(event.target.value)} data-testid="friends-account-name" /></label>
       {linkConflict ? <button type="button" className="friends-button primary friends-sign-in-submit" disabled={busy || code.length !== 6}
         onClick={() => void verify(true)} data-testid="friends-account-use-existing">登录已绑定账号，保留旧名片</button> :

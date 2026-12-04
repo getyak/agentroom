@@ -31,10 +31,10 @@ export function WebWorkspace() {
           <p>打开浏览器联系好友、与远程 Agent 聊天，或连接自己电脑上的 Agent。</p>
         </div>
       </section>
-      <section className="friends-panel web-entry-account" aria-label="AgentRoom 账号">
+      <section className="friends-panel web-entry-account" aria-label="Pile In 账号">
         {failureMessage && <FriendsFailure message={failureMessage} error={failure ?? friendsUnconfigured}
           step="读取账号" origin={location.origin} retry={refreshAccount} testId={error ? "friends-error" : "friends-unconfigured"} />}
-        {!state && !error && <p role="status">{browserAuthPending ? "正在核对当前账号…" : "正在连接 AgentRoom…"}</p>}
+        {!state && !error && <p role="status">{browserAuthPending ? "正在核对当前账号…" : "正在连接 Pile In…"}</p>}
         {state?.enabled && <>
           {state.sessionExpired && <p role="status">登录已过期，请重新登录以继续。</p>}
           <FriendsSignIn<FriendsState> available={state.enabled && state.auth?.available === true} providers={state.auth?.providers} onSignedIn={setState} />

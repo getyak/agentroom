@@ -249,7 +249,7 @@ it("revokes a stale mint if the AgentRoom account switches while the request is 
   const minting = new Promise<string>(resolve => { started = resolve; });
   const stale = new Promise<ReturnType<typeof managedCredentials>>(resolve => { finish = resolve; });
   open.mockImplementationOnce(deviceId => { started(deviceId); return stale; });
-  const rejected = expect(host.request({ action: "connect-managed" })).rejects.toThrow("AgentRoom 账号已变化");
+  const rejected = expect(host.request({ action: "connect-managed" })).rejects.toThrow("Pile In 账号已变化");
   const oldDevice = await minting;
   change("b".repeat(64));
   const changed = host.friendsAccountChanged();

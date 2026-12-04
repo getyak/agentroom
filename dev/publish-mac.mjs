@@ -6,9 +6,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
-import { releasesAPI, releasesPage, selectUpdate } from '../apps/desktop/src/main/update-release.ts';
+import { legacyReleasesPage, releaseRepositoryId, releasesAPI, releasesPage, selectUpdate } from '../apps/desktop/src/main/update-release.ts';
 
-const repository = 'getyak/agentroom';
+const repository = process.env.GITHUB_REPOSITORY;
 const architecture = 'arm64';
 const maxArchive = 512 * 1024 * 1024;
 const metadataNames = ['release.json', 'SHA256SUMS.txt'];
@@ -56,8 +56,8 @@ export function verifyGitHubAssets(release, target, files, draft) {
   }
   if (release.assets.length !== files.length || !files.every(file => release.assets.some(asset =>
     asset.name === file.name && asset.state === 'uploaded' && asset.size === file.size &&
-    asset.digest === 'sha256:' + file.sha256 && (draft ||
-      asset.browser_download_url === `${releasesPage}/download/${target.tag}/${file.name}`)))) {
+    asset.digest === 'sha256:' + file.sha256 && (draft || [releasesPage, legacyReleasesPage].some(page =>
+      asset.browser_download_url === `${page}/download/${target.tag}/${file.name}`))))) {
     throw new Error('GitHub release assets do not match the verified size, SHA-256 and download URL.');
   }
   if (!draft) {
@@ -114,7 +114,7 @@ async function verifyPublicRelease(target, files) {
   for (let attempt = 0; attempt < 6; attempt++) {
     try {
       const response = await fetch(releasesAPI, {
-        headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'AgentRoom-Desktop' },
+        headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Pile-In-Desktop' },
         redirect: 'error', signal: AbortSignal.timeout(15_000),
       });
       if (!response.ok) throw new Error(`Public GitHub Releases returned HTTP ${response.status}.`);
@@ -132,13 +132,20 @@ async function verifyPublicRelease(target, files) {
 }
 
 async function publish(folder, target, revision) {
-  if (process.env.GITHUB_REPOSITORY !== repository) throw new Error('Publish only from the canonical repository.');
+  if (process.env.GITHUB_REPOSITORY_ID !== releaseRepositoryId ||
+      (repository !== 'getyak/agentroom' && repository !== 'getyak/pile-in')) {
+    throw new Error('Publish only from the canonical repository.');
+  }
+  if (String(JSON.parse(gh(['api', `repos/${repository}`])).id) !== releaseRepositoryId) {
+    throw new Error('The release repository no longer points to the canonical project.');
+  }
+  const publicPage = repository === 'getyak/pile-in' ? releasesPage : legacyReleasesPage;
   verifyTagSource(target, revision);
   let release = existingRelease(target);
   if (release && !release.draft) {
     const files = await verifyExistingRelease(release, target, revision);
     await verifyPublicRelease(target, files);
-    console.log(`Existing signed release verified: ${releasesPage}/tag/${target.tag}`);
+    console.log(`Existing signed release verified: ${publicPage}/tag/${target.tag}`);
     return;
   }
 
@@ -153,7 +160,7 @@ async function publish(folder, target, revision) {
     let createError;
     try {
       gh(['release', 'create', target.tag, '--repo', repository, '--verify-tag', '--draft',
-        '--title', `AgentRoom ${target.version} for macOS`, ...(notes ? ['--notes', notes] : ['--generate-notes']), ...channel]);
+        '--title', `Pile In ${target.version} for macOS`, ...(notes ? ['--notes', notes] : ['--generate-notes']), ...channel]);
     } catch (error) {
       createError = error;
     }
@@ -174,7 +181,7 @@ async function publish(folder, target, revision) {
   verifyTagSource(target, revision);
   gh(['release', 'edit', target.tag, '--repo', repository, '--draft=false', ...channel]);
   await verifyPublicRelease(target, files);
-  console.log(`Published and verified: ${releasesPage}/tag/${target.tag}`);
+  console.log(`Published and verified: ${publicPage}/tag/${target.tag}`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

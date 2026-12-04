@@ -229,7 +229,7 @@ extension RoomApproval {
         case "failed": String(localized: "Response delivery failed")
         case "unknown": String(localized: "Response delivery unconfirmed")
         case "stale": String(localized: "Request changed before the response was sent")
-        case "not_required": String(localized: "No response sent from AgentRoom")
+        case "not_required": String(localized: "No response sent from Pile In")
         default: nil
         }
     }

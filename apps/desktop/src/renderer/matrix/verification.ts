@@ -159,7 +159,7 @@ export class MatrixVerification {
     const peer = this.peer(roomId);
     await this.bootstrap();
     if (this.requests.get(roomId)?.request.pending) return;
-    if (!await this.crypto.getUserCrossSigningKeys(peer)) throw new MatrixVerificationError("等待对方的加密身份就绪，请让对方打开 AgentRoom 后再试");
+    if (!await this.crypto.getUserCrossSigningKeys(peer)) throw new MatrixVerificationError("等待对方的加密身份就绪，请让对方打开 Pile In 后再试");
     this.track(roomId, await this.crypto.requestVerificationDM(peer, roomId));
   }
 

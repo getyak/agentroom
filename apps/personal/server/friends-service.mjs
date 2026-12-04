@@ -112,7 +112,7 @@ const invalid = () => failure(400, 'invalid_input', '请检查填写的内容');
 const unavailable = () => failure(404, 'invite_unavailable', '邀请已失效，请向对方索取新链接');
 const missing = () => failure(404, 'friend_not_found', '没有找到该好友码');
 const forbidden = () => failure(403, 'friend_access_denied', '你无法进行这项操作');
-const mustLogin = () => failure(401, 'friend_login_required', '请先登录 AgentRoom 账号');
+const mustLogin = () => failure(401, 'friend_login_required', '请先登录 Pile In 账号');
 const conflict = () => failure(409, 'friend_state_changed', '状态已变化，请刷新后重试');
 const loginChanged = () => failure(409, 'friend_login_changed', '登录状态已改变，请刷新后重试');
 const imageTooLarge = () => failure(413, 'friend_image_too_large', '图片最大支持 512 KiB');
@@ -1508,7 +1508,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           const identity = readAccountToken(request, cookieKey(accountCookieName));
           const current = accounts.session(identity);
           if (!current) throw mustLogin();
-          if (!matrix) throw failure(503, 'managed_matrix_not_configured', '此服务尚未提供 AgentRoom 消息');
+          if (!matrix) throw failure(503, 'managed_matrix_not_configured', '此服务尚未提供 Pile In 消息');
           checkRate(buckets, `matrix-ip:${ip}`, 60);
           const body = await readJSON(request, 512);
           if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length !== 1 ||

@@ -275,7 +275,7 @@ export function writeProviderReturn(response, { client, ...result }, securityHea
   const returnURL = client === 'web' ? '' :
     `${client === 'mac' ? 'agentroom' : 'agentstudio'}://friends-auth?${new URLSearchParams(result)}`;
   const title = result.receipt && !result.status ? '已完成验证' : result.status === 'cancelled' ? '已取消登录' : '请返回继续登录';
-  const resume = returnURL ? `<a href="${returnURL.replaceAll('&', '&amp;')}">返回 AgentRoom</a>` : '<p>可以关闭此页，回到 AgentRoom。</p>';
+  const resume = returnURL ? `<a href="${returnURL.replaceAll('&', '&amp;')}">返回 Pile In</a>` : '<p>可以关闭此页，回到 Pile In。</p>';
   const script = returnURL ? `window.location.replace(${JSON.stringify(returnURL)});` :
     `const result=${JSON.stringify(result)}; const channel=new BroadcastChannel('agentroom-friends-'+result.state); channel.postMessage(result); channel.close(); window.close();`;
   response.writeHead(200, {
@@ -283,5 +283,5 @@ export function writeProviderReturn(response, { client, ...result }, securityHea
     'Content-Security-Policy': `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'`,
     'Content-Type': 'text/html; charset=utf-8',
   });
-  response.end(`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title} · AgentRoom</title><style>body{color-scheme:light dark;font:16px system-ui;margin:18vh auto 0;padding:24px;max-width:26rem}h1{font-size:1.65rem}a{display:inline-block;padding:.7rem 1rem;color:white;background:#176649;border-radius:.65rem;text-decoration:none}</style><main><h1>${title}</h1>${resume}</main><script nonce="${nonce}">${script}</script></html>`);
+  response.end(`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title} · Pile In</title><style>body{color-scheme:light dark;font:16px system-ui;margin:18vh auto 0;padding:24px;max-width:26rem}h1{font-size:1.65rem}a{display:inline-block;padding:.7rem 1rem;color:white;background:#176649;border-radius:.65rem;text-decoration:none}</style><main><h1>${title}</h1>${resume}</main><script nonce="${nonce}">${script}</script></html>`);
 }

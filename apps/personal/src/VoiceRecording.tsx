@@ -61,7 +61,7 @@ export function VoiceRecording({ testId, disabled, onFile, onError, onActivity }
       current.cancel();
       setState("idle");
       onError(error instanceof DOMException && error.name === "NotAllowedError"
-        ? "请允许 AgentRoom 访问麦克风后重试。" : "无法开始录音，请检查麦克风。");
+        ? "请允许 Pile In 访问麦克风后重试。" : "无法开始录音，请检查麦克风。");
     }
   }
 

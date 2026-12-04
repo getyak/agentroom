@@ -1900,7 +1900,7 @@ struct RoomAgentDetailView: View {
                         }
                         .accessibilityIdentifier("room-agent-pair-workspace")
                     } else if agent.discoveredWithoutConnection {
-                        Text("Set up iPhone access in AgentRoom on this Mac to message its Agents.")
+                        Text("Set up iPhone access in Pile In on this Mac to message its Agents.")
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
                     } else {

@@ -37,7 +37,7 @@ struct RoomLoginView: View {
                 VStack(spacing: 16) {
                     signInHeader
                     if RoomHTTP.origin(store.serviceAddress) == nil {
-                        Button("Set up your AgentRoom service") { showServiceSettings = true }
+                        Button("Set up your Pile In service") { showServiceSettings = true }
                             .frame(minHeight: 44)
                             .accessibilityIdentifier("room-login-configure-service")
                     } else {
@@ -84,9 +84,9 @@ struct RoomLoginView: View {
 
     private var signInHeader: some View {
         let title: LocalizedStringKey = challenge != nil ? "Enter your code"
-            : providerNeedsEmail ? "Verify your email" : showEmail ? "Sign in with email" : "Sign in to AgentRoom"
+            : providerNeedsEmail ? "Verify your email" : showEmail ? "Sign in with email" : "Sign in to Pile In"
         return VStack(spacing: 10) {
-            Image("Roomie")
+            Image("PileInMark")
                 .resizable()
                 .scaledToFit()
                 .frame(width: 58, height: 58)
@@ -540,7 +540,7 @@ struct RoomAccountView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Done", role: .cancel) { dismiss() } }
             }
-            .confirmationDialog("Sign out of AgentRoom?", isPresented: $confirmSignOut, titleVisibility: .visible) {
+            .confirmationDialog("Sign out of Pile In?", isPresented: $confirmSignOut, titleVisibility: .visible) {
                 Button("Sign out", role: .destructive) {
                     Task { await store.signOut() }
                 }
@@ -743,7 +743,7 @@ private struct RoomAccountSessionsView: View {
         case .ipad: (Text("iPad"), "ipad")
         case .app where row.current && UIDevice.current.userInterfaceIdiom == .pad: (Text("iPad"), "ipad")
         case .app where row.current: (Text("iPhone"), "iphone")
-        case .app: (Text("Unknown AgentRoom device"), "questionmark.square")
+        case .app: (Text("Unknown Pile In device"), "questionmark.square")
         case .browser: (Text("Browser"), "globe")
         case .other: (Text("Other device"), "rectangle")
         }
@@ -824,7 +824,7 @@ private struct RoomServiceView: View {
                         .autocorrectionDisabled()
                         .accessibilityIdentifier("room-service-address")
                 } footer: {
-                    Text("Enter the address of the Friends service for your AgentRoom account.")
+                    Text("Enter the address of the Friends service for your Pile In account.")
                 }
             }
             .navigationTitle("Friends service")
@@ -915,9 +915,9 @@ struct RoomSourceView: View {
                         }
                 } footer: {
                     if manual {
-                        Text("Use the workspace address and pairing code from AgentRoom on your Mac.")
+                        Text("Use the workspace address and pairing code from Pile In on your Mac.")
                     } else {
-                        Text("Enter the six-digit code shown in AgentRoom on your Mac.")
+                        Text("Enter the six-digit code shown in Pile In on your Mac.")
                     }
                 }
                 Section {
@@ -938,7 +938,7 @@ struct RoomSourceView: View {
                     .accessibilityIdentifier("room-source-request")
                 } footer: {
                     Text(requestExpired ? "This code expired. Request a new one from your Mac." :
-                         "Turn on Tailscale and open AgentRoom on your Mac to see the code.")
+                         "Turn on Tailscale and open Pile In on your Mac to see the code.")
                 }
             }
         }
@@ -1057,7 +1057,7 @@ struct RoomAddFriendView: View {
         NavigationStack {
             Form {
                 if requested {
-                    RoomEmptyView(title: "Request sent", symbol: "person.badge.clock", detail: "Your friend can accept the request in AgentRoom.")
+                    RoomEmptyView(title: "Request sent", symbol: "person.badge.clock", detail: "Your friend can accept the request in Pile In.")
                         .listRowBackground(Color.clear)
                 } else {
                     inputSection

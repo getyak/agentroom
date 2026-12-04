@@ -639,7 +639,7 @@ export async function createPersonalServer(options = {}) {
             return json(response, 200, await friends.act(body));
           }
           if (body.action === 'set-local-profile-agent' || body.action === 'hide-published-profile-agent') {
-            if (!friends.session) throw new APIError(401, 'friend_login_required', '请先登录 AgentRoom 账号');
+            if (!friends.session) throw new APIError(401, 'friend_login_required', '请先登录 Pile In 账号');
             if (expectedProfileCode === undefined && body.profileCode !== friends.session.profileCode) throw new APIError(409, 'friend_state_changed', '账号已切换，请刷新后重试');
             const act = input => expectedProfileCode === undefined
               ? friends.act(input) : friends.actForProfile(input, expectedProfileCode);
@@ -925,7 +925,7 @@ export async function createPersonalServer(options = {}) {
         const identityAgent = ['add_role', 'create_group', 'apply_project'].includes(body.action) ? targetJob?.agentId : ['add_local', 'prepare'].includes(body.action) ? selectedAgentId : null;
         const bindingFingerprint = identityAgent ? await roomie.identity(identityAgent) : null;
         const allowed = path.endsWith('/messages') ? ['clientId', 'text', 'agentId', 'configuration'] : ['clientId', 'action', 'recommendationId', 'jobId', 'enabled', 'agentId', 'configuration'];
-        if (Object.keys(body).some(k => !allowed.includes(k))) invalid('小伴配置包含不支持的选项');
+        if (Object.keys(body).some(k => !allowed.includes(k))) invalid('Kit 配置包含不支持的选项');
         const result = store.idempotent(path, body.clientId, body, () => path.endsWith('/messages') ? roomie.message(body, detected, input => validateInput(store, input))
           : body.action === 'add_local' ? roomie.start({ agentId: body.agentId, configuration: body.configuration, autoAdd: true }, detected, bindingFingerprint)
           : body.action === 'cancel' ? roomie.cancel(body.jobId) : roomie.action(body, detected, bindingFingerprint));
@@ -1490,7 +1490,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const app = await createPersonalServer();
   try {
     const address = await app.listen();
-    console.log(`AgentRoom personal: http://127.0.0.1:${address.port}`);
+    console.log(`Pile In personal: http://127.0.0.1:${address.port}`);
   } catch (error) { await app.close(); throw error; }
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, async () => { await app.close(); process.exit(0); });
 }

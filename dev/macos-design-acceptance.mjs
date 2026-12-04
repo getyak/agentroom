@@ -226,7 +226,7 @@ try {
 
   if (native) await application.evaluate(({ nativeTheme }) => { nativeTheme.themeSource = 'dark'; });
   await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
-  await expect.poll(() => page.getByTestId('im-main').evaluate(node => getComputedStyle(node).backgroundColor)).toBe('rgb(29, 35, 42)');
+  await expect.poll(() => page.getByTestId('im-main').evaluate(node => getComputedStyle(node).backgroundColor)).toBe('rgb(28, 28, 42)');
   await expect.poll(() => page.getByTestId('im-send').evaluate(node => getComputedStyle(node).transitionDuration)).toBe('0s');
   await shot('conversation-dark');
   await page.getByTestId('im-new').click();

@@ -28,7 +28,7 @@ const deviceTypes = {
   iphone: "iPhone",
   ipad: "iPad",
   browser: "浏览器",
-  unknown: "未知的 AgentRoom 设备",
+  unknown: "未知的 Pile In 设备",
 };
 
 export function accountSessionDevice(session: AccountSession): {

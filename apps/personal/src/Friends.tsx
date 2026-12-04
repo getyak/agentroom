@@ -866,7 +866,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
       if (/^https?:\/\//i.test(value)) {
         const origin = state?.origin || location.origin;
         const target = readFriendShareUrl(value, origin);
-        if (!target) throw new Error("请粘贴同一 AgentRoom 好友服务生成的分享链接");
+        if (!target) throw new Error("请粘贴同一 Pile In 好友服务生成的分享链接");
         if (target.kind === "agent") { setOpenedRoom(target); return; }
         if (target.kind === "card") { setCardLink(friendShareUrl(origin, target)); return; }
         if (target.kind === "contact") {
@@ -1135,7 +1135,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
         {editingProfile && <SocialProfileEditor profile={state.socialProfile} origin={origin} busy={busy} allowNameEdit={state.profileNameEditing} onSave={saveProfile}
           onCancel={() => setEditingProfile(false)} />}
       </> : signedInAccount ? <header className="friends-row">
-        <div><small>AgentRoom 账号</small><strong>{state.profile.name}</strong></div>
+        <div><small>Pile In 账号</small><strong>{state.profile.name}</strong></div>
         <button type="button" className="friends-button" disabled={busy} onClick={() => void signOut()} data-testid="friends-account-logout">退出登录</button>
       </header> : <header className="friends-row"><strong>{state.profile.name}</strong><button type="button" className="friends-button" aria-label="刷新好友列表" data-testid="friends-refresh" onClick={() => void refresh()}><RefreshCw size={16} /></button></header>}
       <ShareField label="我的好友码" value={state.profile.code} testId="friends-my-code" onCopied={setNotice} copyOnClick />
@@ -1216,7 +1216,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
     {state?.enabled && !state.profile && <>
       {candidate && <div className="friends-invite-preview" data-testid="friends-invite-preview">
         {candidate.socialProfile ? <SocialProfileCard profile={candidate.socialProfile} origin={origin} /> :
-          <p><strong>{candidate.person.name}</strong> 邀请你在 AgentRoom 加好友。</p>}
+          <p><strong>{candidate.person.name}</strong> 邀请你在 Pile In 加好友。</p>}
       </div>}
       {state.auth?.required ? signIn :
         accountOnly ? <p className="friends-muted">当前好友服务尚未开通账号登录。</p> :
@@ -1314,6 +1314,6 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
       {browser && !webWorkspace && !shareTarget && state.auth?.signedIn && <PairedRunnerPanel key={state.profile.code} accountScope={state.profile.code} />}
       </>}
     </>)}
-    {browser && sharedContactCode && <a className="friends-text" href="/friends">返回 AgentRoom 好友</a>}
+    {browser && sharedContactCode && <a className="friends-text" href="/friends">返回 Pile In 好友</a>}
   </div>{agentControls}</>;
 }

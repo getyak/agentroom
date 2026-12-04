@@ -72,7 +72,7 @@ export function friendsDiagnostic(error: unknown, step: string, origin?: string)
     if (service && ["https:", "http:"].includes(service.protocol)) serviceOrigin = service.origin;
   } catch { /* Skip unknown origins. */ }
   return [
-    "AgentRoom 好友服务",
+    "Pile In 好友服务",
     "时间 " + (failure?.code !== "friends_not_configured" && failure?.occurredAt || new Date().toISOString()),
     "步骤 " + step,
     serviceOrigin && "服务 " + serviceOrigin,

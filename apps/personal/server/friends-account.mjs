@@ -147,7 +147,7 @@ export class FriendsAccounts {
       const device = identity.token ? digest(identity.token) : null;
       const legacyDevice = existing?.legacy_device_hash || (!existing && legacy ? device : null);
       const legacyLinked = Boolean(device && legacyDevice === device);
-      const profile = existing ? this.directory.person(existing.code) : legacy || this.directory.createPerson(input.name ?? 'AgentRoom 用户', randomToken());
+      const profile = existing ? this.directory.person(existing.code) : legacy || this.directory.createPerson(input.name ?? 'Pile In 用户', randomToken());
       if (!existing) {
         this.db.prepare('INSERT INTO friend_accounts VALUES (?,?,?)').run(claim.emailKey, profile.code, legacyDevice);
         if (legacy) this.directory.claimLegacy(legacy.code, identity.token);
@@ -235,8 +235,8 @@ export function friendsMailFromEnv(env) {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5500),
       headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', 'Idempotency-Key': challengeId },
       body: JSON.stringify({
-        from, to: [email], subject: 'AgentRoom 登录验证码',
-        text: `你的 AgentRoom 登录验证码为 ${code}，10 分钟内有效。如果你没有申请登录，可以忽略这封邮件。`,
+        from, to: [email], subject: 'Pile In 登录验证码',
+        text: `你的 Pile In 登录验证码为 ${code}，10 分钟内有效。如果你没有申请登录，可以忽略这封邮件。`,
       }),
     });
     await response.body?.cancel();

@@ -63,8 +63,8 @@ try {
     icon: join(directory, "resources/icon.icns"),
     asar: false, prune: false, overwrite: false,
     darwinDarkModeSupport: true,
-    protocols: [{ name: "AgentRoom invitation", schemes: ["agentroom"] }],
-    extendInfo: { AgentRoomUpdateArchitecture: process.arch, NSMicrophoneUsageDescription: "录制要发送到聊天会话的语音消息。" },
+    protocols: [{ name: "Pile In invitation", schemes: ["agentroom"] }],
+    extendInfo: { CFBundleDisplayName: "Pile In", AgentRoomUpdateArchitecture: process.arch, NSMicrophoneUsageDescription: "录制要发送到聊天会话的语音消息。" },
     osxSign: { ...macSigningOptions(signing, Boolean(notaryProfile)), ...(releaseKeychain ? { keychain: releaseKeychain } : {}) },
     ...(notaryProfile ? {
       osxNotarize: { keychainProfile: notaryProfile, ...(releaseKeychain ? { keychain: releaseKeychain } : {}) },

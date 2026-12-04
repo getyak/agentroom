@@ -22,9 +22,9 @@ function FriendsPage() {
   if (!target && ["invite", "contact", "group", "agent", "card", "handoff", "received"].some(field => fields.has(field))) return <div className="friends-panel">
     <h1>邀请链接</h1>
     <p role="alert" className="friends-error" data-testid="friends-share-invalid">分享链接不完整，请向分享者索取完整链接。</p>
-    <a className="friends-button" href="/friends">返回 AgentRoom 好友</a>
+    <a className="friends-button" href="/friends">返回 Pile In 好友</a>
   </div>;
-  return <><h1>AgentRoom 好友</h1>{!target && <p><a href="/app" data-testid="friends-open-workspace">打开 AgentRoom 工作区</a></p>}
+  return <><h1>Pile In 好友</h1>{!target && <p><a href="/app" data-testid="friends-open-workspace">打开 Pile In 工作区</a></p>}
     <FriendsAccountProvider watchBrowserAuth><Friends key={target ? hash : ""} browser shareTarget={target || undefined} /></FriendsAccountProvider></>;
 }
 

@@ -177,7 +177,7 @@ export function AgentSoul({ contact, workspace, editing, onEditing, onChanged, w
     </button>
     <div className="im-soul-editor-heading">
       <h3>身份与风格</h3>
-      <p>{contact.systemRole === "guide" ? "阿屋使用本机助手时，会在私聊里参考这份风格。" : workspace ? `从下一次开始应用在你与 ${contact.name} 的私聊和目标运行中。` : contact.binding?.type === "connection" ? "从下一条消息起，身份与风格会随消息发送给这位 Agent 的服务。" : "身份与风格从下一条消息起生效。"}</p>
+      <p>{contact.systemRole === "guide" ? "Kit 使用本机助手时，会在私聊里参考这份风格。" : workspace ? `从下一次开始应用在你与 ${contact.name} 的私聊和目标运行中。` : contact.binding?.type === "connection" ? "从下一条消息起，身份与风格会随消息发送给这位 Agent 的服务。" : "身份与风格从下一条消息起生效。"}</p>
     </div>
     <form onSubmit={event => { event.preventDefault(); void save(); }}>
       <div className="im-soul-paper">

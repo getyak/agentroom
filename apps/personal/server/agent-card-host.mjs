@@ -94,7 +94,7 @@ export class AgentCardHost {
   async create(input, authorizeSource) {
     const owner = this.ownerKey;
     const sessionRef = this.friends.session?.credentialRef;
-    if (!owner) throw new APIError(401, 'friend_login_required', '请先登录 AgentRoom 账号。');
+    if (!owner) throw new APIError(401, 'friend_login_required', '请先登录 Pile In 账号。');
     const { includeModel, ...card } = input;
     if (Object.keys(card).some(key => !['action', 'clientId', 'localAgentId', 'name', 'description', 'audience', 'recipient', 'shareDuration', 'requireApproval', 'onboarding'].includes(key)) ||
         includeModel !== undefined && typeof includeModel !== 'boolean') throw new APIError(400, 'invalid_input', '请检查分享信息');
@@ -242,7 +242,7 @@ export class AgentCardHost {
         this.activeRun = { id: receipt.id, authorized: () => authorized() && !workSignal.aborted, beforeDispatch, revalidate };
         if (this.synthetic) await beforeDispatch();
         const reply = await this.executor.execute({
-          agentName: context.agentName, description: context.description, title: 'AgentRoom shared conversation',
+          agentName: context.agentName, description: context.description, title: 'Pile In shared conversation',
           task: context.request, messages: context.history,
         }, workSignal, { id: receipt.id, roomId: receipt.id, backend: selected.backend, executionSnapshot: selected.execution,
           bindingFingerprint: selected.fingerprint });

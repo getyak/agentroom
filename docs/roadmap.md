@@ -1,4 +1,4 @@
-# AgentRoom 路线图
+# Pile In 路线图
 
 基线为 2026-11-12 的 `v0.2.0-alpha.1`。主仓库是 [getyak/agentroom](https://github.com/getyak/agentroom)，本轮 GET-519 交付文档与后续实施方案。表中的实现、实际验收与未来提议分别记录。
 
@@ -7,7 +7,7 @@
 | 方向 | 当前状态 | 证据入口 |
 | --- | --- | --- |
 | 独立公开仓库与 Mac Alpha | Apple Silicon ZIP、SHA-256 和来源回执已发布；ad-hoc 签名，未公证。 | [Release](releases/0.2.0-alpha.1.md) |
-| 首次向导 | 阿屋 Roo 默认会话、固定产品头像、合格本机后端选择、配置说明和引导卡；打开时不调用模型。 | [引导设计](superpowers/specs/2026-11-12-roo-launch-design.md)、发布记录 |
+| 首次向导 | Kit 默认会话、固定产品头像、合格本机后端选择、配置说明和引导卡；打开时不调用模型。 | [引导设计](superpowers/specs/2026-11-12-roo-launch-design.md)、发布记录 |
 | 联系人与聊天 | 明确采用、角色配置、私聊/群聊、连续问题、正文进度、表情/静默和草稿恢复。 | [Messenger](personal/messenger.md)、对应后端/浏览器测试 |
 | 本机助手管理 | 五种原生 CLI 探测、官方版本目录、独立安装/升级和更多 ACP 文字会话；元数据自动更新，安装由用户发起。 | [助手管理](personal/assistant-management.md)、GET-552 的协议/生命周期/界面验收 |
 | 决定与恢复 | 请求来源、版本化决定、精确任务/工具预览、原回执核查与停止未确认保护。 | [API](api.md)、[详细设计](detailed-design.md) |
@@ -50,6 +50,6 @@
 
 ## 旧仓库已合并功能补迁移（GET-547）
 
-[完整台账](migrations/agentstudio-merged-features.md)逐项核对旧仓库 52 个已合并 PR。补回访客群协作、群便笺与小游戏、只读项目目录与链接、阿屋组队配置、双人私聊/三人建群及动漫真人头像。群图像沿用自动成员拼接；新版审批、Roo 身份、MCP 和目录隐私边界保持，由相同回归共同验证。旧自动公开和模型直接建群已改为明确确认，不能通过补迁移绕过新的决定流程。
+[完整台账](migrations/agentstudio-merged-features.md)逐项核对旧仓库 52 个已合并 PR。补回访客群协作、群便笺与小游戏、只读项目目录与链接、Kit 组队配置、双人私聊/三人建群及动漫真人头像。群图像沿用自动成员拼接；新版审批、Kit 身份、MCP 和目录隐私边界保持，由相同回归共同验证。旧自动公开和模型直接建群已改为明确确认，不能通过补迁移绕过新的决定流程。
 
 - Contact context rollout: ordinary private Pi 0.85.1 chats now own independent cold-resumed sessions and immutable incremental manifests, with source/audience invalidation, silent-turn dependency inheritance and read-only completion recovery. Execution details distinguish prompt transport savings from provider token use. Codex/Claude/ACP/A2A and project/public/shared/goal/coauthor/legacy paths remain compatible; their persistent-session contracts and automatic summarization are not enabled.

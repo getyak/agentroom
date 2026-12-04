@@ -28,10 +28,10 @@ function withFriendsDiagnostics(error, origin, response) {
   error.rayId = valid(response?.headers.get('cf-ray'));
   return error;
 }
-const loginRequired = () => new APIError(401, 'friend_login_required', '请先登录 AgentRoom 账号');
+const loginRequired = () => new APIError(401, 'friend_login_required', '请先登录 Pile In 账号');
 const loginChanged = () => new APIError(409, 'friend_login_changed', '登录状态已改变，请刷新后重试');
 const managedMatrixError = status => new APIError(status, 'managed_matrix_unavailable',
-  status === 429 ? '操作频繁，请稍后再试' : 'AgentRoom 消息暂时无法连接，请稍后重试');
+  status === 429 ? '操作频繁，请稍后再试' : 'Pile In 消息暂时无法连接，请稍后重试');
 
 const runFile = promisify(execFile);
 let macDevice;

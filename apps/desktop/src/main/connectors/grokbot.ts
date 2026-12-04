@@ -341,9 +341,9 @@ export async function grokLogin(
 
 export type ParsedEntry = (
   | { kind: "assistant"; text: string }
-  /** nonce: the message_id AgentRoom sent it with, when AgentRoom sent it. */
+  /** nonce: the message_id Pile In sent it with, when Pile In sent it. */
   | { kind: "user"; text: string; nonce?: string }
-  /** Something AgentRoom can't show (a file, a chart, a call): a note pointing to Grok Bot. */
+  /** Something Pile In can't show (a file, a chart, a call): a note pointing to Grok Bot. */
   | { kind: "notice"; text: string }
   | { kind: "widget"; prompt: string; options: { value: string; label: string }[] }
   | { kind: "other" }
@@ -420,7 +420,7 @@ function parseObject(o: Record<string, unknown>, kind: string, entryKind: string
   const text = textOf(msg.content) || textOf(msg.text) || textOf(o.content) || textOf(o.text);
   if (!text) {
     // A kind we don't know yet: say so rather than lose it.
-    return KNOWN_KINDS.has(kind) ? { kind: "other" } : { kind: "notice", text: "Grok Bot sent something AgentRoom can't show yet. Open Grok Bot to see it." };
+    return KNOWN_KINDS.has(kind) ? { kind: "other" } : { kind: "notice", text: "Grok Bot sent something Pile In can't show yet. Open Grok Bot to see it." };
   }
   if (role === "user" || kind === "user-message") {
     const nonce = typeof o.clientNonce === "string" ? o.clientNonce : undefined;
@@ -514,7 +514,7 @@ export class GrokBotConnector implements Connector {
   private status: ConnectorState = { status: "starting" };
   private activeUntil = 0;
   private ownMessageIds = new Set<string>();
-  /** Texts AgentRoom sent, so their transcript entries aren't shown twice. */
+  /** Texts Pile In sent, so their transcript entries aren't shown twice. */
   private ownTexts = new Set<string>();
   private seen = new Map<string, number>(); // entry id -> updated_seq emitted or pending
   private pending = new Map<string, { updated: number; polls: number; text: string }>();
@@ -885,7 +885,7 @@ export class GrokBotConnector implements Connector {
       }
       if (parsed.kind === "user") {
         this.seen.set(id, updated);
-        // What the user typed in Grok Bot itself (AgentRoom's own sends are skipped).
+        // What the user typed in Grok Bot itself (Pile In's own sends are skipped).
         let ours: boolean | string | undefined;
         if (this.personalReply) {
           ours = parsed.nonce ? parsed.nonce === this.personalReply.providerMessageId

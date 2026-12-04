@@ -5,7 +5,7 @@ import { Button, ErrorText } from "../components/ui";
 import { FriendsMobileClient, type FriendsProvider, type MobileFriendsState, type ProviderProof } from "../lib/friends";
 import { makeStyles, useColors } from "../lib/theme";
 
-const appMark = require("@agentstudio/brand/assets/agentroom-favicon.png");
+const appMark = require("@agentstudio/brand/assets/pile-in-favicon.png");
 const providerMarks = {
   apple: require("@agentstudio/brand/assets/sign-in-apple.png"),
   google: require("@agentstudio/brand/assets/sign-in-google.png"),
@@ -99,7 +99,7 @@ export function FriendsScreen({ openMatrix, matrixLabel }: { openMatrix: () => v
       <View style={s.content}>
         <View style={s.header}>
           <Image source={appMark} style={s.mark} accessible={false} />
-          <Text accessibilityRole="header" style={s.title}>{signedIn ? "联系人" : "登录 AgentRoom"}</Text>
+          <Text accessibilityRole="header" style={s.title}>{signedIn ? "联系人" : "登录 Pile In"}</Text>
           <Text style={s.subtitle}>{signedIn ? "登录同一账号的设备会同步这里的好友。" : "使用同一邮箱，在 iPhone 和 Mac 上找回好友与名片。"}</Text>
         </View>
         {signedIn ? <>

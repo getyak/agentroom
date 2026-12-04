@@ -1,4 +1,4 @@
-// Unified Roo chat acceptance. --real uses existing CLI login in isolated app data.
+// Unified Kit chat acceptance. --real uses existing CLI login in isolated app data.
 import { createRequire } from 'node:module';
 import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -28,7 +28,7 @@ try {
   app=await launchDesktopTest(_electron,{executablePath:packaged?join(packaged,'Contents/MacOS/AgentRoom'):require('electron'),args:packaged?[]:[resolve('apps/desktop')],env,timeout:45000});
   page=await app.firstWindow();
  }else{
-  server=await createPersonalServer({port:0,dataDir:join(output,'data'),staticDir:resolve('apps/personal/dist'),...(!real?{discoverLocalAgents:async()=>({agents:[{id:'codex',name:'Codex',installed:true,auth:{status:'configured'},execution:{supported:true},profile}]}),executeLocalAgent:async request=>({markdown:request.prompt.includes('只回复那个记号')?marker:'你好，我是阿屋。'})}:{})});
+  server=await createPersonalServer({port:0,dataDir:join(output,'data'),staticDir:resolve('apps/personal/dist'),...(!real?{discoverLocalAgents:async()=>({agents:[{id:'codex',name:'Codex',installed:true,auth:{status:'configured'},execution:{supported:true},profile}]}),executeLocalAgent:async request=>({markdown:request.prompt.includes('只回复那个记号')?marker:'你好，我是 Kit。'})}:{})});
   await server.listen();browser=await chromium.launch({headless:true,...(process.platform==='darwin'?{channel:'chrome'}:{})});page=await browser.newPage({viewport:{width:1280,height:900}});await page.goto(`http://127.0.0.1:${server.address().port}`);
  }
  page.on('pageerror',error=>errors.push(error.message));
@@ -45,7 +45,7 @@ try {
   await expect.poll(async()=>(await api('/roomie')).settings.configuration?.model).toBe(codexModel);
   check('the verified Codex model is configured only inside the isolated workspace');
  }
- const state=await api('/roomie');expect(state.settings.agentId).toBeTruthy();expect((await api('/threads/'+threadId)).runs).toHaveLength(0);check('sidebar and setup use one automatically bound Roo conversation with one composer and no model call on opening');
+ const state=await api('/roomie');expect(state.settings.agentId).toBeTruthy();expect((await api('/threads/'+threadId)).runs).toHaveLength(0);check('sidebar and setup use one automatically bound Kit conversation with one composer and no model call on opening');
  // The removed setup composer retains its unsent draft through migration.
  await page.evaluate(()=>localStorage.setItem('agentroom.roomie.draft','旧配置草稿'));await page.getByTestId('roomie-open').click();await expect(page.getByTestId('im-message-input')).toHaveValue('旧配置草稿');check('legacy setup draft transfers into the ordinary chat composer');
  if (composerEval) {
@@ -94,7 +94,7 @@ try {
   await page.route('**/api/roomie/actions',async route=>{saveArrived();await gate;await route.continue();});await page.getByTestId('roomie-save-backend').click();await arrived;await expect(page.getByTestId('im-model-name')).toBeDisabled();releaseSave();await expect.poll(()=>api('/roomie').then(s=>s.contact.execution.model)).toBe('unsaved-model');releaseOld();await expect(page.getByTestId('im-model-name')).toBeEnabled();await expect(page.getByTestId('im-model-name')).toHaveValue('unsaved-model');await page.unrouteAll({behavior:'wait'});check('refresh preserves unsaved model settings and an in-flight save prevents newer edits being overwritten');
   const {Messenger}=await import('../apps/personal/server/messenger.mjs');server.store.put('contact',{id:'historical-roo',kind:'agent',systemRole:'guide',name:'历史阿屋',handle:'historical-roo',binding:{type:'local',localAgentId:'codex'},configuration:{modelMode:'follow',thinking:'follow'},version:1});
   const history=new Messenger(server.store).createChat({kind:'direct',memberIds:['historical-roo']});
-  await page.goto(`http://127.0.0.1:${server.address().port}/?thread=${history.id}`);await expect(page.getByTestId('roo-open-canonical')).toBeVisible();await expect(page.getByTestId('roomie-chat')).toHaveCount(0);await page.getByTestId('roo-open-canonical').click();await expect(page.getByTestId('roomie-chat')).toBeVisible();expect(new URL(page.url()).searchParams.get('thread')).toBe(threadId);check('historical Roo identities keep their conversations and route configuration to the canonical Roo thread');
+  await page.goto(`http://127.0.0.1:${server.address().port}/?thread=${history.id}`);await expect(page.getByTestId('roo-open-canonical')).toBeVisible();await expect(page.getByTestId('roomie-chat')).toHaveCount(0);await page.getByTestId('roo-open-canonical').click();await expect(page.getByTestId('roomie-chat')).toBeVisible();expect(new URL(page.url()).searchParams.get('thread')).toBe(threadId);check('historical Roo identities keep their conversations and route configuration to the canonical Kit thread');
  }
  await page.getByTestId('roo-settings').locator('summary').first().click();await page.screenshot({path:join(output,'roo-chat.png')});
  expect(errors).toEqual([]);await writeFile(join(output,'runtime.json'),JSON.stringify(await api('/health'),null,2));

@@ -30,13 +30,13 @@ export function WorkspaceWelcome({ data, contacts, friends, friendsOffline, onCo
   };
   return <section className="workspace-welcome" data-testid="workspace-welcome">
     <div className="workspace-mark" aria-hidden="true"><MessageCircle size={32} strokeWidth={1.5} /></div>
-    <span className="im-welcome-brand">AgentRoom</span>
+    <span className="im-welcome-brand">Pile In</span>
     <h2>你的伙伴，都在这里。</h2>
     <p>找一位 Agent 聊聊，或把几个伙伴拉进群里，一起把事情办好。</p>
     <form onSubmit={event => { event.preventDefault(); void complete("workspace"); }}>
       <label htmlFor="workspace-owner-name">怎么称呼你？<input id="workspace-owner-name" data-testid="workspace-owner-name" value={name} maxLength={80} placeholder="你的名字（选填）" autoComplete="nickname" onChange={event => setName(event.target.value)} disabled={busy} /></label>
-      <section className="workspace-welcome-account" data-testid="workspace-welcome-account" data-status={accountStatus} aria-label="AgentRoom 账号">
-        <strong><UserRound size={16} />AgentRoom 账号</strong>
+      <section className="workspace-welcome-account" data-testid="workspace-welcome-account" data-status={accountStatus} aria-label="Pile In 账号">
+        <strong><UserRound size={16} />Pile In 账号</strong>
         {accountStatus === "signed-in" ? <p>已登录 · {friends?.profile?.name}</p>
           : accountStatus === "loading" ? <p role="status">正在检查登录状态…</p>
           : accountStatus === "offline" ? <p>好友服务暂不可用。你仍可以在本机开始。</p>
@@ -44,7 +44,7 @@ export function WorkspaceWelcome({ data, contacts, friends, friendsOffline, onCo
           : accountStatus === "signed-out" || accountStatus === "expired" ? <>
             <p>登录后可分享名片和添加好友，也可以先在本机使用。</p>
             <button type="button" className="im-text-button" data-testid="workspace-welcome-sign-in" disabled={busy} onClick={() => void complete("account")}>
-              {accountStatus === "expired" ? "重新登录" : "登录 AgentRoom"}<ArrowRight size={16} />
+              {accountStatus === "expired" ? "重新登录" : "登录 Pile In"}<ArrowRight size={16} />
             </button></>
           : <p>可以先在本机开始，之后在「我」里查看账号选项。</p>}
       </section>
@@ -83,7 +83,7 @@ export function WorkspaceTools({ onRefresh, onWelcome }: { onRefresh: () => Prom
         <button className="primary-button" data-testid="workspace-reset-test" disabled={busy} onClick={() => void perform(() => desktop.testWorkspace!("reset"))}>清空测试资料并重新引导</button>
         <button className="secondary-button" data-testid="workspace-leave-test" disabled={busy} onClick={() => void perform(() => desktop.testWorkspace!("leave"))}>返回我的工作区</button>
       </> : <button className="primary-button" data-testid="workspace-enter-test" disabled={busy} onClick={() => void perform(() => desktop.testWorkspace!("enter"))}>进入测试模式</button>}
-    </div> : <p className="integration-note">请在 AgentRoom Mac 应用中使用独立测试模式。</p>}
+    </div> : <p className="integration-note">请在 Pile In Mac 应用中使用独立测试模式。</p>}
     {busy && <p role="status">正在处理，请稍候…</p>}
     {error && <p className="error-text" role="alert">{error}</p>}
   </div>;

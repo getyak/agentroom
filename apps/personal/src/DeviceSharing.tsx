@@ -64,6 +64,6 @@ export function DeviceSharing({ onRefresh }: { onRefresh: () => Promise<void> })
     {data?.requests?.length ? <details className="device-sharing-requests"><summary>来自其他设备的请求 · {data.requests.length}</summary>{data.requests.map(request => <div className="integration-instance" key={request.id}><span>{request.contactName}<small>{({ completed: "已回复", working: "正在处理", submitted: "等待处理", unknown: "需要核查", failed: "未完成", "input-required": "等待处理" } as Record<string, string>)[request.state] || request.state}</small></span><button className="text-button" data-testid="device-sharing-open-request" onClick={() => window.dispatchEvent(new CustomEvent("agentroom:open-device-request", { detail: request.threadId }))}>查看请求</button></div>)}</details> : null}
     {(error || data?.error) && <p className="error-text" role="alert" data-testid="device-sharing-error">{error || data?.error}</p>}
     {notice && <p className="integration-notice" role="status">{notice}</p>}
-    <p className="integration-note">关闭窗口后仍可共享。退出 AgentRoom 或 设备休眠后，对方会看到离线。</p>
+    <p className="integration-note">关闭窗口后仍可共享。退出 Pile In 或 设备休眠后，对方会看到离线。</p>
   </section>;
 }

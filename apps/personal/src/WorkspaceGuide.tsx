@@ -21,7 +21,7 @@ export function WorkspaceGuide({ data, onDiscover, onLocal, onConnect, onRoles, 
     catch (e) { setError(e instanceof Error ? e.message : "还没有保存，请再试一次"); }
     finally { setBusy(false); }
   };
-  return <section className="roo-guide" data-testid="workspace-guide" aria-label="阿屋的引导卡">
+  return <section className="roo-guide" data-testid="workspace-guide" aria-label="Kit 的引导卡">
     <div className="roo-guide-heading"><span className="roo-guide-eyebrow"><Monitor size={14} />从这台电脑开始</span><span className="roo-guide-status">{guide.agentId ? `由 ${guide.providerName} 陪你` : "等待连接助手"}</span></div>
     <h3>先把伙伴找齐。</h3>
     <p className="roo-guide-reason" data-testid="workspace-guide-backend">{guide.reason}</p>

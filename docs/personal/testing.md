@@ -1,15 +1,15 @@
-# AgentRoom：重新引导与独立测试模式
+# Pile In：重新引导与独立测试模式
 
 GET-493 · 2026-11-11
 
 打开「设置 → 测试与引导」：
 
-1. **重新查看引导**：打开「阿屋 Roo」的会话，查看本机环境、添加伙伴、连接账号或准备角色，也可以重新设置显示名称。保留当前聊天、联系人、记忆和连接。
+1. **重新查看引导**：打开「Kit」的会话，查看本机环境、添加伙伴、连接账号或准备角色，也可以重新设置显示名称。保留当前聊天、联系人、记忆和连接。
 2. **进入测试模式**：确认后应用重新打开，使用独立空白资料。左下角持续显示「测试模式 · 独立资料」。也可从源码运行 `pnpm dev:desktop:test`。
 3. **清空测试资料并重新引导**：只在测试模式显示。确认后打开全新的测试身份，欢迎页重新出现；原来的测试资料保留在旧 profile，供需要时恢复，不自动删除。
 4. **返回我的工作区**：重新打开原工作区，恢复其聊天、资料、应用登录与草稿。
 
-新工作区直接打开「阿屋 Roo」的会话，使用项目图标作头像，从本机已安装、支持执行、已配置登录且模型配置有效的助手中选择后端。没有可用后端也能使用引导卡。进入时不会调用模型；后续不会因登录失败静默更换提供商。引导卡可填写显示名称，也可以留空继续。已有资料的工作区不会被强制插入首次引导。角色建议使用既有实际连接测试和建议预览，点击采用后才创建联系人；连接入口打开现有账号、工具和其他设备设置。
+新工作区直接打开「Kit」的会话，使用项目图标作头像，从本机已安装、支持执行、已配置登录且模型配置有效的助手中选择后端。没有可用后端也能使用引导卡。进入时不会调用模型；后续不会因登录失败静默更换提供商。引导卡可填写显示名称，也可以留空继续。已有资料的工作区不会被强制插入首次引导。角色建议使用既有实际连接测试和建议预览，点击采用后才创建联系人；连接入口打开现有账号、工具和其他设备设置。
 
 ## 隔离与执行边界
 
@@ -23,7 +23,7 @@ GET-493 · 2026-11-11
 
 ## 改名兼容
 
-产品窗口、欢迎页、系统菜单、About、通知和本地安装包显示 AgentRoom。仓库地址、`@agentstudio/*` 包名、现有协议路径、IPC/preload、bundle ID 和资料键名保持兼容。
+产品窗口、欢迎页、系统菜单、About、通知和本地安装包显示 Pile In。仓库地址、`@agentstudio/*` 包名、现有协议路径、IPC/preload、bundle ID 和资料键名保持兼容。
 
 正常资料继续使用 `~/Library/Application Support/AgentStudio`，Electron 内部应用名仍是 AgentStudio。[Electron 45.2.1 源码](https://github.com/electron/electron/blob/v45.2.1/shell/browser/electron_browser_main_parts.cc#L615-L657) 用内部名称选择 macOS safeStorage 的钥匙串项；保留它避免已有登录密文因显示品牌变化而无法读取。`AGENTROOM_USER_DATA_DIR` 和 `AGENTROOM_PERSONAL_DATA_DIR` 是新的显式覆盖名，旧覆盖名仍可使用。
 
@@ -31,7 +31,7 @@ GET-493 · 2026-11-11
 
 ### 不打扰日常桌面的自动验收
 
-优先运行各脚本的浏览器验收。原生入口统一使用 `dev/desktop-test-env.mjs` 的 `launchDesktopTest`，禁止直接调用 `_electron.launch` 绕过版本与互斥检查。默认保持窗口隐藏、不可获得系统焦点，不显示 Dock 图标；页面输入、切页和 renderer 截图仍然执行。自动化窗口标题固定为「AgentRoom · 自动化验收 · 提交前八位」，不与应用内人工使用的测试模式混淆。普通启动行为保持不变。
+优先运行各脚本的浏览器验收。原生入口统一使用 `dev/desktop-test-env.mjs` 的 `launchDesktopTest`，禁止直接调用 `_electron.launch` 绕过版本与互斥检查。默认保持窗口隐藏、不可获得系统焦点，不显示 Dock 图标；页面输入、切页和 renderer 截图仍然执行。自动化窗口标题固定为「Pile In · 自动化验收 · 提交前八位」，不与应用内人工使用的测试模式混淆。普通启动行为保持不变。
 
 构建后，启动器读取实际目标内的 `out/main/build-info.json`，默认核对当前 checkout 的完整提交（含 dirty 标识）及未提交内容指纹。过期产物、缺少后台自动化支持的旧包会在启动前被拒绝；只修改版本号或设置 `PERSONAL_BUILD_REF` 不能通过检查。明确需要验证一个特定发布包时，可传 `AGENTROOM_EXPECTED_BUILD_REF=<40位完整clean提交>`；它必须与该包及主进程内嵌提交一致，不能用显式 dirty ref 跳过内容检查。这是指定验收对象，不代表它等于最新远端主分支。判断“最新”前须先 fetch，再比较 `origin/main`。
 
@@ -59,6 +59,6 @@ node dev/agentroom-acceptance.mjs --native
 
 ## 项目、组队与访客回归
 
-`ROOMIE_EVIDENCE_DIR=<隔离产物目录> node dev/roomie-acceptance.mjs` 验证阿屋的项目目录、资料链接、真实连接挑战、角色与群建议的明确采用、配置监测和重载恢复；原生加 `--native`，仍走统一隐藏窗口启动器。阿屋的普通会话、侧栏“阿屋 Roo”和引导卡“整理项目与组队”共用同一段对话；扩展配置内嵌其中，消息框只有一个。发送目标后点击 `roomie-prepare` 才准备建议。`ROOMIE_EVIDENCE_DIR=<隔离产物目录> node dev/roo-chat-acceptance.mjs --real` 验证真实 CLI 自动选择、两轮记号回忆和旧草稿迁移；加 `--native` 验证隐藏 Electron，使用 `AGENTSTUDIO_PACKAGED_APP` 可指定已安装包。Gemini ACP 的确定性子进程回归不等同于真实 Google 账号模型验收。
+`ROOMIE_EVIDENCE_DIR=<隔离产物目录> node dev/roomie-acceptance.mjs` 验证 Kit 的项目目录、资料链接、真实连接挑战、角色与群建议的明确采用、配置监测和重载恢复；原生加 `--native`，仍走统一隐藏窗口启动器。Kit 的普通会话、侧栏“Kit”和引导卡“整理项目与组队”共用同一段对话；扩展配置内嵌其中，消息框只有一个。发送目标后点击 `roomie-prepare` 才准备建议。`ROOMIE_EVIDENCE_DIR=<隔离产物目录> node dev/roo-chat-acceptance.mjs --real` 验证真实 CLI 自动选择、两轮记号回忆和旧草稿迁移；加 `--native` 验证隐藏 Electron，使用 `AGENTSTUDIO_PACKAGED_APP` 可指定已安装包。Gemini ACP 的确定性子进程回归不等同于真实 Google 账号模型验收。
 
 `AGENTROOM_EVIDENCE_DIR=<隔离产物目录> node dev/integrated-groups-acceptance.mjs` 使用合成助手、独立访客会话验证邀请公开确认、私有历史不外泄、消息与群作品同步、失败草稿及移除失效。单元回归另外覆盖项目/群作品来源撤回、转公开后的旧审批失效，以及公开群没有私人 MCP 或聊天工具权限。

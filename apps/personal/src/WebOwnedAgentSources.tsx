@@ -112,7 +112,7 @@ export function WebOwnedAgentSources({ actorCode, onSessionChanged, onOpenChat, 
       data-testid="web-owned-agent-sources-refresh" onClick={refresh}>刷新</button></header>
     {loading && <p role="status">正在读取工作区目录…</p>}
     {failed && <p className="web-action-error" role="alert">暂时无法读取工作区目录，请刷新重试。</p>}
-    {visible?.length === 0 && <p>{desktop ? "这个账号还没有其他工作区。" : "这个账号还没有可用的工作区。请在来源 Mac 上打开 AgentRoom 并登录同一个账号。"}</p>}
+    {visible?.length === 0 && <p>{desktop ? "这个账号还没有其他工作区。" : "这个账号还没有可用的工作区。请在来源 Mac 上打开 Pile In 并登录同一个账号。"}</p>}
     {!!visible?.length && <ul className="web-owned-source-list">{visible.map(source => <li key={source.id}
       data-testid="web-owned-agent-source" data-source-id={source.id}>
       <div className="web-owned-source-heading">

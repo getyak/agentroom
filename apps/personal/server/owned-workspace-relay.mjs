@@ -233,7 +233,7 @@ export class OwnedWorkspaceRelay {
 
   act(input, session, browser, token) {
     const isPublisher = ['owned-workspace-claim', 'owned-workspace-authorize-answer', 'owned-workspace-finish', 'owned-workspace-withdraw'].includes(input.action);
-    if (!session || isPublisher && browser) throw new APIError(401, 'friend_login_required', '请先登录 AgentRoom 账号');
+    if (!session || isPublisher && browser) throw new APIError(401, 'friend_login_required', '请先登录 Pile In 账号');
     if (input.actorCode !== session.code) throw new APIError(409, 'friend_login_changed', '登录状态已改变，请刷新后重试');
     const sourceId = validate(input.sourceId, identifier);
     return this.directory.transaction(() => {

@@ -58,7 +58,7 @@ New chat can create a Friends group and invite accepted friends. The invite appe
 
 Eligible owner messages in direct paired Agent chats expose `room-track-run-<runId>` when iOS allows Live Activities. The chat toolbar uses `room-stop-tracking-run` for the selected run. A system activity tap rechecks the exact run before opening the chat.
 
-## AgentRoom account on macOS, iOS, and Web
+## Pile In account on macOS, iOS, and Web
 
 The macOS personal login appears in Me, Settings → Account, and Add Friend. It uses the system browser for Apple and Google, with a separate email-code option. The native iPhone workspace uses the system authentication session, and the Web workspace opens a browser sign-in window. All three read the same Friends account using the same verified email. The compatible Expo client has a Friends directory and a separate legacy Matrix entry.
 
@@ -77,7 +77,7 @@ The macOS personal login appears in Me, Settings → Account, and Add Friend. It
 
 ## A2A profiles and Tormie notes
 
-Add Agent uses the advertised name when the optional name is blank. Contact profiles show the service's description, skills and examples in `im-a2a-profile` / `im-a2a-skill`. A verified PNG from the authorized card appears in the existing contact avatar. Chat replies render Tormie note results in `im-note-statistics` with the snapshot time, scope and `im-note-statistics-source` link. A visible note credits the connected Agent and describes AgentRoom’s format and link checks. The reply uses ordinary Markdown when structured data is unavailable.
+Add Agent uses the advertised name when the optional name is blank. Contact profiles show the service's description, skills and examples in `im-a2a-profile` / `im-a2a-skill`. A verified PNG from the authorized card appears in the existing contact avatar. Chat replies render Tormie note results in `im-note-statistics` with the snapshot time, scope and `im-note-statistics-source` link. A visible note credits the connected Agent and describes Pile In’s format and link checks. The reply uses ordinary Markdown when structured data is unavailable.
 
 In a private chat with an authorized Tormie contact, `im-draft-tormie-note` places the selected message in the composer as an editable create request. Send submits the draft for review. Use `im-tormie-note-review` to open the original Tormie review page, then reconcile the original task from its status row. Use `im-tormie-note-dismiss` to end the local wait and continue the conversation while leaving the original outcome unverified. A verified create or update shows `im-tormie-note-saved` with a versioned link in `im-tormie-note-open`.
 
@@ -99,7 +99,7 @@ Tools have a collapsed editor for each MCP connection. Credentials are password 
 
 `dev/mcp-access-acceptance.mjs` uses a synthetic Nango server and isolated workspace to exercise real form submission, token isolation, scope persistence, conflict recovery, renewal, per-chat overrides and 390px layout. `dev/mcp-native-acceptance.mjs` runs the Nango create/read/scope/renew/delete journey through the real fixed Electron IPC with a hidden window and isolated profile. Provider account acceptance is separate.
 
-## First conversation: 阿屋 Roo (GET-518)
+## First conversation: Kit (GET-518)
 
 New workspaces open one persistent guide DM, identified by the product mascot. Configuration detection is distinct from successful execution. Existing profiles keep their normal entry; Settings → 测试与引导 deliberately reopens the guide without clearing data. The inline guide uses existing contact/discovery/connection/role flows and approvals.
 
@@ -120,7 +120,7 @@ Mac Matrix friend rows and cards expose `matrix-contact-presence` with `data-sta
 
 Personal automatic Bot avatars use `im-avatar` with `data-avatar-source="bot"`; the image uses `im-avatar-image`. An explicit persona icon takes precedence. Native service images arrive as bounded PNG data URLs, with the service brand as fallback.
 
-## AgentRoom first-use and test mode
+## Pile In first-use and test mode
 
 The empty chats home offers onboarding without blocking sidebar navigation or legacy links. Settings adds a 测试与引导 tab. Test profiles show a persistent mode label. Test-only reset rotates to a fresh profile; the normal workspace never has that reset button.
 
@@ -166,7 +166,7 @@ Eligible contacts open Friends sharing from `im-contact-share`. The Agent profil
 
 ## macOS updates
 
-On packaged personal desktop builds, a compatible newer release adds an update control above Refresh in the lower-left rail. Hover or keyboard focus reveals the version change. Clicking downloads and automatically restarts when the workspace is idle. Pending work shows the waiting card and the option **稍后更新**. Manual checks are available in the AgentRoom menu.
+On packaged personal desktop builds, a compatible newer release adds an update control above Refresh in the lower-left rail. Hover or keyboard focus reveals the version change. Clicking downloads and automatically restarts when the workspace is idle. Pending work shows the waiting card and the option **稍后更新**. Manual checks are available in the Pile In menu.
 
 | Element | `data-testid` |
 | --- | --- |
@@ -178,7 +178,7 @@ On packaged personal desktop builds, a compatible newer release adds an update c
 
 The Mac Electron app opens the personal workspace by default. Its renderer shares `apps/personal` UI, uses the dedicated `window.agentStudioPersonal` preload and fixed IPC, and leaves API HTTP to its owned utility. It does not read the old session or start legacy connectors. Personal data belongs to the Electron profile's `personal` directory; the auxiliary web build has separate `.local/personal` data. See [setup](personal/README.md) and [the IPC contract](api.md#default-personal-desktop-ipc).
 
-The existing native window and traffic lights remain. Closing hides it while work continues; Dock activation reopens it, and quit closes its utility. Native menu commands are New (`⌘N`), Search (`⌘K`) and Settings (`⌘,`). macOS Messages informs navigation and reading comfort; AgentRoom has its own [visual language](personal/visual-language.md). A quiet sidebar frames rounded gray Agent reply bubbles in direct and group chats, including streaming replies, while deep slate-blue outgoing bubbles identify the owner's messages. Contact identity is aligned with the conversation toolbar. There is no top-left app logo. Narrow widths use a single list or chat with Back. Reload/deep links restore the selected chat. A save action opens the native dialog, then reports the saved artifact's byte hash.
+The existing native window and traffic lights remain. Closing hides it while work continues; Dock activation reopens it, and quit closes its utility. Native menu commands are New (`⌘N`), Search (`⌘K`) and Settings (`⌘,`). macOS Messages informs navigation and reading comfort; Pile In has its own [visual language](personal/visual-language.md). A quiet sidebar frames rounded gray Agent reply bubbles in direct and group chats, including streaming replies, while deep slate-blue outgoing bubbles identify the owner's messages. Contact identity is aligned with the conversation toolbar. There is no top-left app logo. Narrow widths use a single list or chat with Back. Reload/deep links restore the selected chat. A save action opens the native dialog, then reports the saved artifact's byte hash.
 
 | Messenger element | `data-testid` |
 | --- | --- |
@@ -365,11 +365,11 @@ Matrix 私聊使用联系人昵称、人物头像和左右气泡。点击聊天�
 
 ## Agent cards in encrypted friend chats
 
-在已建立的 Matrix 好友私聊和加密群聊里，输入 `@` 或点击 `matrix-mention-open` 可以搜索已保存、可分享的 Agent 与已添加的 Matrix 或 AgentRoom 好友。搜索支持名称、备注和账号标识。选中后可在 `matrix-agent-card-draft` 或 `matrix-contact-card-draft` 预览并移除名片。名片可以单独发送，也可以附言。`matrix-ask-agent` 仍用于在好友私聊中请本机 Agent 回答。
+在已建立的 Matrix 好友私聊和加密群聊里，输入 `@` 或点击 `matrix-mention-open` 可以搜索已保存、可分享的 Agent 与已添加的 Matrix 或 Pile In 好友。搜索支持名称、备注和账号标识。选中后可在 `matrix-agent-card-draft` 或 `matrix-contact-card-draft` 预览并移除名片。名片可以单独发送，也可以附言。`matrix-ask-agent` 仍用于在好友私聊中请本机 Agent 回答。
 
 聊天中的 `matrix-agent-card` 显示头像、简介和已知的来源、配置模型、提供商与技能。头像使用分享的快照或内置头像。私聊中现有的 Agent 分享授权仍可通过 `matrix-agent-card-open` 打开原对话。
 
-收到 `matrix-shared-contact-card` 后，可通过 `matrix-shared-contact-add` 核对账号并用 `matrix-shared-contact-confirm` 发送好友申请。已添加的好友可打开原聊天，已发送或收到的申请会显示对应状态。带好友码的 AgentRoom 名片会打开已保存的联系人档案，或在添加好友页填入好友码。好友码由收件人使用的同一 Friends 服务解析。
+收到 `matrix-shared-contact-card` 后，可通过 `matrix-shared-contact-add` 核对账号并用 `matrix-shared-contact-confirm` 发送好友申请。已添加的好友可打开原聊天，已发送或收到的申请会显示对应状态。带好友码的 Pile In 名片会打开已保存的联系人档案，或在添加好友页填入好友码。好友码由收件人使用的同一 Friends 服务解析。
 
 ## Retained Matrix clients
 
@@ -578,7 +578,7 @@ This is a section of the Connect screen for agents connected through the user's 
 Connecting signs in to the service:
 
 - **Grok Bot:** in the browser.
-- **Muse and Dots:** in an AgentRoom sign-in window.
+- **Muse and Dots:** in an Pile In sign-in window.
 
 The app then registers the connector with the agents bridge. After that the agent is a normal contact on every client, but it answers only while the Mac app runs.
 
@@ -694,19 +694,19 @@ Global personal workspace operation errors use `im-error`.
 
 Connections → 本机助手（`personal-local-runtime-heading`，已知系统显示于 `personal-local-runtime-platform`） includes collapsed `personal-cc-switch` details. Client summaries use `personal-cc-switch-<codex|claude|pi|gemini|opencode>`. Read failure renders `personal-cc-switch-unavailable`, with retry through existing `personal-integrations-refresh`; an absent database renders nothing. MCP/Skills names expand progressively. Unknown schema values say 未识别. Configuration does not grant execution or import extensions into contacts.
 
-## Roo setup and shared groups (GET-547)
+## Kit setup and shared groups (GET-547)
 
-Roo's inline card adds `workspace-guide-setup`; `roomie-open` opens that same direct conversation and expands `roo-settings`. Chat uses `im-message-input` / `im-send` and the ordinary timeline. Inline configuration retains `roomie-chat`, `roomie-resources`, `roomie-project-choose`, `roomie-link-add`, `roomie-role-card`, `roomie-add-role`, `roomie-group-card`, `roomie-create-group`, `roomie-apply-project`, `roomie-monitor`, `roomie-cancel` and `roomie-reconcile`; `roomie-prepare` explicitly starts suggestions, while `roomie-backend` / `roomie-save-backend` update the actual Roo chat backend/configuration. The former `roomie-input` / `roomie-send` composer is retired. Reload/reopen retains messages, jobs, drafts and explicit adoptions; old setup drafts transfer only into an empty ordinary draft.
+Kit's inline card adds `workspace-guide-setup`; `roomie-open` opens that same direct conversation and expands `roo-settings`. Chat uses `im-message-input` / `im-send` and the ordinary timeline. Inline configuration retains `roomie-chat`, `roomie-resources`, `roomie-project-choose`, `roomie-link-add`, `roomie-role-card`, `roomie-add-role`, `roomie-group-card`, `roomie-create-group`, `roomie-apply-project`, `roomie-monitor`, `roomie-cancel` and `roomie-reconcile`; `roomie-prepare` explicitly starts suggestions, while `roomie-backend` / `roomie-save-backend` update the actual Kit chat backend/configuration. The former `roomie-input` / `roomie-send` composer is retired. Reload/reopen retains messages, jobs, drafts and explicit adoptions; old setup drafts transfer only into an empty ordinary draft.
 
 `im-group-editor` with no selection shows `im-pair-hint`; one selection opens/reuses a DM and `im-group-selection-hint` describes the next action. With two or more selected contacts it exposes the group name and automatic member collage. Historical groups can be reduced below three without replacing their IDs. Human `im-avatar` images use bundled fictional portraits (`data-avatar-source="person"`), including the owner and guest identities. Embedded tiles retain GET-546's `im-group-member-avatar` contract and contain no presence/activity ornaments.
 
-`group-sharing-open` opens members, works and sharing; `group-tab-invite`, `group-brief`, `group-prepare`, `group-publish`, `group-copy-invite` cover explicit invitation review. `play-nickname`/`play-join` accept an invitation; `group-guest-chat`, `group-message`/`group-send` display the same scoped conversation; `group-guest-people` toggles its `group-roster`. Member portraits retain their square size beside names in owner and guest rosters. Guest controls cannot stop owner tasks or open private profiles. `dev/integrated-groups-acceptance.mjs` checks owner/guest shared messages, draft preservation, notes/games and removal. `dev/roomie-acceptance.mjs` checks Roo projects, verified suggestions, explicit group adoption and restart persistence.
+`group-sharing-open` opens members, works and sharing; `group-tab-invite`, `group-brief`, `group-prepare`, `group-publish`, `group-copy-invite` cover explicit invitation review. `play-nickname`/`play-join` accept an invitation; `group-guest-chat`, `group-message`/`group-send` display the same scoped conversation; `group-guest-people` toggles its `group-roster`. Member portraits retain their square size beside names in owner and guest rosters. Guest controls cannot stop owner tasks or open private profiles. `dev/integrated-groups-acceptance.mjs` checks owner/guest shared messages, draft preservation, notes/games and removal. `dev/roomie-acceptance.mjs` checks Kit projects, verified suggestions, explicit group adoption and restart persistence.
 
 ### Member selection (GET-549)
 
 `im-group-editor` is a bounded two-pane picker (stacked below 680px). `im-group-search` receives focus after opening and searches display names, original source names and @handles without submitting on Enter. `im-group-filter-all`, `im-group-filter-agent`, and `im-group-filter-human` expose `aria-pressed`. `im-group-results` contains stable `im-picker-contact-<id>` rows and native `im-member-<id>` checkboxes. Ready Agents appear first. Offline and setup entries are initially collapsed behind `im-group-unavailable-toggle`. Search expands matching unavailable entries. `im-group-empty` and `im-group-reset-filters` provide recovery.
 
-When editing an existing local group, the people filter includes accepted AgentRoom and established Matrix friends and accepts their friend code or Matrix ID as a search term. `im-group-invite-friend` opens the scoped sharing review with the selected recipient (`group-invite-recipient`). Once the invite is published and its guest network is reachable, `group-send-friend-invite` sends a link to the friend's existing DM. `group-invite-delivered` confirms sending and the recipient opens it through `group-invitation-link`. The group roster adds the guest when they accept the invitation in the browser.
+When editing an existing local group, the people filter includes accepted Pile In and established Matrix friends and accepts their friend code or Matrix ID as a search term. `im-group-invite-friend` opens the scoped sharing review with the selected recipient (`group-invite-recipient`). Once the invite is published and its guest network is reachable, `group-send-friend-invite` sends a link to the friend's existing DM. `group-invite-delivered` confirms sending and the recipient opens it through `group-invitation-link`. The group roster adds the guest when they accept the invitation in the browser.
 
 `im-group-selected` remains independent of filters, with `im-selected-<id>`, `im-member-remove-<id>` and existing `im-member-profile-<id>` controls. `im-group-selection-count` is a polite live region, excluding the owner. Unknown member IDs stay represented. `im-group-settings-toggle` reveals `im-group-silence` and existing `im-policy-<id>` controls. `im-group-name`, `im-group-save`, `im-group-cancel`, `im-group-selection-hint` and `im-group-error` cover name validation, submission, cancellation, progress and retained failure drafts.
 
@@ -724,7 +724,7 @@ GET-572: `roomie-proactive` controls consented model observation separately from
 
 ## 好友账号
 
-桌面设置的 `personal-tab-account`、「我」和好友面板共用启动时预取的 AgentRoom 账号状态。登录表单使用 `friends-account-login`、`friends-account-email`、`friends-account-start`、`friends-account-code` 和 `friends-account-verify`。「我」和设置页的已登录名片使用 `friends-account-signed-in`。点击好友码 `friends-my-code` 或旁边的 `friends-my-code-copy` 即可复制，退出按钮使用 `friends-account-logout`。
+桌面设置的 `personal-tab-account`、「我」和好友面板共用启动时预取的 Pile In 账号状态。登录表单使用 `friends-account-login`、`friends-account-email`、`friends-account-start`、`friends-account-code` 和 `friends-account-verify`。「我」和设置页的已登录名片使用 `friends-account-signed-in`。点击好友码 `friends-my-code` 或旁边的 `friends-my-code-copy` 即可复制，退出按钮使用 `friends-account-logout`。
 
 首次引导的 `workspace-welcome-account` 显示账号状态，`workspace-welcome-sign-in` 打开邮箱验证码登录。用户可直接进入本机工作区。「我」的 `im-me-account` 通过 `data-status` 区分检查中、已登录、未登录、会话失效、好友服务不可用、暂时无法发送验证码和未配置。用 `im-me-sign-in` 登录，`im-me-account-retry` 重试服务，`im-me-account-settings` 管理当前账号，`im-me-confirm-sign-out` 确认退出这台设备。
 
@@ -755,7 +755,7 @@ Mac 在支持的服务上通过 `im-agent-share-duration` 选择分享链接期�
 - Web「请求」使用 `web-agent-access` 展示分享者收到的 Agent 访问申请。`web-agent-access-row` 的 `data-request-id` 和 `data-status` 标识原请求及状态。先打开 `web-agent-access-review-open`，再用 `web-agent-access-choice` 和 `web-agent-access-confirm` 确认。回执见 `web-agent-access-receipt`，历史见 `web-agent-access-history`。
 - iPhone Agent 资料通过 `room-agent-group-sharing` 进入群分享。群成员页入口为 `room-roster-share-agent-<source-agent-id>`。用 `room-group-sharing-select-<groupId>` 选择群并核对已验证的成员，再用 `room-group-sharing-confirm` 授权。停止分享使用 `room-group-sharing-revoke-<agentId>` 和 `room-group-sharing-confirm-revoke`。
 - 访客审批列表 `im-agent-visitor-request-<id>`，详情 `im-agent-visitor-approval`，决定 `im-agent-visitor-once`、`im-agent-visitor-1d`、`im-agent-visitor-7d`、`im-agent-visitor-30d`、`im-agent-visitor-deny`、`im-agent-visitor-withdraw`。
-- 网页名片 `agent-share-card`、`agent-share-name`、`agent-share-start`，进入名片对话后使用 AgentRoom 的双栏 IM 布局，窄屏显示单栏。对话 `agent-share-conversation`、`agent-share-timeline`、`agent-share-empty-title`、`agent-share-message-input`、`agent-share-send`、`agent-share-message-agent`，Mac 交接 `agent-share-open-mac`。
+- 网页名片 `agent-share-card`、`agent-share-name`、`agent-share-start`，进入名片对话后使用 Pile In 的双栏 IM 布局，窄屏显示单栏。对话 `agent-share-conversation`、`agent-share-timeline`、`agent-share-empty-title`、`agent-share-message-input`、`agent-share-send`、`agent-share-message-agent`，Mac 交接 `agent-share-open-mac`。
 - 网页名片在按下发送时清空输入框并显示 `agent-share-pending-message`。原对话内重试同一条待确认消息时沿用原请求 ID。回执保留发送后输入的新内容。会话切换、访客身份失效或名片撤权时清除草稿及待确认状态。
 - 收到的定向分享使用 `received-agent-invitations`。每位分享者为 `received-agent-owner`，`received-agent-owner-code` 显示其实际名称与账号标识。联系人内的 `received-agent-card` 按分享人和 Agent 标识合并。各项授权分别显示渠道、时间和状态。邀请 `received-agent-row` 的 `data-invitation-id` 标识分享，`data-status` 表示其当前状态。`received-agent-access-state` 显示访客访问状态，`received-agent-access-expiry` 显示已开放聊天的到期时间。`received-agent-open` 打开仍可聊天的对话，`received-agent-access` 打开原对话以查看等待批准、拒绝或过期状态。接受、拒绝和分页使用 `received-agent-accept`、`received-agent-decline` 和 `received-agent-more`。
 - 通过分享者的 `received-agent-owner-preferences` 展开联系人设置。筛选使用 `received-agent-contact-filter`，显示隐藏者使用 `received-agent-show-hidden`。在 `friend-contact-preferences` 内用 `friend-contact-preferences-edit`、`friend-contact-alias`、`friend-contact-note`、`friend-contact-label`、`friend-contact-label-add`、`friend-contact-label-remove-<name>`、`friend-contact-favorite`、`friend-contact-hide` 和 `friend-contact-preferences-save` 编辑。
@@ -823,7 +823,7 @@ Mac 和 Web 的好友私信和群聊在还有更早消息时显示 `friends-olde
 
 定向 Agent 邀请的待处理区域为 `web-agent-requests`，沿用 `received-agent-row`、`received-agent-accept`、`received-agent-decline` 和 `received-agent-more`。明确处理后焦点返回该区标题，可从联系人查看后续状态。
 
-有权查看的待批准、拒绝或到期会话可打开 `/friends#received=<conversationId>`。页面两次核对当前登录与原对话后显示记录，并移除失去授权的内容。同站标签页从 AgentRoom 发起登录或退出时，原对话页收起内容和正在接收的回执。外部 Cookie 变化由下一轮授权检查发现。已获授权的普通「打开对话」仍然进入原发送界面。
+有权查看的待批准、拒绝或到期会话可打开 `/friends#received=<conversationId>`。页面两次核对当前登录与原对话后显示记录，并移除失去授权的内容。同站标签页从 Pile In 发起登录或退出时，原对话页收起内容和正在接收的回执。外部 Cookie 变化由下一轮授权检查发现。已获授权的普通「打开对话」仍然进入原发送界面。
 
 - `received-agent-access` — 待批准、拒绝或到期名片的只读入口。
 - `received-agent-resume` — 精确原对话状态，获得授权后才带 `data-conversation-id`。

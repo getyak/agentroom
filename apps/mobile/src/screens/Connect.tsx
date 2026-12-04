@@ -87,7 +87,7 @@ export function ConnectScreen() {
 
   return (
     <KeyboardAvoidingView style={s.root} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-      <ScreenHeader title="Connect" subtitle="Bring your chat accounts and AI agents into AgentRoom." />
+      <ScreenHeader title="Connect" subtitle="Bring your chat accounts and AI agents into Pile In." />
       <ScrollView contentContainerStyle={s.body} keyboardShouldPersistTaps="handled">
         <ErrorText text={error} />
         <View style={s.grid}>

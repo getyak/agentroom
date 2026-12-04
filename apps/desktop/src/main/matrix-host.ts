@@ -358,9 +358,9 @@ export class MatrixHost {
   private async managedAccount(epoch = this.managedEpoch) {
     const reply = await this.managedMatrix?.account();
     if (!reply || (reply.accountKey !== null && !isManagedMatrixAccountKey(reply.accountKey))) {
-      throw new Error("暂时无法核对 AgentRoom 账号，请稍后重试");
+      throw new Error("暂时无法核对 Pile In 账号，请稍后重试");
     }
-    if (!this.online || epoch !== this.managedEpoch) throw new Error("AgentRoom 账号已变化，请重试");
+    if (!this.online || epoch !== this.managedEpoch) throw new Error("Pile In 账号已变化，请重试");
     return reply.accountKey;
   }
 
@@ -434,7 +434,7 @@ export class MatrixHost {
     catch (error) { this.suspendManagedRuntime(); throw error; }
     if (current === expected) return;
     void this.friendsAccountChanged().catch(() => {});
-    throw new Error("AgentRoom 账号已变化，请重试");
+    throw new Error("Pile In 账号已变化，请重试");
   }
 
   private async connectManaged(isTrustedParent?: () => boolean) {
@@ -443,14 +443,14 @@ export class MatrixHost {
     if (isTrustedParent && !isTrustedParent()) throw new Error("窗口已变化，请重新打开好友");
     const epoch = this.managedEpoch;
     const key = await this.managedAccount(epoch);
-    if (key === null) throw new Error("请先登录 AgentRoom 账号");
+    if (key === null) throw new Error("请先登录 Pile In 账号");
     const deviceId = randomBytes(16).toString("hex").toUpperCase();
     const minted = await this.managedMatrix.open(deviceId);
     const saved = readSession({ ...minted, managedAccountKey: minted.accountKey, storagePassword: randomBytes(32).toString("base64url") });
     try {
       const current = await this.managedAccount(epoch);
       if (minted.accountKey !== key || saved.deviceId !== deviceId || current !== key) {
-        throw new Error("AgentRoom 账号已变化，请重新连接");
+        throw new Error("Pile In 账号已变化，请重新连接");
       }
       if (isTrustedParent && !isTrustedParent()) throw new Error("窗口已变化，请重新打开好友");
       this.saveSession(saved);
@@ -981,13 +981,13 @@ export class MatrixHost {
       if (!this.window && !saved && command.action === "status") return signedOut();
       if (saved?.managedAccountKey) {
         await this.managedAgentFence;
-        if (!this.online || epoch !== this.managedEpoch) throw new Error("AgentRoom 账号已变化，请重试");
+        if (!this.online || epoch !== this.managedEpoch) throw new Error("Pile In 账号已变化，请重试");
       }
       await this.ensure(saved);
       if (expectedDeviceId && this.agentAccount?.deviceId !== expectedDeviceId) throw new Error("请在原 Matrix 设备核对这条消息");
       const snapshot = await this.execute(command.action === "connect-managed" ? { action: "status" } : command, expectedAccount, parent, isTrustedParent);
       if (!saved?.managedAccountKey) return snapshot;
-      if (epoch !== this.managedEpoch || this.activeManagedKey !== saved.managedAccountKey) throw new Error("AgentRoom 账号已变化，请重试");
+      if (epoch !== this.managedEpoch || this.activeManagedKey !== saved.managedAccountKey) throw new Error("Pile In 账号已变化，请重试");
       return snapshot.account ? { ...snapshot, account: { ...snapshot.account, managed: true } } : snapshot;
     });
   }

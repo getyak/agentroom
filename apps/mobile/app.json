@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "AgentRoom",
+    "name": "Pile In",
     "slug": "agentstudio",
     "version": "0.1.0",
     "scheme": "agentstudio",
@@ -16,9 +16,9 @@
     "web": {
       "bundler": "metro",
       "output": "single",
-      "name": "AgentRoom",
-      "shortName": "AgentRoom",
-      "themeColor": "#3247a8",
+      "name": "Pile In",
+      "shortName": "Pile In",
+      "themeColor": "#3b44ec",
       "favicon": "./assets/favicon.png"
     },
     "plugins": [

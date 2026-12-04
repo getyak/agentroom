@@ -25,7 +25,7 @@ const browserFields = {
 const actions = { ...workerFields, ...browserFields, pair: ['code', 'name', 'harness', 'platform'] };
 const invalid = () => new APIError(400, 'runner_invalid', '请检查运行器请求');
 const unavailable = () => new APIError(404, 'runner_not_found', '找不到这个运行器或配对码');
-const unauthorized = () => new APIError(401, 'runner_unauthorized', '请登录 AgentRoom，或在本机重新配对');
+const unauthorized = () => new APIError(401, 'runner_unauthorized', '请登录 Pile In，或在本机重新配对');
 const conflict = () => new APIError(409, 'runner_conflict', '运行状态已改变，请刷新后重试');
 const loginChanged = () => new APIError(409, 'friend_login_changed', '登录状态已改变，请刷新后重试');
 // Scoped keys keep the existing table shape and are invisible to an older server's exact hash lookup.

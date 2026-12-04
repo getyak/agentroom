@@ -126,7 +126,7 @@ export class FriendsMobilePush {
     const body = approval ? '有一条请求待处理' : group ? '收到一条好友群消息' : '收到一条好友消息';
     const threadId = approval ? 'approvals' : group ? `group-${noticeId}` : 'friend-messages';
     const payload = {
-      aps: { alert: { title: 'AgentRoom', body }, sound: 'default', 'thread-id': threadId },
+      aps: { alert: { title: 'Pile In', body }, sound: 'default', 'thread-id': threadId },
       kind, noticeId, ...(sourceId && { sourceId }), recipientCode: owner, recipientService: digest(this.origin()),
     };
     const table = deliveryTables[Number(group)];

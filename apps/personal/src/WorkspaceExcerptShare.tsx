@@ -116,7 +116,7 @@ export function WorkspaceExcerptShare({ endpoint, excerpt, onClose, onShared, on
     <div className="im-form im-workspace-excerpt" data-testid="im-workspace-excerpt">
       <pre dir="auto" data-testid="im-workspace-excerpt-preview">{excerpt.text}</pre>
       {!friends && !error && <p role="status">正在读取好友群…</p>}
-      {friends && !actorCode && <p role="status">登录 AgentRoom 账号后即可分享。</p>}
+      {friends && !actorCode && <p role="status">登录 Pile In 账号后即可分享。</p>}
       {actorCode && (rooms.length ? <label className="im-agent-field">分享至群聊
         <select value={groupId} data-testid="im-workspace-excerpt-room" disabled={busy || uncertain || staleSource}
           onChange={event => { setReview(null); setError(""); setLoadingAudience(false); setGroupId(event.target.value); }}>

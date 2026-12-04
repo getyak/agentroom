@@ -15,10 +15,10 @@ test('Web device receipt only confirms a complete bound readback for the exact s
   const current = row(1, true);
   const target = row(2, false, 'desktop');
   const replacement = row(3, true);
-  assert.equal(accountSessionDevice(target).name, '未知的 AgentRoom 设备');
+  assert.equal(accountSessionDevice(target).name, '未知的 Pile In 设备');
   assert.equal(accountSessionDevice({ ...target, device: { kind: 'mac', name: '工作室 Mac mini' } }).name, '工作室 Mac mini');
   assert.equal(accountSessionDevice({ ...target, device: { kind: 'iphone' } }).name, 'iPhone');
-  assert.equal(accountSessionDevice({ ...target, device: { kind: 'browser', name: 'invalid' } }).name, '未知的 AgentRoom 设备');
+  assert.equal(accountSessionDevice({ ...target, device: { kind: 'browser', name: 'invalid' } }).name, '未知的 Pile In 设备');
   const sessions = readAccountSessions({ sessions: [current, target] });
   const attempt = selectSessionRevocation(sessions, target.id, true);
   assert.ok(attempt);

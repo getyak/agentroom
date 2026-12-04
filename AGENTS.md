@@ -8,7 +8,7 @@ This repository change does not rename `@agentstudio/*`, the Go module, bundle/I
 
 For substantial changes, commit and push the branch, then open a PR against `getyak/agentroom:main` and run one independent review of the PR. Fix confirmed P0/P1 findings and verify the fixes. When the latest PR head has passed applicable CI and repository gates and has no unresolved P0/P1 findings, merge it directly and verify the merged state. This workflow also applies to work without a Linear issue.
 
-AgentRoom is an open-source inbox for your chats and your AI agents (Apache-2.0). Read these first; they are the contracts:
+Pile In is an open-source inbox for your chats and your AI agents (Apache-2.0). Read these first; they are the contracts:
 
 - `docs/README.md`: documentation map and evidence conventions
 - `docs/architecture.md`: current processes, module ownership, data and trust paths

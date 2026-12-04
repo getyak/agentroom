@@ -1,10 +1,10 @@
-# AgentRoom 个人工作间：Mac 默认入口
+# Pile In 个人工作间：Mac 默认入口
 
 当前主仓库为 [getyak/agentroom](https://github.com/getyak/agentroom)。先读[产品入口](../../README.zh-CN.md)、[当前架构](../architecture.md)与[详细设计](../detailed-design.md)；历史验收按对应提交阅读。
 
 ## 首次使用与反复测试
 
-AgentRoom 的新工作区提供显示名称与聊天/连接/角色引导。设置中的「测试与引导」可重新查看引导，或进入独立测试资料、重新开始、返回原工作区。旧测试资料保留恢复，本机 CLI 登录沿用。[完整说明](testing.md)。
+Pile In 的新工作区提供显示名称与聊天/连接/角色引导。设置中的「测试与引导」可重新查看引导，或进入独立测试资料、重新开始、返回原工作区。旧测试资料保留恢复，本机 CLI 登录沿用。[完整说明](testing.md)。
 
 默认主页是 Telegram 风格的个人 IM：联系人、私聊、群聊和统一审批。先和自己的 Agent 聊天，可以为同一个助手创建不同身份；手工保存的本地联系人及其对话保存在本机。详见 [IM 使用说明与研究](messenger.md)。入口仍是仓库已有 macOS Electron 应用，沿用原生窗口、交通灯和菜单，不需要启动 Matrix。`apps/personal` 提供共享界面和引擎，独立 Web 保留为开发及 QA 辅助。
 

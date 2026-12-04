@@ -14,7 +14,7 @@ export function pairedRunnerOrigin(value) {
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
   if ((url.protocol !== 'https:' && !(url.protocol === 'http:' && local)) ||
       url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
-    throw new Error('请填写 AgentRoom 的 HTTPS 源站地址');
+    throw new Error('请填写 Pile In 的 HTTPS 源站地址');
   }
   return url.origin;
 }

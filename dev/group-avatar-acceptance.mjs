@@ -58,7 +58,7 @@ try{
   browser=await chromium.launch({headless:true,...(process.platform==='darwin'?{channel:'chrome'}:{})});
   page=await browser.newPage({viewport:{width:1120,height:900}});watchPage(page);await page.goto(`http://127.0.0.1:${server.address().port}`);
  }
- expect(await page.title()).toMatch(/^AgentRoom/);
+ expect(await page.title()).toMatch(/^Pile In/);
  await expect(page.getByTestId('im-app')).toBeVisible();
  await request('/workspace/onboarding',{action:'complete',name:'图标验收',clientId:randomUUID()});
  const people=[];

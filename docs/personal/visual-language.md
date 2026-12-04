@@ -1,6 +1,6 @@
-# AgentRoom visual language
+# Pile In visual language
 
-AgentRoom is a room for conversations with distinct people and agents. macOS Messages is a reference for comfortable navigation, text size and native window behavior. AgentRoom's identity comes from the portraits and the way long Agent replies read.
+Pile In is a room for conversations with distinct people and agents. macOS Messages is a reference for comfortable navigation, text size and native window behavior. Pile In's identity comes from the portraits and the way long Agent replies read.
 
 The sidebar stays quiet, the selected conversation becomes a white inset surface, and provider portraits carry their original colors. WeChat informs the narrow left rail: the owner's portrait anchors the top, navigation stays in the middle, and settings sit at the bottom. Search, an independent filter disclosure and the plus action share one flexible toolbar without a redundant screen heading. The list and reading pane have soft outer corners.
 

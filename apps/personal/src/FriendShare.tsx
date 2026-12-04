@@ -64,16 +64,16 @@ export function FriendShareEntry({ target, inviter, macDownloadUrl, onContinue, 
       <span className="friends-share-mark" aria-hidden="true">{agent ? <Bot size={30} strokeWidth={1.6} /> : <UserPlus size={27} strokeWidth={1.6} />}</span>
       <div>
         <h2>{agent ? "打开共享 Agent" : inviter ? `${inviter} 邀请你加好友` : "打开好友邀请"}</h2>
-        {agent && <p><ShieldCheck size={15} aria-hidden="true" />请使用获授权的 AgentRoom 账号打开。</p>}
+        {agent && <p><ShieldCheck size={15} aria-hidden="true" />请使用获授权的 Pile In 账号打开。</p>}
       </div>
     </header>}
     <div className="friends-actions">
-      {mac && <a className="friends-button primary" data-testid="friends-share-desktop" href={desktopFriendShareUrl(location.origin, target)}><ArrowUpRight size={16} />打开 AgentRoom</a>}
+      {mac && <a className="friends-button primary" data-testid="friends-share-desktop" href={desktopFriendShareUrl(location.origin, target)}><ArrowUpRight size={16} />打开 Pile In</a>}
       {continueWeb}
       <a className="friends-button" href={macDownloadUrl || macReleases} target="_blank" rel="noopener noreferrer" data-testid="friends-share-download"><Download size={16} />下载 Mac 版</a>
     </div>
     <small>{macDownloadUrl
-      ? mac ? "安装后回到此页，点击「打开 AgentRoom」继续。" : "可复制链接，在 Mac 上下载并继续。"
+      ? mac ? "安装后回到此页，点击「打开 Pile In」继续。" : "可复制链接，在 Mac 上下载并继续。"
       : location.origin === defaultFriendsOrigin
         ? "桌面版适用于 Apple 芯片 Mac。也可以直接在网页继续。"
         : "此邀请使用自建好友服务，可直接在网页继续，也可用连接该服务的桌面版打开。"}</small>
