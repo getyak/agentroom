@@ -328,6 +328,7 @@ final class RoomStore {
     @ObservationIgnored private var friendPreviews: [String: FriendInbox.Entry] = [:]
     @ObservationIgnored private var loadedChatPreviews: [String: ChatPreviewRequest] = [:]
     @ObservationIgnored private var nextChatPreviewRead: [RoomChatKind: ContinuousClock.Instant] = [:]
+    @ObservationIgnored private var activeChatPreviewReads: Set<RoomChatKind> = []
     @ObservationIgnored private var friendRead: [String: String] = [:]
     @ObservationIgnored private var confirmedFriendsRead: [String: String] = [:]
     @ObservationIgnored private var pendingFriendsRead: [String: UUID] = [:]
@@ -363,7 +364,7 @@ final class RoomStore {
     @ObservationIgnored private var refreshID: UUID?
     @ObservationIgnored private var friendsRefreshTask: Task<Void, Never>?
     @ObservationIgnored private var friendsRefreshID: UUID?
-    @ObservationIgnored private var friendsWatchRevision: Int?
+    private var friendsWatchRevision: Int?
     @ObservationIgnored private var friendsMetadataTask: Task<Void, Never>?
     @ObservationIgnored private var friendsMetadataNeedsRefresh = false
     @ObservationIgnored private var receivedAgentRevision: Int?
@@ -1556,70 +1557,79 @@ final class RoomStore {
             if let latest = messages[chat.id]?.last?.time, let updatedAt, latest >= updatedAt { return nil }
             return ChatPreviewRequest(sessionID: accountSessionID, chatID: chat.id, revision: nil, updatedAt: updatedAt)
         }
-        return ChatPreviewRequest(sessionID: accountSessionID, chatID: chat.id, revision: contactState?.revision, updatedAt: nil)
+        return ChatPreviewRequest(sessionID: accountSessionID, chatID: chat.id,
+                                  revision: friendsWatchRevision ?? friendsTimelineGeneration, updatedAt: nil)
     }
 
     func loadChatPreview(_ request: ChatPreviewRequest) async {
         guard let kind = chats.first(where: { $0.id == request.chatID })?.kind else { return }
         let clock = ContinuousClock()
-        while let nextRead = nextChatPreviewRead[kind], clock.now < nextRead {
+        while true {
+            guard accountSessionID == request.sessionID, !Task.isCancelled else { return }
+            let now = clock.now
+            let pacing = nextChatPreviewRead[kind] ?? now
+            let pending = activeChatPreviewReads.contains(kind) || groupLoads[request.chatID] != nil || accountWorkspaceLoads[request.chatID] != nil
+            let nextRead = pending ? max(pacing, now.advanced(by: .milliseconds(250))) : pacing
+            guard nextRead > now else { break }
             do { try await clock.sleep(until: nextRead) }
             catch { return }
         }
         guard accountSessionID == request.sessionID, !Task.isCancelled, let current = account,
               let chat = chats.first(where: { $0.id == request.chatID }), chatPreviewRequest(for: chat) == request,
-              loadedChatPreviews[chat.id] != request, groupLoads[chat.id] == nil else { return }
+              loadedChatPreviews[chat.id] != request else { return }
         // Preview reads share the service's request budget with opening and sending messages.
         nextChatPreviewRead[kind] = clock.now.advanced(by: .seconds(kind == .group ? 5 : 2))
-        loadedChatPreviews[chat.id] = request
-        if chat.kind == .group {
-            _ = await loadGroupMessages(chat.id, account: current, previewOnly: true)
-        } else {
-            await loadMessages(chat: chat)
+        activeChatPreviewReads.insert(kind)
+        defer {
+            if accountSessionID == request.sessionID { activeChatPreviewReads.remove(kind) }
         }
-        if (Task.isCancelled || messages[chat.id] == nil), loadedChatPreviews[chat.id] == request {
-            loadedChatPreviews.removeValue(forKey: chat.id)
+        let loaded = await readMessages(chat, account: current, previewOnly: true)
+        if loaded, accountSessionID == request.sessionID, !Task.isCancelled {
+            loadedChatPreviews[chat.id] = request
         }
     }
 
     func loadMessages(chat: RoomChat) async {
         guard !Task.isCancelled, let current = account else { return }
+        _ = await readMessages(chat, account: current)
+    }
+
+    private func readMessages(_ chat: RoomChat, account current: AccountCredentials, previewOnly: Bool = false) async -> Bool {
         if chat.kind == .group {
-            await loadGroupMessages(chat.id, account: current)
-            return
+            return await loadGroupMessages(chat.id, account: current, previewOnly: previewOnly)
         }
         if chat.id.hasPrefix("shared/") {
-            await loadSharedMessages(chat.id, account: current)
-            return
+            return await loadSharedMessages(chat.id, account: current)
         }
         if chat.kind == .friend {
-            await loadFriendMessages(chat, account: current)
-            return
+            return await loadFriendMessages(chat, account: current)
         }
         let relay = accountWorkspaceThreadRoute(chat.id)
         guard let route = threadRoutes[chat.id], let transport = source(route.sourceId),
               onlineSources.contains(route.sourceId) || relay == nil else {
             if let relay {
-                await loadAccountWorkspaceMessages(chat.id, threadID: relay.threadID, route: relay.agent, account: current)
+                return await loadAccountWorkspaceMessages(chat.id, threadID: relay.threadID, route: relay.agent, account: current)
             }
-            return
+            return false
         }
         do {
             let result = try await transport.call(SourceThread.self, "threads/\(route.value)")
-            guard !Task.isCancelled, isCurrentSource(transport), let thread = result.thread, thread.id == route.value else { return }
+            guard !Task.isCancelled, isCurrentSource(transport), let thread = result.thread, thread.id == route.value else { return false }
             _ = retain(thread, sourceId: route.sourceId)
+            return true
         } catch {
-            guard !Task.isCancelled, isCurrentSource(transport) else { return }
+            guard !Task.isCancelled, isCurrentSource(transport) else { return false }
             let status = (error as? RoomServerError)?.status
             if status == 401 || status == 403 {
                 messages.removeValue(forKey: chat.id)
             }
+            return false
         }
     }
 
     private func loadAccountWorkspaceMessages(_ chatID: String, threadID: String, route: AccountWorkspaceAgentRoute,
-                                              account current: AccountCredentials) async {
-        guard accountWorkspaceLoads[chatID] == nil else { return }
+                                              account current: AccountCredentials) async -> Bool {
+        guard accountWorkspaceLoads[chatID] == nil else { return false }
         let attempt = UUID()
         accountWorkspaceLoads[chatID] = attempt
         defer {
@@ -1628,12 +1638,14 @@ final class RoomStore {
         do {
             let thread = try await accountWorkspaceThread(.read(threadID: threadID, clientID: UUID().uuidString),
                                                          route: route, account: current)
-            guard accountWorkspaceLoads[chatID] == attempt else { return }
+            guard !Task.isCancelled, accountWorkspaceLoads[chatID] == attempt else { return false }
             _ = retainAccountWorkspaceThread(thread, route: route)
+            return true
         } catch {
             guard !Task.isCancelled, accountWorkspaceLoads[chatID] == attempt,
-                  let status = (error as? RoomServerError)?.status, [401, 403, 404].contains(status) else { return }
+                  let status = (error as? RoomServerError)?.status, [401, 403, 404].contains(status) else { return false }
             messages.removeValue(forKey: chatID)
+            return false
         }
     }
 
@@ -3801,6 +3813,7 @@ final class RoomStore {
         friendPreviews = [:]
         loadedChatPreviews = [:]
         nextChatPreviewRead = [:]
+        activeChatPreviewReads = []
         friendRead = [:]
         confirmedFriendsRead = [:]
         pendingFriendsRead = [:]
@@ -4053,21 +4066,24 @@ final class RoomStore {
         sharedCardRevision == revision && sharedCards[id]?.version == version && sharedCards[id]?.canRead == true
     }
 
-    private func loadSharedMessages(_ id: String, account current: AccountCredentials) async {
-        guard let cached = sharedCards[id], cached.canRead else { return }
+    @discardableResult
+    private func loadSharedMessages(_ id: String, account current: AccountCredentials) async -> Bool {
+        guard let cached = sharedCards[id], cached.canRead else { return false }
         let revision = sharedCardRevision
         let card = cached.card
         do {
             let result = try await viewSharedCard(card, account: current)
             guard account?.token == current.token, !Task.isCancelled,
                   isCurrentSharedCard(id, version: cached.version, revision: revision),
-                  result.conversation.id == card.conversationId else { return }
+                  result.conversation.id == card.conversationId else { return false }
             retainSharedMessages(result, card: card)
+            return true
         } catch {
             guard account?.token == current.token, !Task.isCancelled,
-                  isCurrentSharedCard(id, version: cached.version, revision: revision), Self.sharedCardUnavailable(error) else { return }
+                  isCurrentSharedCard(id, version: cached.version, revision: revision), Self.sharedCardUnavailable(error) else { return false }
             discardSharedCards([id], account: current)
             rebuild()
+            return false
         }
     }
 
