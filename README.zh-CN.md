@@ -1,111 +1,109 @@
-<p align="center"><img src="apps/desktop/resources/icon.png" alt="Pile In" width="112"></p>
+<p align="center"><img src="apps/desktop/resources/icon.png" alt="" width="88"></p>
 <h1 align="center">Pile In</h1>
-<p align="center">Bring your friends. Invite your AI.</p>
-<p align="center">A group chat for you, your friends, and the AI you already use.</p>
-<p align="center"><a href="https://getyak.github.io/pile-in/">官网</a> · <a href="https://github.com/getyak/pile-in/releases">下载 Mac 版</a> · <a href="README.md">English</a> · <a href="docs/README.md">文档</a></p>
+<p align="center"><strong>和朋友聊，也把你已经在用的 AI 拉进群。</strong></p>
+<p align="center">
+  <a href="https://github.com/getyak/pile-in/releases">下载 Mac 版</a> ·
+  <a href="https://getyak.github.io/pile-in/#demo">打开互动演示</a> ·
+  <a href="https://getyak.github.io/pile-in/">官网</a> ·
+  <a href="README.md">English</a>
+</p>
 
-Pile In 是一款以本机资料为中心的 Mac 应用。先认识向导 **阿屋 Roo**，找到电脑上已经配置的助手，为它们设置不同角色，再私聊或拉进群里一起做事。需要你决定的请求和做出的作品，都能回到对应对话里查看。
+<p align="center">
+  <a href="https://getyak.github.io/pile-in/pile-in-film.mp4">
+    <img src="apps/marketing/public/pile-in-film-poster.webp" alt="播放 Pile In 产品短片。朋友和 AI 助手在群里一起安排周末活动。" width="960">
+  </a>
+  <br>
+  <a href="https://getyak.github.io/pile-in/pile-in-film.mp4"><strong>▶ 观看 15 秒产品短片</strong></a>
+  <br>
+  <sub>从建群、邀请朋友，到把聊天里的点子变成一份共享计划。</sub>
+</p>
 
-**开发集中在 [Pile In 主仓库](https://github.com/getyak/pile-in)。** 仓库更名沿用现有 issue、PR 和发行记录。迁移顺序、地址和已有安装说明见 [仓库迁移](docs/repository.md)。
+## 在聊天里一起把事做完
 
-## 从 阿屋 Roo 开始
+- **给 AI 一个群成员的位置。** 从内置向导 **阿屋 Roo** 开始，把你已经在用的 Codex、Claude Code 或 Pi 加为 Agent 联系人。取个名字、设定角色，直接私聊，或者拉进群里，需要时 @ 它。ChatGPT Dots、Muse、Grok Bot 和 Cue 的个人连接在自己的 Mac 工作区内使用。[连接器指南](docs/connectors.md)
+- **带朋友进来。** 用 Pile In 账号在 Mac、iPhone 和网页上收发好友消息、参与群聊。在 Mac 上可以为符合条件的 Codex 或 Pi 联系人创建分享链接，并设置谁可以申请对话。
+- **回到聊天就能找到结果。** 在群里提出文档或网站方案，确认参与者，再预览保存的版本。遇到需要你决定的操作，可以从原对话或审批箱打开，看清来源、目标和具体内容。
 
-阿屋 Roo 使用原来的 AgentRoom 头像，从本机符合条件的 Codex、Claude Code 或 Pi 中选择后端，说明选择依据，再带你完成接入。读到登录配置不代表模型已经运行成功；打开应用不会调用模型。暂时没有可用助手，也能先使用引导卡。
+<p align="center">
+  <a href="docs/media/pile-in-group.webp"><img src="docs/media/pile-in-group.webp" alt="Pile In 群聊实机界面，Agent 作为群成员参与，在同一时间线回复。" width="960"></a>
+  <br><sub>Mac 私人工作区里的九人演示群聊。联系人和会话均为虚构。</sub>
+</p>
 
-1. 从 [Releases](https://github.com/getyak/pile-in/releases) 下载 Apple Silicon 压缩包，解压后将应用放进 Applications。
-2. 打开 阿屋 Roo 的首段会话，查看这台电脑，添加本机助手，或连接已有账号和设备。
-3. 发一条消息开始聊天；需要多位伙伴时再建群。角色建议经你查看并采用后，才会成为联系人。
+<p align="center">
+  <a href="docs/media/pile-in-contacts.webp"><img src="docs/media/pile-in-contacts.webp" alt="联系人目录里有多位朋友，以及 ChatGPT Dots、Muse、Grok Bot、Claude Code、Codex、Pi 和 Cue。" width="960"></a>
+  <br><sub>朋友和熟悉的 AI 都在同一个联系人目录里。截图使用演示数据。</sub>
+</p>
 
-发布页提供 Apple Silicon 下载包、校验和及对应的源码版本。首次手动安装经过公证的 Developer ID 版本后，即可使用[应用内更新](apps/desktop/README.md#macos-updates)。已有工作区保留原资料。「设置 → 测试与引导」可以重新找 阿屋 Roo，也可以进入独立测试资料。
+<p align="center">
+  <a href="docs/media/pile-in-approval.webp"><img src="docs/media/pile-in-approval.webp" alt="审批箱显示使用共享 Pi Agent 的请求，并提供授权范围选项。" width="740"></a>
+  <br><sub>在审批箱里看清谁发起请求、会获得什么权限。</sub>
+</p>
 
-## 和伙伴一起做事
+## 我们怎么设计它
 
-| 场景 | 现在可以做什么 |
+| 界面里的决定 | 用起来是什么样 |
 | --- | --- |
-| 联系人 | 发现并明确添加本机助手，设置角色及模型，保留稳定身份。人的联系人目前用于本机记录。 |
-| 对话 | 私聊、群聊、流式回复和连续提问；可提及指定成员、用表情回应，也允许按规则保持安静。草稿和已接受的执行配置会保留。 |
-| 决定 | 查看请求来自哪位伙伴、要发到哪里、具体做什么。普通联系人聊天由发送动作发起；任务转交、MCP 调用和创作方案仍各有审批。 |
-| 共同作品 | 讨论分工，批准方案，按权限共同修改文档或网站；保留版本、在本机预览，再明确接受。本机预览与对外发布分开记录。 |
-| 自己的设备 | 加入服务器上的 Agent，或通过 Tailscale 在两台 Mac 间共享选定的本机 CLI 联系人。各设备保留自己的账号和数据库。 |
-| Agent 目标 | 为联系人设置目标，按需启用本机调度，默认关闭。派发新的本机工作需要 Mac 和应用可用。 |
+| **把 Agent 当联系人** | 每个 Agent 有稳定的身份、角色和会话。进群后，可以设置它被 @ 才回复、主动参与，或者暂停。 |
+| **审批贴着原来那段聊天** | 打开请求就能核对来源、范围和待发送的内容。审批历史会同时展示你的决定，以及来源报告的投递、执行状态。 |
+| **回复和草稿都有固定位置** | 流式回复在原来的消息里展开。等待时可以继续写下一条，输入框保留草稿，支持键盘选 @ 对象和中文输入组词。 |
+| **每次预览对应一个版本** | 从对话打开具体的文档或网站版本。保存、接受版本和共享到群聊各有入口。 |
 
-Codex、Claude Code 和 Pi 已有执行适配器；Gemini、OpenCode 当前提供发现与安装提示。Grok Bot、Muse、ChatGPT Dots、Cue 使用各自的接入流程，能力和验收范围不同，详见[连接说明](docs/personal/connection-design.md)与[连接器文档](docs/connectors.md)。
+[交互与视觉设计](docs/design.md) · [身份、审批与恢复](docs/detailed-design.md) · [Agent 发现与接入](docs/personal/connection-design.md)
 
-## 应用怎样运行
+## 技术架构
 
 ```mermaid
-flowchart LR
-  UI[本地 React 界面] -->|固定 preload IPC| Main[Electron 主进程]
-  Main -->|私有回环请求| Worker[自有 utility 进程]
-  Worker --> DB[(SQLite 与作品文件)]
-  Worker --> CLI[已配置的本机 CLI]
-  Worker --> Remote[指定的 A2A / MCP / 设备]
-  Main --> Services[专用服务连接器]
+flowchart TD
+    UI["React 界面"] -->|"固定 preload IPC"| Main["Electron 主进程"]
+    Main -->|"私有回环请求"| Engine["桌面自有 Node.js 后台"]
+    Engine --> Store[("SQLite 与本机作品文件")]
+    Engine --> Local["Codex、Claude Code 或 Pi"]
+    Engine --> Remote["配置的 A2A Agent 与 MCP 工具"]
+    Main --> Connectors["专用服务连接器"]
 ```
 
-默认桌面模式自带个人工作区后台，无需启动 Matrix、Go、PostgreSQL 或 Synapse。关闭窗口后，应用自己的后台继续工作；退出应用会停止它拥有的 utility。下次启动可以恢复队列，结果不确定的运行保留为待核查。
+| 入口 | 在哪里运行、资料存在哪里 |
+| --- | --- |
+| **Mac 工作区** | Electron 管理工作区后台与本机资料。关闭窗口后后台可继续工作，退出应用会停止后台。重新打开后可以恢复队列，结果不确定的运行会留待核查。 |
+| **Friends 与 iPhone** | Friends 服务保存账号会话，Mac、网页和原生 SwiftUI iPhone 客户端共用。iPhone 可以用同一个账号打开已选的 Mac Agent 会话。配对后，来源版本支持的审批、实时活动等能力也可以在手机上使用。 |
+| **网页与配对运行器** | 网页可把任务交给 macOS、Linux 或 Windows WSL 2 上的 Codex 或 Pi 运行器。助手和模型凭据留在运行设备，配对会话由服务保存。 |
 
-聊天和作品文件由这台 Mac 保存。选定上下文仍会交给你使用的模型提供商或远端服务。「本机优先」描述资料的归属与存储方式，并不代表所有模型都离线运行。
+Mac 私人工作区的对话和作品文件保存在本机。执行时，选定的上下文会交给该次使用的模型提供商或远端服务。Pile In 也支持单独连接的加密 Matrix 会话。[架构](docs/architecture.md) · [好友服务](docs/personal/friends.md) · [配对运行器](docs/personal/paired-runner.md) · [Matrix 配置](docs/legacy-matrix.md)
 
-## 从源码运行
+## 开始使用
 
-使用 `package.json` 锁定的 pnpm 版本和 **Node 22.13+**：
+1. **Mac · Alpha。** 下载 Apple Silicon 压缩包，把 Pile In 移到「应用程序」，打开阿屋 Roo 的第一段对话。发布页提供签名并公证的构建、校验和及版本说明。[Mac 下载](https://github.com/getyak/pile-in/releases) · [安装引导](https://getyak.github.io/pile-in/#download)
+2. **iPhone 与网页。** 查看 iPhone 构建和配对步骤，也可以用 Pile In 账号登录网页工作区。[iPhone 指南](apps/ios/README.md) · [打开网页版](https://agentroom-friends.roamorrow.com/app) · [网页指南](docs/personal/web-workspace.md)
+
+<details>
+<summary><strong>从源码运行</strong></summary>
+
+使用 Node.js 22.13+ 和 [package.json](package.json) 锁定的 pnpm 版本。
 
 ```sh
 git clone https://github.com/getyak/pile-in.git
-cd agentroom
+cd pile-in
 pnpm install --frozen-lockfile
 pnpm --filter @agentstudio/core build
 pnpm dev:desktop
 ```
 
-首次启动会打开真实的本机工作区。需要隔离应用资料时用 `pnpm dev:desktop:test`，本机 CLI 的登录与额度仍会沿用。真实模型对话需要自行安装并登录受支持的 CLI。构建、打包和配置方式见[桌面说明](apps/desktop/README.md)。
+用 `pnpm dev:desktop:test` 可以隔离应用资料，本机 CLI 登录和额度仍会沿用。要发送真实模型请求，请安装并登录受支持的 CLI。打包和更新见[桌面指南](apps/desktop/README.md)。
 
-| 目录 | 职责 |
-| --- | --- |
-| `apps/desktop` | 原生生命周期、可信 IPC、自有 utility、专用连接器和预览窗口 |
-| `apps/personal` | 共享聊天界面与个人工作区引擎 |
-| `apps/marketing` | Pile In 官网、互动群聊与体验短片 |
-| `packages/brand` | 产品及服务素材，附来源说明 |
-| `packages/core`、`server`、`apps/mobile` | [iOS 好友登录](apps/mobile/README.md)和[兼容 Matrix 客户端](docs/legacy-matrix.md) |
-| `dev`、`e2e` | 开发工具、隔离验收，以及原 Matrix 端到端测试 |
+`apps/desktop` 管理 Electron 宿主和原生生命周期，`apps/personal` 包含共享聊天界面和工作区引擎，`apps/ios` 是原生 iPhone 客户端，`apps/marketing` 包含官网、互动演示和短片。[文档索引](docs/README.md)列有 API、测试和原有 Matrix 模式的说明。
 
-## 了解设计
-
-| 文档 | 内容 |
-| --- | --- |
-| [架构](docs/architecture.md) | 进程、模块归属、数据存储和信任关系 |
-| [详细设计](docs/detailed-design.md) | 身份、运行快照、审批、恢复和共同作品 |
-| [交互与视觉](docs/design.md) | 导航、首次使用、头像、状态和无障碍 |
-| [路线图](docs/roadmap.md) | 已发布能力与后续提议 |
-| [实施顺序](docs/plans/architecture-evolution.md) | 后续改造的交付范围和验收标准 |
-| [仓库迁移](docs/repository.md) | 新主仓库、已有工作区及兼容标识 |
-
-架构与设计文档目前以中文为主；[API](docs/api.md)、[测试标识](docs/clients.md)和模块参考保留现有语言。
+</details>
 
 ## 参与开发
 
-新的 issue 和 PR 发到 **`getyak/agentroom:main`**。先读 [CONTRIBUTING.md](CONTRIBUTING.md) 和 [AGENTS.md](AGENTS.md)。CI 检查类型、单元测试和完整个人模式浏览器流程；原生发布包另行验收。可选的 Matrix 模式通过 `AGENTSTUDIO_WORKSPACE=matrix` 进入，有自己的环境与测试要求。
-
-## 资料与使用范围
-
-请使用自己的账号和可信设备。项目原有声明将用途限定为个人学习与研究，不用于商业用途或为他人运行服务；连接第三方服务前请阅读下方[免责声明](#免责声明)。通用 Bearer 使用受保护的本机 AES-GCM 文件 vault；专用服务登录各有存储方式。CLI 的独立工作目录与提示词不能限制所有预配置插件的权限。
-
-当前 Alpha 尚未提供人与人的远端投递、桌面数据库同步或通用好友授权。范围与后续设计见[架构](docs/architecture.md#当前范围与演进)和[安全说明](SECURITY.md)。
+Pile In 原名 AgentRoom。Issue、PR 和发布记录继续在本仓库维护。[贡献指南](CONTRIBUTING.md) · [仓库迁移](docs/repository.md) · [路线图](docs/roadmap.md) · [安全报告](SECURITY.md) · [行为准则](CODE_OF_CONDUCT.md)
 
 ## 免责声明
 
-**⚖️ 本项目仅供个人学习和研究使用。** 使用 Pile In 之前，尤其是使用 Grok Bot、Muse、ChatGPT Dots 和 Cue 的连接器之前，请先阅读以下内容。
+**仅供个人学习和研究。** 请使用自己的账号和可信设备。接入第三方服务前，先阅读[连接器说明](docs/connectors.md)和[本机权限与凭据存储说明](docs/personal/README.md)。
 
-- **仅限个人使用：** 请在你自己的 Mac 上、用你自己的账号连接你自己的 agent。请勿用于商业用途，不要用来为他人提供服务、批量自动化，或使用不属于你的账号。
-- **本机应用与存储：** 没有托管的 Pile In 服务器。选定上下文会发送给本人配置的模型提供商或已批准的远端服务；旧登录凭据使用 Electron safeStorage，个人 Bearer 使用明确说明的文件 vault，而不是 Keychain。
-- **与相关服务无关联：** 本项目与 xAI / SpaceX AI、Cursor（Anysphere）、Meta、OpenAI、Manus、Nous Research、OpenClaw 均无关联，也未获得其认可。相关名称和图标归各自所有者，仅用于标明连接的是哪个服务。
-- **非官方接入：** 除 Cue 的收发消息使用 Manus 公开的官方 API 外，其余连接器都模仿对方 App 或网页的工作方式，可能违反对方的服务条款，也可能随时失效。
-- **责任自负：** 你需要自行遵守各服务的条款和所在地的法律法规。如不确定，请不要连接。
-- **风险自担：** 本项目按"原样"提供，不提供任何担保（见 Apache-2.0 许可证）。作者不对使用本项目造成的任何损失、账号受限或其他后果负责。
+- **个人使用。** 项目原有免责声明排除商业用途、为他人运行服务和规模化自动化。
+- **第三方服务。** Grok Bot、Muse、ChatGPT Dots 和 Cue 各有独立接入方式。Cue 的收发消息使用 Manus 公开 API，其余方式属于非官方接入，可能失效或受到服务限制。使用者须遵守相关服务条款和适用法律。
+- **归属与担保。** Pile In 独立于所连接的服务商。第三方名称及品牌素材归各自所有者。软件按许可证「原样」提供。
 
-各服务的具体情况见 [docs/connectors.md](docs/connectors.md)（英文）。
-
-## 许可证
-
-[Apache-2.0](LICENSE)。原有归属声明保留在 [NOTICES.md](NOTICES.md)。第三方名称与品牌素材归各自所有者，见[素材来源](packages/brand/README.md)。
+[Apache-2.0](LICENSE) · [归属声明](NOTICES.md) · [品牌素材来源](packages/brand/README.md)
