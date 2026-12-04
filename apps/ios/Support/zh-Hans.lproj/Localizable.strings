@@ -654,3 +654,28 @@
 "Couldn’t recognize speech on this device." = "本设备无法识别这段语音。";
 "Photos" = "照片";
 "Copy" = "复制";
+
+/* Agent share onboarding */
+"Off" = "关闭";
+"Fade in" = "淡入";
+"Rise in" = "上浮淡入";
+"Float" = "轻浮";
+"Breathe" = "呼吸";
+"Glow" = "光圈提示";
+"What this Agent helps with" = "用途说明";
+"Welcome message" = "欢迎语";
+"Starter question %lld" = "开场问题 %lld";
+"Use distinct questions. Limits: 400 for the description, 200 for the welcome, and 160 per question." = "请填写不同的开场问题。用途说明最多 400 字，欢迎语最多 200 字，每个问题最多 160 字。";
+"Basic settings" = "基础配置";
+"Anyone with the link can see the description, welcome message, and starter questions." = "持链接者可见用途说明、欢迎语和开场问题。";
+"Anyone with the link can see the description. Only invited recipients see the welcome message and starter questions." = "持链接者可见用途说明。只有受邀者能看到欢迎语和开场问题。";
+"Advanced animations" = "高级动效";
+"Card entrance" = "名片入场";
+"Avatar motion" = "头像动作";
+"Start button" = "开始按钮";
+"Recipient preview" = "接收方预览";
+"Replay animations" = "重播动效";
+"You could ask" = "可以试着问";
+"Try a starter question" = "选一个问题开始";
+"Update the source Mac and Friends service to share onboarding details." = "请更新来源 Mac 和好友服务，以分享引导内容。";
+"Could not verify the share guide. Retry the same request." = "暂时无法确认名片引导已保存，请重试。";

@@ -1,5 +1,6 @@
 import { Cpu, LockKeyhole, MessageCircle } from "lucide-react";
 import type { ReactNode } from "react";
+import { AgentShareGuideContent, type AgentShareGuide } from "./AgentShareOnboarding";
 import { Avatar, type AvatarContact } from "./ContactAvatar";
 import { AgentOriginTag } from "./AgentOriginTag";
 import "./profile-cards.css";
@@ -8,6 +9,7 @@ import type { AgentAvatar, AgentCardDetails, Contact } from "./types";
 export type SharedAgentCard = {
   name: string;
   description: string;
+  onboarding?: AgentShareGuide;
   ownerName: string;
   audience: "public" | "friend" | "email";
   expiresAt?: number;
@@ -63,6 +65,7 @@ export function SharedAgentProfile({ card, landing = false }: { card: SharedAgen
       {card.profile && <span><Cpu size={14} aria-hidden="true" />{agentCardHarnessNames[card.profile.harness]}</span>}
       <span><LockKeyhole size={14} aria-hidden="true" />{card.audience === "public" ? "首次对话需审批" : "仅限获邀账号"}</span>
     </div>
+    <AgentShareGuideContent guide={card.onboarding} />
     {model && <dl className="agent-shared-model" data-testid="agent-shared-model">
       <div><dt>公开模型</dt><dd>{model.name}</dd></div>
       <div><dt>提供商</dt><dd>{model.provider}</dd></div>

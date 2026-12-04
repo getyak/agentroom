@@ -5,7 +5,7 @@ export type ReceivedAgentStatus = "pending" | "accepted" | "declined" | "awaitin
 export type ReceivedAgentInvitation = {
   id: string;
   owner: { code: string; name: string };
-  agent: Pick<SharedAgentCard, "name" | "description" | "profile"> & { id: string };
+  agent: Pick<SharedAgentCard, "name" | "description" | "profile" | "onboarding"> & { id: string };
   audience: "email" | "friend";
   status: ReceivedAgentStatus;
   createdAt: number;

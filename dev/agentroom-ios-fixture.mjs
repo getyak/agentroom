@@ -520,7 +520,8 @@ control = createServer(async (request, response) => {
       if (!receivedCards) {
         const share = async (name, recipient, localAgentId = randomUUID(), requireApproval = false) => {
           const request = { action: 'card-create', clientId: randomUUID(), localAgentId, name,
-            description: 'Shared by the fixture owner.', audience: 'email', recipient, requireApproval };
+            description: 'Shared by the fixture owner.', audience: 'email', recipient, requireApproval,
+            ...(name === 'Research Agent' && { onboarding: { welcome: 'Welcome to research.', starters: ['Outline these sources.'] } }) };
           return (inference && localAgentId === agentId
             ? await workspaceAction(cardWorkspace, '/friends', request)
             : await friend(request, { bearer: cardOwner.sessionToken })).card;
@@ -836,6 +837,14 @@ control = createServer(async (request, response) => {
       const { state } = await friend({ action: 'group-finish', jobId: job.id, claim,
         failed: false, text: 'Confirmed on the Desktop Group Agent.' }, peerAuth);
       return responseJSON(response, { ok: state === 'finished' });
+    }
+    if (command === 'published-share-guide') {
+      const { cards } = await desktop('/friends', { action: 'card-list' });
+      const card = cards.find(item => item.audience === 'public');
+      if (!card) return responseJSON(response, {}, 404);
+      const preview = await friend({ action: 'card-preview', token: card.token }, { originHeader: true });
+      return responseJSON(response, { ok: preview.card.onboarding?.welcome === 'Bring your notes.' &&
+        preview.card.onboarding?.starters?.[0] === 'Summarize these notes.' });
     }
     if (command === 'visitor-request' || command === 'pairing-visitor-request') {
       if (command === 'pairing-visitor-request') {

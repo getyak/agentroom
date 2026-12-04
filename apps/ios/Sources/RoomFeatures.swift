@@ -533,6 +533,15 @@ struct RoomChatView: View {
             if let context = historyContext { olderHistoryControl(context, loading: loadingOlder) }
             if rows.isEmpty && pending.isEmpty {
                 emptyChat
+                if let guide = store.sharedOnboarding(in: chat), guide.hasContent {
+                    RoomShareGuideContent(guide: guide, disabled: sending || draftActions.hasConflict || excerpt != nil || !draft.isEmpty) { question in
+                        guard isActiveChat, !sending, !draftActions.hasConflict, excerpt == nil, draft.isEmpty else { return }
+                        draft = question
+                        composerFocused = true
+                    }
+                    .padding(16)
+                    .background(RoomTheme.surface, in: .rect(cornerRadius: 16))
+                }
             }
             ForEach(rows) { entry in
                 VStack(spacing: 5) {
@@ -2248,6 +2257,13 @@ struct RoomShareAgentView: View {
     @State private var email = ""
     @State private var legacyName = ""
     @State private var legacyDescription = ""
+    @State private var editedDescription: String?
+    @State private var welcome = ""
+    @State private var starters = ["", "", ""]
+    @State private var entrance: RoomShareEffect?
+    @State private var avatarEffect: RoomShareEffect?
+    @State private var cue: RoomShareEffect?
+    @State private var previewPlayback = 0
     @State private var retryEarlierShare = false
     @State private var shareDuration = ""
     @State private var requireApproval = false
@@ -2276,13 +2292,33 @@ struct RoomShareAgentView: View {
     private var trimmedName: String {
         (pendingDraft?.name ?? (needsLegacyDraft ? legacyName : agent.name)).trimmingCharacters(in: .whitespacesAndNewlines)
     }
+    private var canEditGuide: Bool {
+        store.supportsShareOnboarding(agent) && pendingDraft == nil && !needsLegacyDraft
+    }
+
     private var trimmedDescription: String {
-        (pendingDraft?.description ?? (needsLegacyDraft ? legacyDescription : agent.summary)).trimmingCharacters(in: .whitespacesAndNewlines)
+        let current = canEditGuide ? editedDescription ?? agent.summary : agent.summary
+        return (pendingDraft?.description ?? (needsLegacyDraft ? legacyDescription : current))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var guide: RoomShareOnboarding? {
+        if let pendingDraft { return pendingDraft.onboarding }
+        guard canEditGuide else { return nil }
+        return RoomShareOnboarding(welcome: welcome, starters: starters,
+            motion: .init(entrance: entrance?.rawValue, avatar: avatarEffect?.rawValue, cue: cue?.rawValue))
+    }
+
+    private var guideIsValid: Bool {
+        let prompts = guide?.starters ?? []
+        return welcome.utf16.count <= 200 && starters.allSatisfy { $0.utf16.count <= 160 } &&
+            Set(prompts).count == prompts.count
     }
 
     private var canCreate: Bool {
         !generating && !store.busy && store.canShareAgent(agent) && target != nil &&
-            (1...80).contains(trimmedName.utf16.count) && trimmedDescription.utf16.count <= 400
+            (1...80).contains(trimmedName.utf16.count) && trimmedDescription.utf16.count <= 400 &&
+            (!canEditGuide || guideIsValid)
     }
 
     var body: some View {
@@ -2294,6 +2330,8 @@ struct RoomShareAgentView: View {
                     audienceSection
                     recipientSection
                     detailsSection
+                    if canEditGuide { advancedSection }
+                    if canEditGuide || guide != nil { guidePreview }
                     if let pendingDraft {
                         Section {
                             LabeledContent("Link expires",
@@ -2464,24 +2502,99 @@ struct RoomShareAgentView: View {
                 Text(trimmedName)
                     .accessibilityIdentifier("room-share-agent-name")
                     .listRowBackground(RoomTheme.surface)
-                if !trimmedDescription.isEmpty {
+                if canEditGuide {
+                    TextField("What this Agent helps with", text: Binding(
+                        get: { editedDescription ?? agent.summary }, set: { editedDescription = $0 }), axis: .vertical)
+                        .accessibilityIdentifier("room-share-agent-description")
+                        .listRowBackground(RoomTheme.surface)
+                    TextField("Welcome message", text: $welcome, axis: .vertical)
+                        .accessibilityIdentifier("room-share-agent-welcome")
+                        .listRowBackground(RoomTheme.surface)
+                    ForEach(starters.indices, id: \.self) { index in
+                        TextField("Starter question \(index + 1)", text: $starters[index])
+                            .accessibilityIdentifier("room-share-agent-starter-\(index)")
+                            .listRowBackground(RoomTheme.surface)
+                    }
+                    if !guideIsValid || trimmedDescription.utf16.count > 400 {
+                        Text("Use distinct questions. Limits: 400 for the description, 200 for the welcome, and 160 per question.")
+                            .font(.footnote).foregroundStyle(.red)
+                    }
+                } else if !trimmedDescription.isEmpty {
                     Text(trimmedDescription)
                         .accessibilityIdentifier("room-share-agent-description")
                         .listRowBackground(RoomTheme.surface)
                 }
             }
         } header: {
-            Text("Card details")
+            Text(canEditGuide ? "Basic settings" : "Card details")
         } footer: {
             if needsLegacyDraft {
                 Text("Enter the original card details to retry the unconfirmed link.")
             } else if pendingDraft != nil {
                 Text("Retrying the previous link with its saved card details.")
+            } else if canEditGuide {
+                if audience == .publicLink {
+                    Text("Anyone with the link can see the description, welcome message, and starter questions.")
+                } else {
+                    Text("Anyone with the link can see the description. Only invited recipients see the welcome message and starter questions.")
+                }
             } else {
                 Text("Anyone with the link can see the Agent name, description, and your display name.")
             }
         }
         .disabled(generating)
+    }
+
+    private var advancedSection: some View {
+        Section {
+            DisclosureGroup("Advanced animations") {
+                effectPicker("Card entrance", selection: $entrance, effects: [.fade, .rise])
+                    .accessibilityIdentifier("room-share-motion-entrance")
+                effectPicker("Avatar motion", selection: $avatarEffect, effects: [.float, .pulse])
+                    .accessibilityIdentifier("room-share-motion-avatar")
+                effectPicker("Start button", selection: $cue, effects: [.glow])
+                    .accessibilityIdentifier("room-share-motion-cue")
+            }
+            .accessibilityIdentifier("room-share-advanced")
+            .listRowBackground(RoomTheme.surface)
+        }
+        .disabled(generating)
+    }
+
+    private func effectPicker(_ title: LocalizedStringKey, selection: Binding<RoomShareEffect?>,
+                              effects: [RoomShareEffect]) -> some View {
+        Picker(title, selection: selection) {
+            Text("Off").tag(nil as RoomShareEffect?)
+            ForEach(effects) { effect in
+                Text(effect.label).tag(Optional(effect))
+            }
+        }
+    }
+
+    private var guidePreview: some View {
+        Section {
+            DisclosureGroup("Recipient preview") {
+                VStack(alignment: .leading, spacing: 12) {
+                    RoomAgentCardIdentityView(name: trimmedName, description: trimmedDescription,
+                                              profile: nil, size: 52, avatar: store.agentAvatar(agent.id),
+                                              store: store, shareAvatarEffect: guide?.motion?.avatar)
+                        .frame(maxWidth: .infinity)
+                    if let guide { RoomShareGuideContent(guide: guide) }
+                    Label("Open conversation", systemImage: "bubble.left")
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .foregroundStyle(RoomTheme.accent)
+                        .modifier(RoomShareMotionEffect(value: guide?.motion?.cue))
+                }
+                .modifier(RoomShareMotionEffect(value: guide?.motion?.entrance))
+                .id(previewPlayback)
+                if guide?.motion != nil {
+                    Button("Replay animations") { previewPlayback += 1 }
+                        .accessibilityIdentifier("room-share-replay")
+                }
+            }
+            .accessibilityIdentifier("room-share-preview")
+            .listRowBackground(RoomTheme.surface)
+        }
     }
 
     private func receiptSection(_ share: RoomShare) -> some View {
@@ -2510,11 +2623,12 @@ struct RoomShareAgentView: View {
         let retryEarlier = retryingEarlierShare
         let duration = pendingDraft == nil && !retryEarlier ? (shareDuration.isEmpty ? nil : shareDuration) : pendingDraft?.duration
         let approval = pendingDraft?.requireApproval ?? (!retryEarlier && audience != .publicLink && requireApproval)
+        let onboarding = guide
         generating = true
         problem = nil
         Task {
             share = await store.shareAgent(agent, target: target, name: displayName, description: displayDescription,
-                shareDuration: duration, requireApproval: approval, retryEarlierShare: retryEarlier) {
+                shareDuration: duration, requireApproval: approval, onboarding: onboarding, retryEarlierShare: retryEarlier) {
                 problem = $0
             }
             generating = false

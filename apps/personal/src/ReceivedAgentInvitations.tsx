@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Bot } from "lucide-react";
+import { AgentShareGuideContent } from "./AgentShareOnboarding";
 import { Avatar } from "./ContactAvatar";
 import { sharedAgentPortrait } from "./SharedAgentProfile";
 import { api, RequestError } from "./api";
@@ -263,6 +264,7 @@ function AccountInvitations({ actorCode, revision, owner, onOpen, scope, reloadV
           {expiresAt !== undefined && <small>可对话至 <time dateTime={new Date(expiresAt).toISOString()}
             data-testid="received-agent-access-expiry">{expiryFormat.format(expiresAt)}</time></small>}</span>
       </div>
+      {status === "pending" && !shareExpired && <AgentShareGuideContent guide={agent.onboarding} />}
       {status === "pending" ? <div className="friends-actions">
         <button type="button" className="friends-button primary" disabled={Boolean(busy)} data-testid="received-agent-accept" aria-label={actionName(`接受 ${agent.name} 的 Agent 邀请`)} aria-describedby={describedBy}
           onClick={() => void respond(id, "accept")}>接受</button>
