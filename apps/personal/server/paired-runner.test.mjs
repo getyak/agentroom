@@ -409,6 +409,16 @@ test('extracted download discovers the local CLI and pairs, chats, and revokes a
   assert.equal(head.status, 200);
   assert.equal(Number(head.headers.get('content-length')), archive.length);
   assert.equal(await head.text(), '');
+  const currentArchive = await fetch(service.origin + '/downloads/pile-in-runner');
+  const currentChecksum = await fetch(service.origin + '/downloads/pile-in-runner-checksum');
+  assert.equal(currentArchive.headers.get('content-disposition'), 'attachment; filename="pile-in-runner.tar.gz"');
+  assert.equal(currentChecksum.headers.get('content-disposition'), 'attachment; filename="pile-in-runner.sha256"');
+  for (const response of [currentArchive, currentChecksum]) {
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('cache-control'), 'private, no-cache');
+  }
+  assert.deepEqual(Buffer.from(await currentArchive.arrayBuffer()), archive);
+  assert.equal(await currentChecksum.text(), `${etag.slice(1, -1)}  pile-in-runner.tar.gz\n`);
   const tarPath = join(home, 'agentroom-runner.tar.gz');
   await writeFile(tarPath, archive);
   execFileSync('tar', ['-xzf', tarPath, '-C', home]);
