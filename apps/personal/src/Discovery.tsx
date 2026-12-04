@@ -47,6 +47,7 @@ export function Discovery({ contacts, threads, query, onQuery, inputRef, onOpenC
   const [failure, setFailure] = useState({ code: "", message: "" });
   const [notice, setNotice] = useState("");
   const [token, setToken] = useState("");
+  const [invitationInput, setInvitationInput] = useState<string | null>(null);
   const [saved, setSaved] = useState<Connection[]>([]);
   const [linkMode, setLinkMode] = useState(false);
   const epoch = useRef(0);
@@ -89,7 +90,7 @@ export function Discovery({ contacts, threads, query, onQuery, inputRef, onOpenC
   const close = (focus = true) => {
     if (saving.current) return;
     epoch.current++;
-    setBusy(""); setTarget(null); setPreview(null); setFailure({ code: "", message: "" }); setToken("");
+    setBusy(""); setTarget(null); setPreview(null); setFailure({ code: "", message: "" }); setToken(""); setInvitationInput(null);
     setNotice(""); setSaved([]); setLinkMode(false); setSelectedAgents([]);
     confirmation.current = null; confirmedService.current = null; reviewedDevice.current = null;
     if (focus) inputRef.current?.focus();
@@ -103,14 +104,33 @@ export function Discovery({ contacts, threads, query, onQuery, inputRef, onOpenC
       setFailure({ code: "invalid_input", message: "请粘贴完整的设备邀请，或使用不含凭据和查询参数的服务地址。" });
       return true;
     }
-    setToken("");
+    setToken(""); setInvitationInput(null);
     void inspect(parsed);
     return true;
   };
   const changeQuery = (value: string) => {
+    if (invitationInput !== null || value.trimStart().startsWith("{")) {
+      if (invitationInput === null) close(false);
+      setInvitationInput(value || null);
+      setFailure({ code: "", message: "" });
+      return;
+    }
     if (containsConnectionSecret(value) && recognize(value)) return;
     if (showPreview) close(false);
     onQuery(value);
+  };
+  const submitInput = () => {
+    if (invitationInput === null) {
+      recognize(query);
+      return;
+    }
+    const parsed = parseDiscoveryInput(invitationInput);
+    if (parsed.kind !== "device") {
+      setFailure({ code: "invalid_invitation", message: "请输入或粘贴从来源设备复制的完整邀请。" });
+      return;
+    }
+    setInvitationInput(null);
+    void inspect(parsed);
   };
 
   const action = async (id: string, work: (current: ActionCurrent) => Promise<void>) => {
@@ -215,10 +235,11 @@ export function Discovery({ contacts, threads, query, onQuery, inputRef, onOpenC
     <div className="discovery-content">
       <header className="discovery-heading"><h1>发现</h1><button type="button" className="im-secondary" data-testid="discovery-add" disabled={saving.current}
         onClick={() => { setLinkMode(true); inputRef.current?.focus(); }}><Plus size={15} />连接</button></header>
-      <form onSubmit={event => { event.preventDefault(); recognize(query); }}>
+      <form onSubmit={event => { event.preventDefault(); submitInput(); }}>
         <label className="discovery-search"><Search size={18} aria-hidden="true" />
-          <input type="search" ref={inputRef} value={query} data-testid="discovery-search"
-            aria-label="搜索 Agent、技能或粘贴链接" placeholder={linkMode ? "粘贴服务地址或设备邀请" : "搜 Agent 或能力，也可以粘贴链接"}
+          <input type={invitationInput === null ? "search" : "password"} ref={inputRef} value={invitationInput ?? query} data-testid="discovery-search"
+            aria-label={invitationInput === null ? "搜索 Agent、技能或粘贴链接" : "输入设备邀请"}
+            placeholder={linkMode ? "粘贴服务地址或设备邀请" : "搜 Agent 或能力，也可以粘贴链接"}
             disabled={saving.current} maxLength={2048} autoComplete="off" spellCheck={false}
             onChange={event => changeQuery(event.currentTarget.value)}
             onPaste={event => {
@@ -230,7 +251,7 @@ export function Discovery({ contacts, threads, query, onQuery, inputRef, onOpenC
               if (recognize(dropped)) event.preventDefault();
             }}
             onKeyDown={event => {
-              if (event.key === "Escape" && showPreview && !event.nativeEvent.isComposing) {
+              if (event.key === "Escape" && (showPreview || invitationInput !== null) && !event.nativeEvent.isComposing) {
                 event.preventDefault(); close();
               }
             }} />

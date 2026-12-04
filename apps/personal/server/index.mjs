@@ -12,7 +12,7 @@ import { bindChatAttachments, chatAttachmentLimit, draftChatAttachment, readChat
 import { PersonalWorker, codexAvailable, validatedPlannedAction } from './runtime.mjs';
 import { discoverMCP, initializeMCP, inspectMCPEndpoint, readMCPCatalog } from './mcp-sdk.mjs';
 import { ChatTools } from './chat-tools.mjs';
-import { MCPAccess } from './mcp-access.mjs';
+import { MCPAccess, quickMCPBinding } from './mcp-access.mjs';
 import { NangoConnections } from './nango.mjs';
 import { validateBearerToken } from './vault.mjs';
 import { discoverLocalAgents, readLocalCodexUsage } from './local-agents.mjs';
@@ -1074,7 +1074,8 @@ export async function createPersonalServer(options = {}) {
         const { protocolBinding, protocolVersion, tenant } = info.a2aTransport || {};
         const routing = protocolBinding && { protocolBinding, protocolVersion, ...(tenant && { tenant }) };
         return json(response, 200, { type, name, url: endpoint, ...(description && { description }), skills, requiresAuth, paymentDeclared, previewKey,
-          ...(routing && { routing }), ...(existing && { connectionId: existing.id }) });
+          ...(routing && { routing }), ...(existing && { connectionId: existing.id,
+            ...(type === 'mcp' && { quickBinding: quickMCPBinding(existing) }) }) });
       }
       if (method === 'POST' && path === '/api/integrations/connect') {
         const body = await readJSON(request);
@@ -1103,6 +1104,7 @@ export async function createPersonalServer(options = {}) {
             const credentials = token ? { token } : {};
             connection = info.type === 'a2a' ? await saveDiscoveredAgent(info, url, credentials)
               : await saveConnection({ name: info.name, type: 'mcp', url: info.url, ...credentials }, { checkedAt: now(), mcpSession: info.session });
+            if (info.type === 'mcp') connection = { ...connection, quickBinding: quickMCPBinding(store.require('connection', connection.id)) };
           } else if (body.presetId) {
             if (body.url || body.token) invalid('预设连接不接受另外的地址或凭据');
             const preset = presetConnection(body.presetId, presets);

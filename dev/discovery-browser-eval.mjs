@@ -361,6 +361,23 @@ try {
   assert.equal(app.store.require('thread', localChatId).runs.length, 0);
   check('one paste previews MCP and one confirmation limits access to the current chat while preserving the draft');
 
+  step = 'reject quick authorization after the reviewed MCP endpoint changes';
+  await page.goto(`${origin}/?thread=${otherChat.id}`);
+  await page.getByTestId('im-open-quick-chat-tools').click();
+  await paste(tools.getByTestId('im-quick-chat-tool-address'), `${providerOrigin}/mcp`);
+  await expect(tools.getByTestId('im-quick-chat-tool-preview-result')).toContainText(toolName);
+  const originalTool = app.store.require('connection', mcp.id);
+  app.store.put('connection', { ...originalTool, url: `${providerOrigin}/mcp-replaced`,
+    credentialVersion: (originalTool.credentialVersion || 0) + 1 });
+  try {
+    await toolConfirm.click();
+    await expect(tools.getByTestId('im-quick-chat-tool-error')).toBeVisible();
+    assert.deepEqual(app.store.require('mcp_access', mcp.id).threadIds, [localChatId]);
+  } finally {
+    app.store.put('connection', originalTool);
+  }
+  check('authorizing an already discovered tool rejects an endpoint or credential change after preview');
+
   step = 'check the narrow dark discovery layout';
   page = await workspacePage({ viewport: { width: 390, height: 844 }, colorScheme: 'dark', hasTouch: true });
   const narrowSearch = await openDiscovery(page);
@@ -383,7 +400,11 @@ try {
 
   step = 'confirm a synthetic device invitation';
   const beforeNodeConnect = connectionIds();
-  await narrowSearch.fill(JSON.stringify({ url: providerOrigin, token: nodeToken }));
+  await narrowSearch.fill('');
+  await narrowSearch.pressSequentially(JSON.stringify({ url: providerOrigin, token: nodeToken }));
+  await expect(narrowSearch).toHaveAttribute('type', 'password');
+  assert.deepEqual(connectionIds(), beforeNodeConnect);
+  await narrowSearch.press('Enter');
   await expect(narrowPreview).toContainText(nodeName);
   await expect(narrowPreview).toContainText(nodeAgentName);
   await expect(narrowPreview).not.toContainText(nodeToken);

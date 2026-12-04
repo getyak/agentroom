@@ -108,7 +108,7 @@ test('quick chat attachment preserves other scopes, catalog fingerprints, and pe
   const sharedVersion = f.access.allowed('trip', 'shared-chat', 'planner').scopeVersion;
   const otherVersion = f.access.allowed('trip', 'other-chat', 'writer').scopeVersion;
 
-  const input = { version: initial.version, contactIds: ['writer'], clientId: 'attach-writer' };
+  const input = { version: initial.version, contactIds: ['writer'], clientId: 'attach-writer', quickBinding: f.access.read().connections[0].quickBinding };
   const saved = f.access.attachThread('trip', 'new-chat', input);
   assert.equal(saved.version, initial.version + 1);
   assert.deepEqual(saved.contactIds, initial.contactIds);
@@ -136,18 +136,19 @@ test('quick chat attachment preserves other scopes, catalog fingerprints, and pe
 
 test('quick chat attachment enables fresh connections without restoring other disabled permissions', async t => {
   const f = await fixture(t);
+  const { quickBinding } = f.access.read().connections[0];
   f.store.put('thread', { ...f.store.require('thread', 'chat'), id: 'other-chat' });
   for (const policy of [
     { threadIds: ['other-chat'], federatedContactIds: [] },
     { threadIds: [], federatedContactIds: ['planner'] },
   ]) {
     const disabled = f.enable({ enabled: false, ...policy });
-    assert.throws(() => f.access.attachThread('trip', 'chat', { version: disabled.version, contactIds: ['planner'] }), { code: 'mcp_chat_enable_has_other_scopes' });
+    assert.throws(() => f.access.attachThread('trip', 'chat', { version: disabled.version, contactIds: ['planner'], quickBinding }), { code: 'mcp_chat_enable_has_other_scopes' });
     assert.equal(f.access.allowed('trip', 'other-chat', 'planner'), null);
     assert.equal(f.access.federatedPolicy('trip', 'planner'), null);
   }
   f.store.delete('mcp_access', 'trip');
-  const saved = f.access.attachThread('trip', 'chat', { version: 0, contactIds: ['writer'] });
+  const saved = f.access.attachThread('trip', 'chat', { version: 0, contactIds: ['writer'], quickBinding });
   assert.equal(saved.enabled, true);
   assert.deepEqual(saved.contactIds, []);
   assert.deepEqual(saved.threadIds, ['chat']);
@@ -155,17 +156,34 @@ test('quick chat attachment enables fresh connections without restoring other di
   assert.equal(f.access.allowed('trip', 'other-chat', 'writer'), null);
 });
 
+test('quick chat attachment rejects a replaced MCP connection despite an unchanged policy version', async t => {
+  const f = await fixture(t);
+  const original = f.store.require('connection', 'trip');
+  const reviewed = f.access.read().connections.find(item => item.id === 'trip');
+  const input = { version: 0, contactIds: ['writer'], quickBinding: reviewed.quickBinding };
+  for (const replacement of [
+    { ...original, url: 'http://localhost/replacement' },
+    { ...original, credentialVersion: (original.credentialVersion || 0) + 1 },
+  ]) {
+    f.store.put('connection', replacement);
+    assert.throws(() => f.access.attachThread('trip', 'chat', input), { code: 'mcp_connection_changed' });
+    assert.equal(f.store.get('mcp_access', 'trip'), null);
+  }
+  f.store.put('connection', original);
+  assert.equal(f.access.attachThread('trip', 'chat', input).enabled, true);
+});
+
 test('quick chat attachment requires selected local Agent members in a supported private chat', async t => {
   const f = await fixture(t);
-  const input = { version: 0, contactIds: ['writer'] };
+  const input = { version: 0, contactIds: ['writer'], quickBinding: f.access.read().connections[0].quickBinding };
   f.store.updateThread('chat', thread => { thread.memberIds = thread.memberIds.filter(id => id !== 'writer'); });
   assert.throws(() => f.access.attachThread('trip', 'chat', input), { code: 'invalid_mcp_access' });
-  assert.throws(() => f.access.attachThread('trip', 'chat', { version: 0, contactIds: [] }), { code: 'invalid_mcp_access' });
+  assert.throws(() => f.access.attachThread('trip', 'chat', { ...input, contactIds: [] }), { code: 'invalid_mcp_access' });
   f.store.put('thread', { ...f.store.require('thread', 'chat'), id: 'shared-chat', sharedAgent: {} });
-  assert.throws(() => f.access.attachThread('trip', 'shared-chat', { version: 0, contactIds: ['planner'] }), { code: 'invalid_mcp_access' });
+  assert.throws(() => f.access.attachThread('trip', 'shared-chat', { ...input, contactIds: ['planner'] }), { code: 'invalid_mcp_access' });
   f.store.put('play_room', { id: 'public', threadId: 'chat', state: 'published' });
   assert.equal(f.access.read().threads.find(thread => thread.id === 'chat').quickAttach, false);
-  assert.throws(() => f.access.attachThread('trip', 'chat', { version: 0, contactIds: ['planner'] }), { code: 'invalid_mcp_access' });
+  assert.throws(() => f.access.attachThread('trip', 'chat', { ...input, contactIds: ['planner'] }), { code: 'invalid_mcp_access' });
 });
 
 test('per-Agent edits change only its assignment and can revoke the final allowed Agent', async t => {

@@ -22,10 +22,10 @@ A completed reply in a verified direct Matrix Agent conversation can be saved fr
 
 | Route | Owner input / result |
 | --- | --- |
-| `GET /api/mcp/access` | `{connections:[{id,name,access}],contacts:[{id,name,localAgentId}],threads:[{id,title,kind,memberIds,quickAttach}]}`; no conversation bodies, endpoints or credentials in this catalog |
+| `GET /api/mcp/access` | `{connections:[{id,name,quickAddress,quickBinding,access}],contacts:[{id,name,localAgentId}],threads:[{id,title,kind,memberIds,quickAttach}]}`. Quick attach displays the same service path without a query string. The opaque binding represents the current connection identity. No conversation bodies or credentials are included. |
 | `POST /api/mcp/access/:connectionId` | `{version,enabled,contactIds,threadIds,threadContactIds?,toolNames,clientId?}` → versioned access setting; new connections start disabled |
 | `POST /api/mcp/access/:connectionId/agent/:contactId` | `{version,action,clientId?}` → versioned access setting. `default-allow` and `default-deny` change the selected Agent's default assignment. `revoke` also removes its conversation-specific assignments. |
-| `POST /api/mcp/access/:connectionId/thread/:threadId` | `{version,contactIds,clientId?}` → versioned access setting. Adds an explicit scope for the selected local Agents in the private conversation and preserves approvals in other chats. Existing active scopes are edited through the full settings endpoint. If enabling the connection would also restore access in other chats or Matrix, returns 409. Each tool call still requires its own approval. |
+| `POST /api/mcp/access/:connectionId/thread/:threadId` | `{version,contactIds,quickBinding,clientId?}` → versioned access setting. The binding must still match the reviewed connection. Adds an explicit scope for the selected local Agents in the private conversation and preserves approvals in other chats. If enabling the connection would also restore access in other chats or Matrix, returns 409. Each tool call still requires its own approval. |
 | `POST /api/integrations/nango` | `{baseUrl?,apiKey,integrationId,connectionId,toolNames?,clientId?}` → public MCP connection with `nango:{integrationId,expiresAt}` |
 | `GET /api/integrations/nango/recovery` | Sanitized interrupted-session, revocation and local credential-cleanup status; no credentials |
 | `POST /api/integrations/nango/recovery/:id/retire` | `{clientId?}` → retire a locally owned recovery record after checking Nango; no remote request; active operations cannot be retired |

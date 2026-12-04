@@ -7,6 +7,13 @@ const local = contact => contact?.kind === 'agent' && !contact.externalGuest && 
 const federated = contact => local(contact) && !contact.systemRole && contact.added !== false && ['codex', 'pi'].includes(contact.binding.localAgentId);
 const chatKind = thread => ['group', 'direct'].includes(thread?.kind);
 const openPlayRoom = room => room.state === 'published' && !room.closedAt;
+export const quickMCPBinding = connection => digest(canonical(connectionIdentity(connection)));
+function quickMCPAddress(connection) {
+  try {
+    const url = new URL(connection.url);
+    return url.origin + url.pathname;
+  } catch { return ''; }
+}
 const privateChat = thread => chatKind(thread) && !thread.purpose && !thread.sharedAgent &&
   !thread.federatedAgentScope && thread.memberIds?.includes('self');
 const publicPolicy = ({ globalScopeVersion, agentScopeVersions, federatedScopeVersion, threadScopeVersions, ...access }) => access;
@@ -37,7 +44,7 @@ export class MCPAccess {
   read() {
     const publicThreads = new Set(this.store.list('play_room').filter(openPlayRoom).map(room => room.threadId));
     return { connections: this.store.list('connection').filter(item => item.type === 'mcp').map(connection => ({ id: connection.id, name: connection.name,
-      access: publicPolicy(this.policy(connection.id)) })),
+      quickAddress: quickMCPAddress(connection), quickBinding: quickMCPBinding(connection), access: publicPolicy(this.policy(connection.id)) })),
       contacts: this.store.list('contact').filter(local).map(({ id, name, binding }) => ({ id, name, localAgentId: binding.localAgentId })),
       threads: this.store.list('thread').filter(chatKind).map(thread => ({
         id: thread.id, title: thread.title, kind: thread.kind, memberIds: thread.memberIds,
@@ -117,13 +124,16 @@ export class MCPAccess {
     return publicPolicy(result);
   }
   attachThread(connectionId, threadId, input) {
-    if (!input || Object.keys(input).some(key => !['version', 'contactIds', 'clientId'].includes(key)) ||
-        !Number.isSafeInteger(input.version) || input.version < 0) {
+    if (!input || Object.keys(input).some(key => !['version', 'contactIds', 'quickBinding', 'clientId'].includes(key)) ||
+        !Number.isSafeInteger(input.version) || input.version < 0 || typeof input.quickBinding !== 'string' ||
+        !/^[0-9a-f]{64}$/.test(input.quickBinding)) {
       fail('invalid_mcp_access', '请选择本聊天的工具范围和版本', 400);
     }
     const contactIds = strings(input.contactIds, 200);
     const attach = () => {
-      if (this.store.require('connection', connectionId).type !== 'mcp') fail('invalid_mcp_access', '只有 MCP 连接可以用于聊天', 400);
+      const connection = this.store.require('connection', connectionId);
+      if (connection.type !== 'mcp') fail('invalid_mcp_access', '只有 MCP 连接可以用于聊天', 400);
+      if (quickMCPBinding(connection) !== input.quickBinding) fail('mcp_connection_changed', '工具地址或凭据已更新，请重新核对后再保存');
       const policy = this.policy(connectionId);
       if (policy.version !== input.version) fail('version_conflict', '工具范围已更新，请刷新后再保存');
       const thread = this.store.get('thread', threadId);

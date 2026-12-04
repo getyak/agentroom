@@ -14,6 +14,7 @@ type Preview = {
   name: string;
   skills: { name: string }[];
   connectionId?: string;
+  quickBinding?: string;
   paymentDeclared?: boolean;
   previewKey: string;
 };
@@ -40,6 +41,7 @@ function ChatToolRow({ connection, agents, threadId, busy, saving, onAttach }: {
       <span className="integration-symbol" aria-hidden="true"><Plug size={17} /></span>
       <div className="integration-copy">
         <strong>{name}</strong>
+        {!!connection.quickAddress && <small className="field-help">{connection.quickAddress}</small>}
         {activeNames ? <p>{activeNames}</p> : locked ? <p>连接已关闭且设有其他访问范围，请在设置中管理。</p> : agents.length === 1 && <p>{agents[0]?.name}</p>}
       </div>
       {active.length > 0
@@ -110,7 +112,8 @@ export function QuickChatTools({ threadId, onClose, onSaved }: {
       if (!mounted.current) return;
       setError(describeError(cause));
       if (cause instanceof RequestError && cause.code === "integration_preview_changed") setPreview(null);
-      if (cause instanceof RequestError && ["version_conflict", "mcp_chat_already_enabled"].includes(cause.code)) {
+      if (cause instanceof RequestError && ["version_conflict", "mcp_chat_already_enabled", "mcp_connection_changed"].includes(cause.code)) {
+        if (cause.code === "mcp_connection_changed") setPreview(null);
         await reload().catch(() => { if (mounted.current) setError("工具范围已有更新。请刷新后再试。"); });
       }
     } finally {
@@ -133,13 +136,15 @@ export function QuickChatTools({ threadId, onClose, onSaved }: {
     const input = parseDiscoveryInput(address);
     if (input.kind !== "url" || preview?.type !== "mcp" || !requestedAgents.length) return;
     let connectionId = preview.connectionId;
+    let reviewedBinding = preview.quickBinding;
     if (!connectionId) {
-      const saved = await api<Connection>("/integrations/connect", {
+      const saved = await api<Connection & { quickBinding: string }>("/integrations/connect", {
         url: input.url, ...(token ? { token } : {}), previewKey: preview.previewKey, clientId: connectClientId.current,
       });
       connectionId = saved.id;
+      reviewedBinding = saved.quickBinding;
       if (!mounted.current) return;
-      setPreview({ ...preview, connectionId });
+      setPreview({ ...preview, connectionId, quickBinding: reviewedBinding });
       setToken("");
       setNotice(`${saved.name} 已连接，正在保存聊天范围…`);
       onSaved?.();
@@ -149,11 +154,14 @@ export function QuickChatTools({ threadId, onClose, onSaved }: {
     setCatalog(latest);
     const connection = latest.connections.find(item => item.id === connectionId);
     if (!connection) throw new Error("工具连接已变化。请刷新后再试。");
+    if (!reviewedBinding || connection.quickBinding !== reviewedBinding) {
+      throw new RequestError("工具地址或凭据已更新，请重新核对后再保存", "mcp_connection_changed", 409);
+    }
     setRecent(connection.id);
     const { access } = connection;
     const allowed = access.threadContactIds?.[threadId] ?? access.contactIds;
     if (!access.enabled || !access.threadIds.includes(threadId) || !requestedAgents.every(id => allowed.includes(id))) {
-      await attach(connection, requestedAgents);
+      await attach(connection, requestedAgents, reviewedBinding);
     } else setNotice(`${connection.name} 已用于当前聊天。`);
     if (!mounted.current) return;
     setAddress("");
@@ -161,8 +169,8 @@ export function QuickChatTools({ threadId, onClose, onSaved }: {
     setPreview(null);
   }
 
-  async function attach(connection: AccessConnection, contactIds: string[]) {
-    const input = { version: connection.access.version, contactIds };
+  async function attach(connection: AccessConnection, contactIds: string[], reviewedBinding = connection.quickBinding) {
+    const input = { version: connection.access.version, contactIds, quickBinding: reviewedBinding };
     const signature = JSON.stringify([connection.id, threadId, input]);
     if (pendingAttach.current?.signature !== signature) pendingAttach.current = { signature, clientId: key() };
     const access = await api<Access>(`/mcp/access/${encodeURIComponent(connection.id)}/thread/${encodeURIComponent(threadId)}`, {
