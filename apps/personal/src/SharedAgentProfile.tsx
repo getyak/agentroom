@@ -27,15 +27,15 @@ export function ownedAgentCardPortrait(contact: Contact): AvatarContact {
   return card ? { ...contact, color: card.color, icon: card.icon, avatarAgent: card.harness, avatar: card.avatar } : contact;
 }
 
-export function AgentCardIdentity({ contact, description, landing, children }: {
-  contact: AvatarContact; description?: string; landing?: boolean; children?: ReactNode;
+export function AgentCardIdentity({ contact, description, landing, preview = false, children }: {
+  contact: AvatarContact; description?: string; landing?: boolean; preview?: boolean; children?: ReactNode;
 }) {
   return <>
     <Avatar contact={contact} size="large" />
     <div className="im-agent-profile-copy">
       {landing ? <h1 dir="auto" data-testid="agent-share-name">{contact.name}</h1>
-        : <h3 dir="auto" data-testid="agent-card-name">{contact.name}</h3>}
-      {description && <p dir="auto" className="agent-share-description" data-testid="agent-share-description">{description}</p>}
+        : <h3 dir="auto" data-testid={preview ? "agent-card-preview-name" : "agent-card-name"}>{contact.name}</h3>}
+      {description && <p dir="auto" className="agent-share-description" data-testid={preview ? "agent-card-preview-description" : "agent-share-description"}>{description}</p>}
       {children}
     </div>
   </>;

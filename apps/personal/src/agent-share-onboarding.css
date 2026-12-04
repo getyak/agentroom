@@ -25,8 +25,10 @@
 @media (prefers-reduced-motion: no-preference) {
   [data-share-entrance="fade"] { animation: share-card-fade .34s ease-out both; }
   [data-share-entrance="rise"] { animation: share-card-rise .4s ease-out both; }
-  [data-share-avatar="float"] .agent-share-identity > .im-avatar { animation: share-card-float 1.75s .35s ease-in-out 2; }
-  [data-share-avatar="pulse"] .agent-share-identity > .im-avatar { animation: share-card-breathe 1.75s .35s ease-in-out 2; }
+  [data-share-avatar="float"] .agent-share-identity > .im-avatar,
+  .im-conversation-start[data-share-avatar="float"] > .im-avatar { animation: share-card-float 1.75s .35s ease-in-out 2; }
+  [data-share-avatar="pulse"] .agent-share-identity > .im-avatar,
+  .im-conversation-start[data-share-avatar="pulse"] > .im-avatar { animation: share-card-breathe 1.75s .35s ease-in-out 2; }
   [data-share-cue="glow"] .share-onboarding-cue { animation: share-card-glow .9s .45s ease-out 2; }
 }
 

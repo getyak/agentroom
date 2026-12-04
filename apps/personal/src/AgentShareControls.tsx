@@ -259,10 +259,11 @@ export function AgentShareControls({ contact, openConfiguration }: { contact: Co
           <textarea value={editedDescription ?? originalDescription} rows={2} maxLength={400}
             data-testid="im-agent-share-description" onChange={event => setEditedDescription(event.target.value)} />
         </label>
+        {description.length > 400 && <p className="friends-error" role="alert">用途说明最多 400 字。</p>}
         <p className="friends-muted">{audience === "public" ? "持链接者可见用途说明、欢迎语和开场问题。"
           : "持链接者可见用途说明。只有受邀者能看到欢迎语和开场问题。"}</p>
         <AgentShareGuideEditor guide={guide} onChange={setGuide} invalid={repeatedStarters}
-          preview={<AgentCardIdentity contact={ownedAgentCardPortrait(contact)} description={description} />} />
+          preview={<AgentCardIdentity contact={ownedAgentCardPortrait(contact)} description={description} preview />} />
       </fieldset>}
       {nameTooLong && <p className="friends-muted">请更新好友服务，以使用这个 Agent 的完整名称。</p>}
       <button type="submit" className="im-primary" disabled={busy || linksPending || !name || nameTooLong || repeatedStarters || description.length > 400 || audience === "friend" && !friend || audience === "email" && !email.trim()} data-testid="im-agent-sharing-create"><Link2 size={15} aria-hidden="true" />创建分享链接</button>

@@ -409,12 +409,13 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
             }}>移除待发送消息</button>
           </>}
         </ChatBubble>}
-        {!outgoing && !view.messages.length && <div className="im-conversation-start">
+        {!outgoing && !view.messages.length && <div className="im-conversation-start"
+          {...shareMotionAttributes(locked || view.shareExpired ? undefined : card.onboarding?.motion)}>
           {avatar}<h2 data-testid="agent-share-empty-title">{view.shareExpired ? "暂无历史消息" : <>和 {card.name} 聊聊</>}</h2>
           {!view.shareExpired && card.description && <p data-testid="agent-share-description">{card.description}</p>}
           {!view.shareExpired && !locked && <AgentShareGuideContent guide={card.onboarding}
-            disabled={busy || view.busy || Boolean(draft.trim())} onPick={text => {
-              if (action.current || pending.current || draft.trim()) return;
+            disabled={busy || view.busy || draft.length > 0} onPick={text => {
+              if (action.current || pending.current || draft.length > 0) return;
               editDraft(text);
               composerInput.current?.focus();
             }} />}

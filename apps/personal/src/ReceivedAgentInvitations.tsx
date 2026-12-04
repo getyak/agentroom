@@ -249,7 +249,8 @@ function AccountInvitations({ actorCode, revision, owner, onOpen, scope, reloadV
     const actionLabel = action === "chat" ? "打开对话" : "查看访问权限";
     const actionTestId = action === "chat" ? "received-agent-open" : "received-agent-access";
     return <div className="friends-row received-agent-row" key={id}
-      data-testid="received-agent-row" data-invitation-id={id} data-status={status}>
+      data-testid="received-agent-row" data-invitation-id={id} data-status={status}
+      data-share-cue={action === "chat" && !shareExpired ? agent.onboarding?.motion?.cue : undefined}>
       <div className="received-agent-identity">
         {!headingAgent && <ReceivedAgentPortrait agent={agent} />}
         <span id={contextId}>
@@ -270,9 +271,9 @@ function AccountInvitations({ actorCode, revision, owner, onOpen, scope, reloadV
           onClick={() => void respond(id, "accept")}>接受</button>
         <button type="button" className="friends-text" disabled={Boolean(busy)} data-testid="received-agent-decline" aria-label={actionName(`拒绝 ${agent.name} 的 Agent 邀请`)} aria-describedby={describedBy}
           onClick={() => void respond(id, "decline")}>拒绝</button>
-      </div> : sameOriginLink ? <a className="friends-button" href={sameOriginLink} data-testid={actionTestId}
+      </div> : sameOriginLink ? <a className="friends-button share-onboarding-cue" href={sameOriginLink} data-testid={actionTestId}
         aria-label={numberLabel ? actionName(actionLabel) : undefined} aria-describedby={describedBy}>{actionLabel}</a>
-        : action && url && onOpen && <button type="button" className="friends-button" disabled={Boolean(busy)} data-testid={actionTestId}
+        : action && url && onOpen && <button type="button" className="friends-button share-onboarding-cue" disabled={Boolean(busy)} data-testid={actionTestId}
           aria-label={numberLabel ? actionName(actionLabel) : undefined} aria-describedby={describedBy}
           onClick={() => void run(id, async () => { await onOpen(url, invitation); })}>{actionLabel}</button>}
     </div>;

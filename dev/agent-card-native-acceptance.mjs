@@ -39,6 +39,8 @@ try {
   ownerToken = owner.sessionToken;
   const { card } = await action('card-create', { clientId: randomUUID(), localAgentId: 'agent_codex', name: 'Native test Agent',
     description: 'Synthetic native acceptance', audience: 'public',
+    onboarding: { welcome: 'Bring a note to try this Agent.', starters: ['Summarize a sample note.'],
+      motion: { entrance: 'rise', avatar: 'float', cue: 'glow' } },
     profile: { harness: 'codex', color: 'teal', icon: 'auto', model: { name: 'native-model', provider: 'openai' } } });
   await action('card-open', { token: card.token, nickname: 'Guest' }, true);
   await action('card-send', { token: card.token, clientId: randomUUID(), text: 'Hello from the Web' }, true);
@@ -65,6 +67,7 @@ try {
   await expect(cardWindow.getByTestId('agent-share-message-agent')).toContainText('Reply for the same conversation');
   await cardWindow.getByTestId('agent-share-profile-open').click();
   await expect(cardWindow.getByTestId('agent-shared-model')).toContainText('native-model');
+  await expect(cardWindow.getByTestId('agent-shared-profile').getByTestId('agent-share-welcome')).toHaveText('Bring a note to try this Agent.');
   await expect(cardWindow.getByTestId('agent-shared-profile').getByTestId('agent-share-description')).toHaveText('Synthetic native acceptance');
   await cardWindow.getByTestId('personal-modal-close').click();
   await expect(cardWindow.getByTestId('agent-share-open-mac')).toHaveCount(0);

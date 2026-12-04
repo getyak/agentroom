@@ -626,6 +626,7 @@ private struct RoomReceivedAgentRow: View {
             }
             .buttonStyle(.bordered)
             .accessibilityLabel(Text(actionLabel))
+            .modifier(RoomShareMotionEffect(value: mayChat && !invitation.isShareExpired(at: Date()) ? invitation.agent.onboarding?.motion?.cue : nil))
             .accessibilityIdentifier(mayChat ? "room-received-agent-open-\(invitation.id)" : "room-received-agent-access-\(invitation.id)")
         }
     }

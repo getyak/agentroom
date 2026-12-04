@@ -533,14 +533,9 @@ struct RoomChatView: View {
             if let context = historyContext { olderHistoryControl(context, loading: loadingOlder) }
             if rows.isEmpty && pending.isEmpty {
                 emptyChat
-                if let guide = store.sharedOnboarding(in: chat), guide.hasContent {
-                    RoomShareGuideContent(guide: guide, disabled: sending || draftActions.hasConflict || excerpt != nil || !draft.isEmpty) { question in
-                        guard isActiveChat, !sending, !draftActions.hasConflict, excerpt == nil, draft.isEmpty else { return }
-                        draft = question
-                        composerFocused = true
-                    }
-                    .padding(16)
-                    .background(RoomTheme.surface, in: .rect(cornerRadius: 16))
+                if let guide = store.sharedOnboarding(in: chat),
+                   guide.hasContent || guide.motion?.avatar != nil || guide.motion?.entrance != nil {
+                    sharedChatWelcome(guide)
                 }
             }
             ForEach(rows) { entry in
@@ -768,6 +763,24 @@ struct RoomChatView: View {
                 olderHistoryError = request.context
             }
         }
+    }
+
+    private func sharedChatWelcome(_ guide: RoomShareOnboarding) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            RoomAvatar(name: chat.title, kind: .agent, size: 42, content: store.avatar(for: chat), store: store)
+                .modifier(RoomShareMotionEffect(value: guide.motion?.avatar))
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if guide.hasContent {
+                RoomShareGuideContent(guide: guide, disabled: sending || draftActions.hasConflict || excerpt != nil || !draft.isEmpty) { question in
+                    guard isActiveChat, !sending, !draftActions.hasConflict, excerpt == nil, draft.isEmpty else { return }
+                    draft = question
+                    composerFocused = true
+                }
+            }
+        }
+        .padding(16)
+        .background(RoomTheme.surface, in: .rect(cornerRadius: 16))
+        .modifier(RoomShareMotionEffect(value: guide.motion?.entrance))
     }
 
     @ViewBuilder
