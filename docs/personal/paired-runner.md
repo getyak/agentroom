@@ -9,8 +9,8 @@
    在运行设备上使用「下载运行器」或复制网页命令，下载并解压：
 
    ```sh
-   curl -fSLo agentroom-runner.tar.gz 'https://friends.example.org/downloads/agentroom-runner.tar.gz'
-   tar -xzf agentroom-runner.tar.gz
+   curl -fSLo pile-in-runner.tar.gz 'https://friends.example.org/downloads/pile-in-runner'
+   tar -xzf pile-in-runner.tar.gz
    cd agentroom-runner
    node runner.mjs doctor
    ```
@@ -51,7 +51,7 @@
 
 程序回归位于 `apps/personal/server/paired-runner.test.mjs`。浏览器选择器见[客户端合约](../clients.md#agent-名片与运行器)。
 
-下载页提供同源 `/downloads/agentroom-runner.sha256`。在保存两个文件后，用 Linux 或 WSL 的 `sha256sum -c agentroom-runner.sha256`，或 Mac 的 `shasum -a 256 -c agentroom-runner.sha256` 核对压缩包。解压目录中的 `VERSION` 记录协议和源码摘要。升级时先停止自己启动的旧进程，验证并解压新包到独立目录，用新包运行 `doctor`，再用原有状态目录启动。若助手身份和配置仍匹配，配对继续有效。
+下载页提供同源 `/downloads/pile-in-runner-checksum`。在保存两个文件后，用 Linux 或 WSL 的 `sha256sum -c pile-in-runner.sha256`，或 Mac 的 `shasum -a 256 -c pile-in-runner.sha256` 核对压缩包。解压目录中的 `VERSION` 记录协议和源码摘要。升级时先停止自己启动的旧进程，验证并解压新包到独立目录，用新包运行 `doctor`，再用原有状态目录启动。若助手身份和配置仍匹配，配对继续有效。
 
 
 ## 注册设计

@@ -47,8 +47,14 @@ const directImageFields = {
 };
 const webAgentPath = '/api/web-agents';
 const runnerAPI = '/api/agent-runner';
-const runnerDownload = '/downloads/agentroom-runner.tar.gz';
-const runnerChecksum = '/downloads/agentroom-runner.sha256';
+// Keep the original routes for callers that already saved them. Extensionless
+// current URLs keep either member of the archive/checksum pair out of CDN file caching.
+const runnerDownloads = new Map([
+  ['/downloads/pile-in-runner', { archiveName: 'pile-in-runner.tar.gz', checksum: false }],
+  ['/downloads/pile-in-runner-checksum', { archiveName: 'pile-in-runner.tar.gz', checksum: true }],
+  ['/downloads/agentroom-runner.tar.gz', { archiveName: 'agentroom-runner.tar.gz', checksum: false }],
+  ['/downloads/agentroom-runner.sha256', { archiveName: 'agentroom-runner.tar.gz', checksum: true }],
+]);
 const DAY = 86_400_000;
 const profilePresenceTTL = 45_000;
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
@@ -1456,20 +1462,21 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
         ] }] } });
       }
       if (request.method === 'GET' && staticDir && staticFile(response, staticDir, url.pathname)) return;
-      if ([runnerDownload, runnerChecksum].includes(url.pathname) && !url.search && ['GET', 'HEAD'].includes(request.method)) {
+      const runnerDownload = runnerDownloads.get(url.pathname);
+      if (runnerDownload && !url.search && ['GET', 'HEAD'].includes(request.method)) {
         const { pairedRunnerArchive } = await import('./paired-runner-distribution.mjs');
         const archive = await pairedRunnerArchive();
         if (response.destroyed) return;
-        const checksum = url.pathname === runnerChecksum;
-        const body = checksum ? Buffer.from(archive.etag.slice(1, -1) + '  agentroom-runner.tar.gz\n') : archive.body;
+        const { archiveName, checksum } = runnerDownload;
+        const body = checksum ? Buffer.from(`${archive.etag.slice(1, -1)}  ${archiveName}\n`) : archive.body;
         const etag = checksum ? `"sha256-${archive.etag.slice(1, -1)}"` : archive.etag;
-        const headers = { ...secureHeaders, 'Cache-Control': 'public, max-age=3600', ETag: etag };
+        const headers = { ...secureHeaders, 'Cache-Control': 'private, no-cache', ETag: etag };
         if (request.headers['if-none-match'] === etag) {
           response.writeHead(304, headers).end();
           return;
         }
         response.writeHead(200, { ...headers, 'Content-Type': checksum ? 'text/plain; charset=utf-8' : 'application/gzip',
-          'Content-Disposition': checksum ? 'attachment; filename="agentroom-runner.sha256"' : 'attachment; filename="agentroom-runner.tar.gz"',
+          'Content-Disposition': `attachment; filename="${checksum ? archiveName.replace(/\.tar\.gz$/, '.sha256') : archiveName}"`,
           'Content-Length': body.length });
         response.end(request.method === 'HEAD' ? undefined : body);
         return;

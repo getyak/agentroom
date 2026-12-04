@@ -88,8 +88,8 @@ try {
   await panel.getByTestId('runner-pair-start').click();
   await expect(panel.getByTestId('runner-pair-code')).toBeVisible();
   await expect(panel.getByTestId('runner-pair-command')).toHaveValue(/runner\.mjs pair .* --harness codex$/);
-  await expect(panel.getByTestId('runner-install-command')).toHaveValue(/\/downloads\/agentroom-runner\.tar\.gz/);
-  await expect(panel.getByTestId('runner-download')).toHaveAttribute('href', '/downloads/agentroom-runner.tar.gz');
+  await expect(panel.getByTestId('runner-install-command')).toHaveValue(/\/downloads\/pile-in-runner/);
+  await expect(panel.getByTestId('runner-download')).toHaveAttribute('href', '/downloads/pile-in-runner');
   const code = await panel.getByTestId('runner-pair-code').inputValue();
   const pair = await createPairedRunnerClient(service.origin).act('pair', { code, name: '书房运行器', harness: 'codex', platform: 'linux' });
   const workerClient = createPairedRunnerClient(service.origin, pair.token);
