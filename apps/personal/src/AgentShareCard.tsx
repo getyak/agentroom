@@ -419,7 +419,7 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
       <button type="button" className="friends-button" disabled={busy} data-testid="agent-share-switch-account" onClick={switchAccount}>切换账号</button>
     </div> : <>
       <p className="friends-muted">使用收到邀请的邮箱登录后，即可开始对话。</p>
-      <FriendsSignIn available={preview.authAvailable} providers={preview.authProviders} ownerName="" onSignedIn={afterSignIn} />
+      <FriendsSignIn available={preview.authAvailable} providers={preview.authProviders} onSignedIn={afterSignIn} />
     </>}
 
     {!appWindow && <footer className="agent-share-footer">{desktopActions}</footer>}

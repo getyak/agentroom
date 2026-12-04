@@ -18,11 +18,10 @@ export function focusFriendsInput(input: HTMLInputElement | null) {
   queueMicrotask(() => { if (input.isConnected) input.focus({ preventScroll: true }); });
 }
 
-export function FriendsSignIn<T>({ available, providers, origin, ownerName, focusOnMount, onSignedIn }: {
+export function FriendsSignIn<T>({ available, providers, origin, focusOnMount, onSignedIn }: {
   available: boolean;
   providers?: FriendsProvider[];
   origin?: string;
-  ownerName: string;
   focusOnMount?: boolean;
   onSignedIn: (state: T) => void;
 }) {
@@ -39,7 +38,7 @@ export function FriendsSignIn<T>({ available, providers, origin, ownerName, focu
   useEffect(() => () => flow.current?.abort(), []);
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
-  const [name, setName] = useState(ownerName);
+  const [name, setName] = useState("");
   const [challenge, setChallenge] = useState<Challenge>();
   const [retryAt, setRetryAt] = useState(0);
   const [now, setNow] = useState(Date.now);
@@ -205,7 +204,7 @@ export function FriendsSignIn<T>({ available, providers, origin, ownerName, focu
       <label className="friends-field">邮箱验证码<input key="code" ref={focusFriendsInput} required inputMode="numeric" autoComplete="one-time-code"
         pattern="[0-9]{6}" maxLength={6} value={code} readOnly={busy}
         onChange={event => setCode(event.target.value.replace(/\D/g, ""))} data-testid="friends-account-code" /></label>
-      <label className="friends-field">名片昵称（首次登录选填）<input value={name} maxLength={64} autoComplete="nickname" readOnly={busy}
+      <label className="friends-field">名片昵称（首次登录选填）<input value={name} maxLength={64} autoComplete="nickname" placeholder="AgentRoom 用户" readOnly={busy}
         onChange={event => setName(event.target.value)} data-testid="friends-account-name" /></label>
       {linkConflict ? <button type="button" className="friends-button primary friends-sign-in-submit" disabled={busy || code.length !== 6}
         onClick={() => void verify(true)} data-testid="friends-account-use-existing">登录已绑定账号，保留旧名片</button> :
