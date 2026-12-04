@@ -77,6 +77,7 @@ final class RoomMatrixTransport {
     private(set) var account: RoomMatrixAccount?
     private(set) var rooms: [RoomMatrixRoom] = []
     private(set) var messages: [String: [RoomMatrixMessage]] = [:]
+    private var composers: [String: RoomMatrixComposerState] = [:]
     private(set) var isBusy = false
     private(set) var hasSavedAccount = false
     private(set) var isLoadingEarlier = false
@@ -367,6 +368,16 @@ final class RoomMatrixTransport {
             report("Couldn’t open that encrypted room.", epoch: currentEpoch, selection: selection)
             return false
         }
+    }
+
+    func composer(in roomID: String, owner: RoomMatrixOwner) -> RoomMatrixComposerState {
+        guard self.owner == owner, account != nil else { return RoomMatrixComposerState() }
+        return composers[roomID] ?? RoomMatrixComposerState()
+    }
+
+    func setComposer(_ state: RoomMatrixComposerState, in roomID: String, owner: RoomMatrixOwner) {
+        guard self.owner == owner, account != nil else { return }
+        composers[roomID] = state
     }
 
     func closeMessages(roomId: String, owner: RoomMatrixOwner) {
@@ -871,6 +882,7 @@ final class RoomMatrixTransport {
         roomRefresh = nil
         needsRoomRefresh = false
         clearTimeline()
+        composers.removeAll()
         contactInspection = nil
         client = nil
         contactScopeExpiry?.cancel()

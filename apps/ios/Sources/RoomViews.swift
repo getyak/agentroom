@@ -52,10 +52,12 @@ struct RoomRootView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase != .active {
                 matrix.closeTextFilePreview()
-                agentExcerptDraft = nil
+                if agentExcerptDraft?.submission == nil { agentExcerptDraft = nil }
             }
         }
-        .onChange(of: agentExcerptDraft.map { isExcerptVisible($0.route) }) { _, current in
+        .onChange(of: agentExcerptDraft.map { draft in
+            store.isCurrentAgentExcerptRoute(draft.route) && (draft.submission != nil || isExcerptVisible(draft.route))
+        }) { _, current in
             if current == false { agentExcerptDraft = nil }
         }
         .task(id: agentExcerptDraft?.route.id) {
@@ -245,6 +247,10 @@ struct RoomRootView: View {
                                  tab == owner && path.wrappedValue.last == destination && isExcerptVisible(route)
                              },
                              clearExcerpt: clearExcerptDraft,
+                             excerptSubmission: Binding(
+                                get: { excerpt != nil && agentExcerptDraft?.route == excerpt ? agentExcerptDraft?.submission : nil },
+                                set: { if excerpt != nil && agentExcerptDraft?.route == excerpt { agentExcerptDraft?.submission = $0 } }
+                             ),
                              draftActions: drafts.actions(for: id, access: draftAccess, store: store),
                              draft: draftBinding(for: id, excerpt: excerpt))
                     .id(visit)

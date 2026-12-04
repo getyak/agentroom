@@ -11,7 +11,7 @@ type Attachment = { name: string; text: string };
 type AttachedFile = { name: string; bytes: number };
 type TurnStatus = "queued" | "running" | "completed" | "failed" | "cancelled" | "unknown";
 type Turn = {
-  id: string; text: string; reply?: string | null; partial?: string | null; status: TurnStatus; createdAt: string;
+  id: string; text: string; outgoingClientId?: string; reply?: string | null; partial?: string | null; status: TurnStatus; createdAt: string;
   error?: string; needsReview?: boolean; canRecheck?: boolean; files?: AttachedFile[]; readVersion?: number;
 };
 type History = { turns: Turn[]; hasMore: boolean; epoch?: number };
@@ -37,7 +37,11 @@ function readStored(name: string) {
 }
 
 function writeStored(name: string, value: string) {
-  try { if (value) sessionStorage.setItem(name, value); else sessionStorage.removeItem(name); } catch { /* Storage is optional. */ }
+  try {
+    if (value) sessionStorage.setItem(name, value);
+    else sessionStorage.removeItem(name);
+    return true;
+  } catch { return false; }
 }
 
 function readAttempt(name: string): SendAttempt | null {
@@ -93,7 +97,7 @@ export function WebAgentChat({ agent, actorCode, onClose, onSessionChanged, onRe
   const [historyError, setHistoryError] = useState("");
   const [actionError, setActionError] = useState("");
   const [sending, setSending] = useState(false);
-  const [syncingSend, setSyncingSend] = useState(false);
+  const [confirmedJob, setConfirmedJob] = useState<string>();
   const [jobAction, setJobAction] = useState<{ id: string; action: JobAction }>();
   const [atBottom, setAtBottom] = useState(true);
   const list = useRef<HTMLDivElement>(null);
@@ -112,6 +116,16 @@ export function WebAgentChat({ agent, actorCode, onClose, onSessionChanged, onRe
   const reading = useRef(new Set<string>());
   const readReceipts = useRef(new Set<string>());
   const term = query.trim();
+  const matched = attempt && turns.some(turn => turn.outgoingClientId === attempt.clientId || turn.id === confirmedJob);
+  const preview = matched ? null : attempt;
+
+  useEffect(() => {
+    if (matched && !sending) {
+      writeStored(attemptKey, "");
+      setAttempt(null);
+      setConfirmedJob(undefined);
+    }
+  }, [attemptKey, matched, sending]);
 
   const resetSearch = () => {
     searchOlder.current?.abort();
@@ -125,8 +139,9 @@ export function WebAgentChat({ agent, actorCode, onClose, onSessionChanged, onRe
   };
 
   const updateAttempt = (value: SendAttempt | null) => {
-    writeStored(attemptKey, value ? JSON.stringify(value) : "");
+    if (!writeStored(attemptKey, value ? JSON.stringify(value) : "") && value) return false;
     setAttempt(value);
+    return true;
   };
 
   const scrollToEnd = () => {
@@ -161,7 +176,6 @@ export function WebAgentChat({ agent, actorCode, onClose, onSessionChanged, onRe
         if (firstPage.current || cleared) { setHasMore(page.hasMore); firstPage.current = false; }
         setLoaded(true);
         onConversationReady?.(`agent/${agent.id}`);
-        setSyncingSend(false);
         setHistoryError("");
         interval = page.turns.some(active) ? 1800 : 12000;
       } catch (error) {
@@ -277,7 +291,7 @@ export function WebAgentChat({ agent, actorCode, onClose, onSessionChanged, onRe
       list.current.scrollTop += element.getBoundingClientRect().top - top;
       olderAnchor.current = null;
     } else if (attach.current) scrollToEnd();
-  }, [turns, term, loaded]);
+  }, [turns, term, loaded, preview?.clientId]);
 
   async function loadOlder() {
     const oldest = turns[0];
@@ -329,26 +343,31 @@ export function WebAgentChat({ agent, actorCode, onClose, onSessionChanged, onRe
   async function send(event: FormEvent) {
     event.preventDefault();
     const text = draft.trim();
-    if (requestInFlight.current || readingFiles || historyAction || (!attempt && (!text || waitForReply))) return;
+    if (requestInFlight.current || confirmedJob || matched || readingFiles || historyAction || (!attempt && (!text || waitForReply))) return;
     const input = attempt ?? { clientId: key(), text, ...(files.length && { files }) };
-    updateAttempt(input);
+    if (!attempt && !updateAttempt(input)) {
+      setActionError("无法在此设备保存待发消息，草稿已保留。");
+      return;
+    }
+    if (!attempt) {
+      updateDraft("");
+      setFiles([]);
+    }
     requestInFlight.current = true;
     setSending(true);
     setActionError("");
+    setQuery("");
+    attach.current = true;
     try {
-      await webAgentAction<{ jobId: string }>(actorCode, "send", { agentId: agent.id, ...input });
-      if (readStored(draftKey)?.trim() === input.text) writeStored(draftKey, "");
-      setDraft(current => current.trim() === input.text ? "" : current);
-      updateAttempt(null);
-      setFiles([]);
-      setSyncingSend(true);
-      setQuery("");
-      attach.current = true;
+      const result = await webAgentAction<{ jobId: string; cleared?: boolean }>(actorCode, "send", { agentId: agent.id, ...input });
+      if (result.cleared) updateAttempt(null);
+      else setConfirmedJob(result.jobId);
       setRefresh(current => current + 1);
     } catch (error) {
-      if (webSessionChanged(error)) onSessionChanged();
-      if (error instanceof RequestError && error.status >= 400 && error.status < 500 &&
-          !webSessionChanged(error) && ![408, 429].includes(error.status)) updateAttempt(null);
+      if (webSessionChanged(error)) {
+        updateAttempt(null);
+        onSessionChanged();
+      }
       if (error instanceof RequestError && error.status === 409) setRefresh(current => current + 1);
       setActionError(requestError(error));
     } finally {
@@ -439,7 +458,7 @@ export function WebAgentChat({ agent, actorCode, onClose, onSessionChanged, onRe
   const searchResults = searchPage?.query === term && searchPage.epoch >= historyEpoch.current ? searchPage : undefined;
   const searchFailure = searchError?.query === term ? searchError.message : "";
   const needsReview = turns.some(turn => turn.needsReview);
-  const waitForReply = !loaded || syncingSend || needsReview || turns.some(active);
+  const waitForReply = !loaded || Boolean(confirmedJob) || needsReview || turns.some(active);
 
   const renderTurn = (turn: Turn, interactive: boolean) => <div className="web-turn" key={turn.id} data-testid={interactive ? "web-agent-turn" : "web-agent-search-turn"}>
     <div className="web-message web-user-message" data-testid={interactive ? "web-agent-message" : undefined} data-author="user">
@@ -512,18 +531,25 @@ export function WebAgentChat({ agent, actorCode, onClose, onSessionChanged, onRe
         {hasMore && <button type="button" className="web-button web-older" disabled={readingOlder} data-testid="web-agent-older" onClick={() => void loadOlder()}>{readingOlder ? "正在加载…" : "加载更早的消息"}</button>}
         {historyError && <div className="web-inline-status" role="alert">{historyError}<button type="button" className="web-button" onClick={() => setRefresh(current => current + 1)}>重试</button></div>}
         {!loaded && !historyError && <p className="web-empty-line" role="status">正在读取会话…</p>}
-        {loaded && turns.length === 0 && <p className="web-empty-line">发条消息，开始这段会话。</p>}
+        {loaded && turns.length === 0 && !preview && <p className="web-empty-line">发条消息，开始这段会话。</p>}
         {turns.map(turn => renderTurn(turn, true))}
+        {preview && <div className="web-message web-user-message" data-testid="web-agent-pending-message">
+          <RichText text={preview.text} />
+          {preview.files?.map(file => <div key={file.name}><Paperclip size={14} aria-hidden="true" />{file.name}</div>)}
+          <small role="status">{sending ? "发送中…" : confirmedJob ? "已发送，正在同步…" : "发送尚未确认"}</small>
+          {!sending && !confirmedJob && <button className="web-button" type="button" onClick={() => {
+            updateAttempt(null); setActionError("");
+          }}>移除待发送消息</button>}
+        </div>}
       </div>
     </div>
     {!atBottom && !term && <button type="button" className="web-button web-jump" onClick={scrollToEnd}><ArrowDown size={15} aria-hidden="true" /> 回到最新消息</button>}
     <form className="web-composer" onSubmit={send}>
       {actionError && <p className="web-action-error" role="alert" data-testid="web-agent-error">{actionError}</p>}
-      {syncingSend && <p className="web-attempt-hint" role="status">已发送，正在同步会话…</p>}
       {needsReview && <p className="web-attempt-hint" role="status">核对上一轮结果后即可继续发送消息。</p>}
-      {attempt && !sending && <p className="web-attempt-hint" role="status">未收到上次发送的确认。重试会使用原消息。</p>}
-      {Boolean((attempt?.files ?? files).length) && <ul className="web-file-list">
-        {(attempt?.files ?? files).map((file, index) => <li key={`${file.name}-${index}`}>
+      {preview && !sending && !confirmedJob && <p className="web-attempt-hint" role="status">未收到上次发送的确认。重试会使用原消息。</p>}
+      {Boolean(files.length) && <ul className="web-file-list">
+        {files.map((file, index) => <li key={`${file.name}-${index}`}>
           <Paperclip size={14} aria-hidden="true" />{file.name}
           {!attempt && <button type="button" className="web-icon-button" aria-label={`移除 ${file.name}`} onClick={() => setFiles(current => current.filter((_, i) => i !== index))}><X size={14} aria-hidden="true" /></button>}
         </li>)}
@@ -536,9 +562,9 @@ export function WebAgentChat({ agent, actorCode, onClose, onSessionChanged, onRe
           <Paperclip size={18} aria-hidden="true" />
         </button>
         <ComposerEmojiButton input={composerInput} onChange={updateDraft} />
-      </>} send={attempt && !sending
+      </>} send={preview && !sending && !confirmedJob
         ? <button type="submit" className="im-send" disabled={readingFiles || Boolean(historyAction)} data-testid="web-agent-send">重试发送</button>
-        : <ChatSendButton testId="web-agent-send" label="发送" disabled={sending || readingFiles || Boolean(historyAction) || !draft.trim() || waitForReply}
+        : <ChatSendButton testId="web-agent-send" label="发送" disabled={sending || Boolean(attempt) || readingFiles || Boolean(historyAction) || !draft.trim() || waitForReply}
             sending={sending} />}>
         <textarea ref={composerInput} aria-label={`发消息给 ${agent.name}`} rows={1} maxLength={4000} placeholder={`发消息给 ${agent.name}`}
           data-testid="web-agent-input" value={draft} onChange={event => updateDraft(event.target.value)} onKeyDown={submitComposerOnEnter} />

@@ -89,10 +89,31 @@ try {
   await expect(chat.getByTestId('friends-chat-contact')).toBeFocused();
   await expect(chat).toContainText('林同学');
   await expect(row).toContainText('林同学');
-  await chat.getByTestId('friends-message-input').fill('你好，小林！');
-  await chat.getByTestId('friends-send').click();
-  await expect(chat.getByTestId('friends-message')).toContainText('你好，小林！');
-  assert.deepEqual((await act('messages', { code: ownerCode })).messages.map(message => message.text), ['你好，小林！']);
+  const greeting = '你好，小林！';
+  const releaseSend = Promise.withResolvers();
+  const holdSend = async route => {
+    const input = route.request().method() === 'POST' ? route.request().postDataJSON() : undefined;
+    if (input?.action !== 'send' || input.text !== greeting) return route.fallback();
+    await releaseSend.promise;
+    await route.continue();
+  };
+  await page.route(workspace + '/api/friends', holdSend);
+  try {
+    const composer = chat.getByTestId('friends-message-input');
+    await composer.fill(greeting);
+    await chat.getByTestId('friends-send').click();
+    await expect(composer).toHaveValue('');
+    await expect(chat.getByTestId('friends-pending-message')).toContainText(greeting);
+    await expect(welcome).toHaveCount(1);
+    assert.deepEqual((await act('messages', { code: ownerCode })).messages, []);
+    releaseSend.resolve();
+    await expect(chat.getByTestId('friends-message')).toContainText(greeting);
+    await expect(chat.getByTestId('friends-pending-message')).toHaveCount(0);
+    assert.deepEqual((await act('messages', { code: ownerCode })).messages.map(message => message.text), [greeting]);
+  } finally {
+    releaseSend.resolve();
+    await page.unroute(workspace + '/api/friends', holdSend);
+  }
 
   await page.getByTestId('im-nav-contacts').click();
   await page.getByTestId('im-search').fill('小林');
@@ -102,6 +123,34 @@ try {
   await row.click();
   await expect(welcome).toHaveCount(1);
   await expect(chat).toBeVisible();
+
+  await page.goto(workspace + '/?thread=new');
+  const releaseCreation = Promise.withResolvers();
+  const holdCreation = async route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    await releaseCreation.promise;
+    await route.continue();
+  };
+  const threadEndpoint = workspace + '/api/threads';
+  await page.route(threadEndpoint, holdCreation);
+  try {
+    await page.getByTestId('im-message-input').fill('在其他会话确认时保留当前好友聊天。');
+    await page.getByTestId('im-send').click();
+    const pendingCreation = () => page.evaluate(() => Boolean(JSON.parse(localStorage.getItem('agentstudio.messenger.draft.new') || 'null')?.pending));
+    await expect.poll(pendingCreation).toBe(true);
+    await row.click();
+    await expect(chat).toBeVisible();
+    const activeView = page.url();
+    const created = page.waitForResponse(response => response.url() === threadEndpoint && response.status() === 201);
+    releaseCreation.resolve();
+    await created;
+    await expect.poll(pendingCreation).toBe(false);
+    await expect(page).toHaveURL(activeView);
+    await expect(chat).toBeVisible();
+  } finally {
+    releaseCreation.resolve();
+    await page.unroute(threadEndpoint, holdCreation);
+  }
 
   await page.setViewportSize({ width: 430, height: 800 });
   await expect(chat.getByTestId('friends-message-input')).toBeInViewport();

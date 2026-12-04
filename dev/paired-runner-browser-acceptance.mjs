@@ -119,17 +119,37 @@ try {
   await panel.evaluate(details => { details.open = true; });
   await runner.click();
   await expect(chat.getByTestId('runner-message')).toHaveValue(prompt);
-  const [sent] = await Promise.all([
-    page.waitForResponse(response => new URL(response.url()).pathname === '/api/agent-runner' &&
-      response.request().method() === 'POST' && response.request().postDataJSON().action === 'send'),
-    chat.getByTestId('runner-send').click(),
-  ]);
+  const held = Promise.withResolvers();
+  const seen = Promise.withResolvers();
+  const endpoint = service.origin + '/api/agent-runner';
+  const hold = async route => {
+    if (route.request().method() !== 'POST' || route.request().postDataJSON()?.action !== 'send') return route.fallback();
+    seen.resolve();
+    await held.promise;
+    await route.continue();
+  };
+  await page.route(endpoint, hold);
+  const receipt = page.waitForResponse(response => response.url() === endpoint &&
+    response.request().method() === 'POST' && response.request().postDataJSON()?.action === 'send');
+  try {
+    await chat.getByTestId('runner-send').click();
+    await seen.promise;
+    await expect(chat.getByTestId('runner-message')).toHaveValue('');
+    await expect(chat.getByTestId('runner-pending-message')).toContainText(prompt);
+    await chat.getByTestId('runner-message').fill('留给下一条消息的草稿');
+  } finally {
+    held.resolve();
+  }
+  const sent = await receipt;
+  await page.unroute(endpoint, hold);
   assert.equal(sent.status(), 200);
   const { jobId } = await sent.json();
   assert.ok(jobId);
   await expect.poll(() => finishedJobs.has(jobId), { timeout: 12_000, message: 'Runner acknowledges the submitted job' }).toBe(true);
   // The browser may need another four-second polling cycle after the server records the reply.
   await expect(chat.getByTestId(`runner-reply-${jobId}`)).toHaveText(reply, { timeout: 10_000 });
+  await expect(chat.getByTestId('runner-pending-message')).toHaveCount(0);
+  await expect(chat.getByTestId('runner-message')).toHaveValue('留给下一条消息的草稿');
   assert.equal(executions, 1);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await page.screenshot({ path: join(evidence, 'runner-conversation.png'), mask: [panel.getByTestId('runner-pair-code')] });

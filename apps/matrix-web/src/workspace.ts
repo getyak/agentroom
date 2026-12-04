@@ -16,7 +16,7 @@ import { readMatrixAudio } from './encrypted-audio.ts';
 import { bufferHistoryResponse, historyPageSize, MatrixHistoryWindow, type HistoryView, type RecentFrontier } from './history.ts';
 import { matrixReplyContent, withReplyQuotes } from './replies.ts';
 import { confirmedRoomSend, matchesSendDraft, matrixEncryptedSendPath, protectMatrixRoomMessages, rejectedRoomSend, RoomSendUnconfirmed,
-  scopedRoomSendKey, withinSendScope, type OutboundPermit, type UnconfirmedRoomSend } from './outbound.ts';
+  matrixSendTransaction, scopedRoomSendKey, withinSendScope, type OutboundPermit, type UnconfirmedRoomSend } from './outbound.ts';
 import { BlobPreview, ScopedPreview, type BlobPreviewView, type PreviewView } from './image-preview.ts';
 import type { MatrixImageContent } from './image-send.ts';
 import type { MatrixMediaUpload } from './media-send.ts';
@@ -541,7 +541,7 @@ export class MatrixWorkspace {
     if (!current() || !draftStillActive() || !replyStillCurrent() || this.outbound || this.mediaUpload) return false;
     const previous = this.unconfirmedSends.get(draftId);
     if (previous && !matchesSendDraft(previous, scope, fingerprint)) throw new RoomSendUnconfirmed(false);
-    const transaction = previous?.transaction ?? 'agentroom-web-' + crypto.randomUUID();
+    const transaction = previous?.transaction ?? matrixSendTransaction(draftId);
     const expectedReceipt = previous ?? { scope, fingerprint, transaction };
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, wave, AbortSignal.timeout(25_000)]);
@@ -917,7 +917,9 @@ export class MatrixWorkspace {
     const history = this.historyFor(room, this.session);
     const visible = room && history?.visible().flatMap(event => {
       const row = event.getRoomId() === room.roomId ? messageRow(event) : null;
-      return row ? [row] : [];
+      if (!row) return [];
+      const txn = row.from === this.session?.mxid ? event.getTxnId() ?? event.getUnsigned().transaction_id : undefined;
+      return [{ ...row, ...(typeof txn === 'string' && { ownTransactionId: txn }) }];
     });
     const messages = visible && withReplyQuotes(visible);
     const request = this.request;

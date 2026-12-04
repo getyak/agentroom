@@ -56,7 +56,7 @@ test("retrying a card send after reload preserves a separate selection of the sa
   }
 });
 
-test("a definite Agent rejection clears the original attempt and keeps any newer draft", async () => {
+test("a definite Agent rejection preserves both the original attempt and any newer draft", async () => {
   const storage = new Map<string, string>();
   vi.stubGlobal("localStorage", {
     getItem: (key: string) => storage.get(key),
@@ -73,6 +73,8 @@ test("a definite Agent rejection clears the original attempt and keeps any newer
     const reopened = await import("../../personal/src/matrix-draft");
     assert.deepEqual(reopened.beginMatrixSend(key, "DEVICE"), first);
     assert.equal(reopened.rejectMatrixSend(key, first), true);
+    assert.deepEqual(reopened.beginMatrixSend(key, "DEVICE"), first);
+    assert.equal(reopened.discardMatrixAttempt(key), true);
     const next = reopened.beginMatrixSend(key, "DEVICE");
     assert.ok(next);
     assert.notEqual(next.transactionId, first.transactionId);

@@ -1922,7 +1922,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
         }
         case 'messages':
           result = directory.messages(code, peerCode(input.code), Boolean(session), Boolean(imageCodec),
-            undefined, !accountIdentity.browser && input.includeOutgoingReceipts === true);
+            undefined, input.includeOutgoingReceipts === true);
           break;
         case 'message-history': result = directory.messageHistory(code, input); break;
         case 'read-position': result = directory.readPosition(code, input); break;
@@ -1935,7 +1935,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
         case 'group-create': result = directory.groups.create(code, input); break;
         case 'group-answer': result = directory.groups.answer(code, input); break;
         case 'group-view':
-          result = directory.groups.view(code, input.groupId, Boolean(session), !accountIdentity.browser && input.includeOutgoingReceipts === true);
+          result = directory.groups.view(code, input.groupId, Boolean(session), input.includeOutgoingReceipts === true);
           break;
         case 'group-send':
           result = directory.groups.send(code, input);

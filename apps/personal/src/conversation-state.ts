@@ -1,4 +1,4 @@
-import type { Attachment, Contact, Mode, Thread } from "./types";
+import type { Attachment, Mode, Thread } from "./types";
 import type { AccountDraftReceipt } from "./account-draft-state";
 
 export type WorkspaceReference = { path: string; revision: number };
@@ -16,17 +16,12 @@ export type ConversationDraft = {
 };
 export const emptyDraft = (): ConversationDraft => ({ text: "", attachments: [], revision: 0 });
 
-export function localPendingText(thread: Thread | null, peer: Contact | undefined, threadId: string | null, pending: ConversationDraft["pending"]) {
-  if (!threadId || thread?.id !== threadId || thread.kind !== "direct" || thread.purpose || thread.sharedAgent ||
-      thread.memberIds?.length !== 2 || !thread.memberIds.includes("self") || !peer || !thread.memberIds.includes(peer.id) ||
-      peer.externalGuest || peer.systemRole || peer.added === false ||
-      !(peer.kind === "human" && !peer.binding || peer.kind === "agent" && peer.binding?.type === "local") ||
-      !pending || pending.create || !record(pending.body)) return;
-  const { text, clientId, mode, replyTo, attachments, workspaceFiles } = pending.body;
-  const empty = (value: unknown) => value === undefined || Array.isArray(value) && value.length === 0;
-  if (typeof text !== "string" || !text.trim() || typeof clientId !== "string" || !clientId ||
-      mode !== undefined || replyTo != null || !empty(attachments) || !empty(workspaceFiles)) return;
-  return { text, clientId };
+export function localPendingText(pending: ConversationDraft["pending"]) {
+  if (!pending || !record(pending.body)) return;
+  const { text, clientId, attachments } = pending.body;
+  if (typeof clientId !== "string" || !clientId) return;
+  if (typeof text === "string" && text.trim()) return { text, clientId };
+  if (Array.isArray(attachments) && attachments.length) return { text: `附件（${attachments.length}）`, clientId };
 }
 export function settleCreatedDraft(current: ConversationDraft, revision: number, destination: ConversationDraft, ownsView: boolean): { source: ConversationDraft; target: ConversationDraft | null } {
   const remaining = current.revision === revision ? { ...emptyDraft(), mode: current.mode, connectionId: current.connectionId } : { ...current, pending: undefined };

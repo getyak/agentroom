@@ -286,7 +286,7 @@ export class WebAgentService {
     }
     const match = term === undefined ? '' : ` AND (instr(web_agent_search_normalize(question),?) OR
       instr(web_agent_search_normalize(reply),?) OR instr(web_agent_search_normalize(partial),?))`;
-    const rows = this.db.prepare(`SELECT id,question,status,reply,partial,error,created,reviewed_at,task_id,binding,files_json,read_at,read_version FROM web_agent_turns
+    const rows = this.db.prepare(`SELECT id,client_id,question,status,reply,partial,error,created,reviewed_at,task_id,binding,files_json,read_at,read_version FROM web_agent_turns
       WHERE owner=? AND agent=? AND cleared_at IS NULL AND rowid<?${match} ORDER BY rowid DESC LIMIT ?`)
       .all(owner, agent, beforeRow, ...(term === undefined ? [] : [term, term, term]), size + 1);
     const hasMore = rows.length > size;
@@ -295,6 +295,7 @@ export class WebAgentService {
       ...(action === 'search' && { nextBefore: hasMore ? rows[size - 1].id : null }),
       turns: rows.slice(0, size).reverse().map(row => ({
         id: row.id, text: row.question, reply: row.reply, status: row.status, createdAt: new Date(row.created).toISOString(),
+        ...(action === 'chat' && { outgoingClientId: row.client_id }),
         ...(row.partial && { partial: row.partial }), ...(row.error && { error: row.error }),
         ...(action === 'chat' && row.read_at === null && row.status !== 'queued' && row.status !== 'running' && { readVersion: row.read_version }),
         ...(row.files_json && { files: JSON.parse(row.files_json).map(file => action === 'export'

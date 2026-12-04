@@ -166,6 +166,9 @@ try {
   });
   const composerInput = page.getByTestId('matrix-web-message-input');
   const send = page.getByTestId('matrix-web-send');
+  const pending = page.getByTestId('matrix-web-pending-message');
+  const removePending = pending.getByTestId('matrix-web-pending-remove');
+  const retryPending = pending.getByTestId('matrix-web-pending-retry');
   const roomStateEndpoint = /\/_matrix\/client\/v3\/rooms\/[^/]+\/state(?:\?|$)/;
   const cancelBeforeDispatch = async cancel => {
     const dispatchProof = Promise.withResolvers();
@@ -183,6 +186,8 @@ try {
         const timer = setTimeout(() => reject(new Error('Final outbound Matrix proof was not received')), 14_000);
         timer.unref();
       })]);
+      await expect(composerInput).toHaveValue('');
+      await expect(pending).toContainText('Synthetic outbound draft that must not be dispatched.');
       assert.equal(wireWrites.length, 0);
       await cancel();
     } finally {
@@ -190,11 +195,12 @@ try {
       await page.unroute(roomStateEndpoint, holdOutboundState);
     }
   };
-  await cancelBeforeDispatch(() => composerInput.fill(''));
+  await cancelBeforeDispatch(() => removePending.click());
   await expect(send).toBeDisabled();
   await cancelBeforeDispatch(() => page.getByTestId('matrix-web-back').press('Enter'));
   await page.getByTestId('matrix-web-room').press('Enter');
-  await expect(timeline).not.toContainText('Synthetic outbound draft that must not be dispatched.');
+  await expect(pending).toContainText('Synthetic outbound draft that must not be dispatched.');
+  await removePending.click();
   assert.equal(wireWrites.length, 0);
 
   const outbound = 'Encrypted message from Web.';
@@ -206,9 +212,10 @@ try {
   await page.route(sendsToRoom, throttleWrite);
   await composerInput.fill(limited);
   await send.press('Enter');
-  await expect(page.getByTestId('matrix-web-chat-note')).toContainText('草稿已保留', { timeout: 3500 });
-  await expect(composerInput).toHaveValue(limited);
-  await expect(send).toBeEnabled();
+  await expect(retryPending).toBeVisible({ timeout: 3500 });
+  await expect(pending).toContainText(limited);
+  await expect(composerInput).toHaveValue('');
+  await removePending.click();
   assert.equal(wireWrites.length, 1);
   wireWrites.length = 0;
   await page.unroute(sendsToRoom, throttleWrite);
@@ -297,11 +304,12 @@ try {
     releaseReplyAdmission.resolve();
     const original = await Promise.race([originalProof, unexpectedDispatch.then(() => null)]);
     assert.ok(original, 'The browser dispatched a reply to an already-redacted original');
-    await expect(page.getByTestId('matrix-web-chat-note')).toContainText('草稿已保留');
+    await expect(retryPending).toBeVisible();
     const redacted = await original.json();
     assert.ok(redacted.unsigned?.redacted_because, 'The dispatch proof must see the new redaction');
     assert.equal(wireWrites.length, rejectedReplies);
-    await expect(composerInput).toHaveValue(retained);
+    await expect(composerInput).toHaveValue('');
+    await expect(pending).toContainText(retained);
   } finally {
     releaseReplyAdmission.resolve();
     await page.unroute(admissionPattern, holdReplyAdmission);
@@ -315,13 +323,11 @@ try {
   await expect(replyMessage.getByTestId('matrix-web-reply-missing')).toBeVisible();
   await expect(jump).not.toBeVisible();
   await expect(timeline).not.toContainText(privateFallback);
-  await expect(replyDraft).toContainText('原消息已不可查看');
-  await expect(replyDraft).not.toContainText(replyOriginal);
-  await expect(send).toBeDisabled();
-  await page.getByTestId('matrix-web-remove-reply').press('Enter');
-  await expect(composerInput).toBeFocused();
   await expect(replyDraft).toBeHidden();
-  await expect(composerInput).toHaveValue(retained);
+  await expect(send).toBeDisabled();
+  await expect(pending).toContainText(retained);
+  await removePending.click();
+  await composerInput.fill(retained);
   await send.press('Enter');
   assert.equal(await fixture.verify(retained), true);
   assert.equal(wireWrites.at(-1).relation, undefined);
@@ -350,11 +356,10 @@ try {
       const timer = setTimeout(() => reject(new Error('Synthetic Matrix event was not stored')), 14_000);
       timer.unref();
     })]);
-    await expect(page.getByTestId('matrix-web-chat-note')).toContainText('发送结果尚未确认', { timeout: 31_000 });
-    await expect(composerInput).toHaveValue(uncertain);
-    assert.equal(await fixture.verify(uncertain), true);
-    await send.press('Enter');
     await expect(composerInput).toHaveValue('');
+    assert.equal(await fixture.verify(uncertain), true);
+    await expect(timeline.getByTestId('matrix-web-message').filter({ hasText: uncertain })).toHaveCount(1);
+    await expect(pending).toHaveCount(0, { timeout: 31_000 });
     const transactions = new Set(wireWrites.slice(firstUncertain).map(write => write.transaction));
     assert.equal(transactions.size, 1);
     await expect(timeline.getByTestId('matrix-web-message').filter({ hasText: uncertain })).toHaveCount(1);
@@ -401,10 +406,9 @@ try {
     await fixture.sendTextMarker(applied);
     await expect(timeline).toContainText(applied);
     releaseAfterMembership.resolve();
-    await expect(page.getByTestId('matrix-web-chat-note')).toContainText('原发送尚未确认');
-    await expect(composerInput).toHaveValue(freshText);
-    await send.press('Enter');
-    await expect(page.getByTestId('matrix-web-chat-note')).toContainText('原发送尚未确认');
+    await expect(composerInput).toHaveValue('');
+    await expect(timeline.getByTestId('matrix-web-message').filter({ hasText: freshText })).toHaveCount(1);
+    await expect(pending).toHaveCount(0);
     assert.equal(wireWrites.length, firstFresh + 1);
   } finally {
     releaseAfterMembership.resolve();
@@ -414,8 +418,8 @@ try {
   await composerInput.fill(freshText);
   await send.press('Enter');
   await expect(composerInput).toHaveValue('');
-  assert.equal(new Set(wireWrites.slice(firstFresh).map(write => write.transaction)).size, 2);
   await expect(timeline.getByTestId('matrix-web-message').filter({ hasText: freshText })).toHaveCount(2);
+  assert.equal(new Set(wireWrites.slice(firstFresh).map(write => write.transaction)).size, 2);
   console.log('PASS a successful receipt held across membership change cannot duplicate the retained draft and a separately composed draft can send');
 
   const historical = 'Synthetic paged message ';

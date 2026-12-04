@@ -7,7 +7,7 @@ struct RoomMatrixSendStateTest {
         precondition(composer.begin() == nil)
         composer.replaceText("hello")
         let refused = composer.begin()!
-        precondition(composer.begin() == nil)
+        precondition(composer.begin() == nil && composer.text.isEmpty && composer.sendingSubmission?.id == refused.id)
         composer.complete(refused, outcome: .notInvoked)
         precondition(composer.text == "hello" && composer.canSend && !composer.hasUnknownOutcome)
 
@@ -26,7 +26,7 @@ struct RoomMatrixSendStateTest {
         composer.replaceText("might have queued")
         let unknown = composer.begin()!
         composer.complete(unknown, outcome: .unknown)
-        precondition(composer.hasUnknownOutcome && composer.text == "might have queued" && composer.begin() == nil)
+        precondition(composer.hasUnknownOutcome && composer.text.isEmpty && composer.unconfirmedSubmissions.last?.id == unknown.id && composer.begin() == nil)
         composer.replaceText("new explicit content")
         precondition(composer.canSend)
         composer.replaceText(unknown.text)
@@ -68,7 +68,7 @@ struct RoomMatrixSendStateTest {
         composer.replaceText(oldRoom.text)
         let newRoom = composer.begin()!
         composer.complete(oldRoom, outcome: .queueAccepted)
-        precondition(composer.text == oldRoom.text && composer.isPending(newRoom) && !composer.hasUnknownOutcome)
+        precondition(composer.text.isEmpty && composer.isPending(newRoom) && !composer.hasUnknownOutcome)
         composer.complete(newRoom, outcome: .notInvoked)
         precondition(composer.canSend && composer.text == oldRoom.text)
 
@@ -96,7 +96,7 @@ struct RoomMatrixSendStateTest {
         let refused = editor.begin()!
         precondition(refused.replyTarget == reply)
         editor.removeReply()
-        precondition(editor.replyTarget == reply, "An in-progress reply keeps its selected target")
+        precondition(editor.replyTarget == nil && editor.text.isEmpty, "The submitted reply moves out of the composer")
         editor.complete(refused, outcome: .notInvoked)
         precondition(editor.text == "My reply" && editor.replyIsUnavailable && editor.begin() == nil)
         editor.removeReply()
@@ -108,7 +108,7 @@ struct RoomMatrixSendStateTest {
         let queued = editor.begin()!
         editor.replaceText("New edit")
         editor.complete(queued, outcome: .queueAccepted)
-        precondition(editor.text == "New edit" && editor.replyTarget == reply && editor.canSend)
+        precondition(editor.text == "New edit" && editor.replyTarget == nil && editor.canSend)
         let unchanged = editor.begin()!
         editor.complete(unchanged, outcome: .queueAccepted)
         precondition(editor.text.isEmpty && editor.replyTarget == nil)
@@ -118,7 +118,7 @@ struct RoomMatrixSendStateTest {
         let unknown = editor.begin()!
         editor.complete(unknown, outcome: .unknown)
         editor.removeReply()
-        precondition(editor.text == unknown.text && editor.hasUnknownOutcome && editor.begin() == nil)
+        precondition(editor.text.isEmpty && editor.hasUnknownOutcome && editor.begin() == nil)
         editor = RoomMatrixComposerState()
         editor.selectReply(reply)
         editor.complete(unknown, outcome: .notInvoked)

@@ -4,7 +4,7 @@ import { isMatrixInvitation, isMatrixOutgoingRequest, matrixAgentCardBody, matri
 import type { PersonalDesktopBridge } from "./desktop-contract";
 import { MatrixAgents, MatrixFriendAgentProfile, MatrixGroupAgentPanel, type MatrixAgentTarget } from "./MatrixAgents";
 import { Avatar } from "./ContactAvatar";
-import { CopyMessageButton } from "./ChatMessage";
+import { ChatBubble, CopyMessageButton } from "./ChatMessage";
 import { ContactSummary, ConversationIdentity } from "./MessengerIdentity";
 import { Modal } from "./ConversationPanels";
 import { GroupInvitationMessage } from "./GroupInvitationMessage";
@@ -697,6 +697,9 @@ export function MatrixChat({ roomId, room, mxid, deviceId, ownName, ownAgents, s
   const messagesById = new Map(messages.map(message => [message.id, message]));
   const draftKey = mxid ? matrixDraftKey(mxid, roomId) : undefined;
   const draft = useMatrixDraft(draftKey);
+  const sendAttempt = draft.attempt?.deviceId === deviceId ? draft.attempt : undefined;
+  const outgoing = sendAttempt && !messages.some(message => message.ownTransactionId === sendAttempt.transactionId)
+    ? sendAttempt : undefined;
   const failures = new Map(chatTimeline.ownAgentFailures?.map(({ requestId, name }) => [requestId, name]));
   const [groupAgentsOpen, setGroupAgentsOpen] = useState(false);
   const reactionRequests = useRef(new Set<string>());
@@ -731,7 +734,7 @@ export function MatrixChat({ roomId, room, mxid, deviceId, ownName, ownAgents, s
       const latest = messages.at(-1);
       if (latest && !previous.some(message => message.id === latest.id)) setHistoryStatus("new");
     }
-  }, [messages]);
+  }, [messages, outgoing?.transactionId]);
 
   function updateScrollPosition(area: HTMLDivElement) {
     const atEnd = area.scrollHeight - area.clientHeight - area.scrollTop <= 48;
@@ -852,6 +855,11 @@ export function MatrixChat({ roomId, room, mxid, deviceId, ownName, ownAgents, s
               failedAgent={message.ownTransactionId ? failures.get(message.ownTransactionId) : undefined} />
           </Fragment>;
         })}
+        {canSend && outgoing && <ChatBubble incoming={false} label="待发消息" testId="matrix-pending-message">
+          <p className="im-pending-chat-text">{outgoing.agentCard ? matrixAgentCardBody(outgoing.agentCard, outgoing.text)
+            : outgoing.contactCard ? matrixContactCardBody(outgoing.contactCard, outgoing.text) : outgoing.text}</p>
+          <p className="im-message-notice" role="status">等待发送确认</p>
+        </ChatBubble>}
       </div>
       {historyStatus !== "latest" && <button type="button" className="im-new-messages matrix-jump-to-latest" data-testid="matrix-jump-to-latest" onClick={event => {
         jumpToLatest();

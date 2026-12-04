@@ -88,7 +88,8 @@ export function storeDesktopOwnedSendReceipt(receipt: OwnedSendReceipt, storage?
     const tab = storage ?? sessionStorage;
     const remaining = desktopReceipts(tab, receipt).filter(previous => previous.threadId !== receipt.threadId);
     tab.setItem(desktopStorageKey(receipt), JSON.stringify([publicReceipt(receipt), ...remaining]));
-  } catch { /* The active chat can still check its in-memory receipt. */ }
+    return true;
+  } catch { return false; }
 }
 
 export function clearDesktopOwnedSendReceipt(receipt: OwnedSendReceipt, storage?: ReceiptStorage) {
