@@ -18,6 +18,7 @@ await mkdir(codexHome);
 await writeFile(join(codexHome, 'config.toml'), 'model = "synthetic-model"\nmodel_reasoning_effort = "high"\n');
 await writeFile(cli, `#!${process.execPath}
 if(process.argv.includes('--version')){console.log('codex 0.0.1-synthetic');process.exit(0)}
+if(process.argv[2]==='app-server')process.exit(1);
 if(process.argv.includes('login')){console.error('Logged in');process.exit(0)}
 process.exit(1);
 `, { mode: 0o700 });
