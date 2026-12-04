@@ -5,10 +5,13 @@ import { Modal } from "./ConversationPanels";
 import { Avatar } from "./ContactAvatar";
 import { FriendsAccountProvider, useFriendsAccount } from "./FriendsAccount";
 import { SharedAgentProfile, sharedAgentPortrait } from "./SharedAgentProfile";
-import { RequestError } from "./api";
+import { api, RequestError } from "./api";
 import { subscribeLegacyBrowserFriendsAuth } from "./friends-browser-auth";
 import { friendShareUrl, readFriendShareUrl } from "./friend-share-links";
 import { readReceivedAgentConversation, readReceivedAgentResumeHash, type ReceivedAgentResume } from "./received-agent-resume";
+import { useConversationReading } from "./conversation-reading";
+import { useVisibleAgentRead } from "./use-visible-agent-read";
+import { takeSharedConversationOpen } from "./shared-conversation-read";
 import "./agent-share-card.css";
 
 export function ReceivedAgentResumePage({ conversationId }: { conversationId: string }) {
@@ -48,6 +51,20 @@ function ReadOnlyConversation({ actorCode, browserAuthEpoch, conversationId }: {
   const [notice, setNotice] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
   const focused = useRef(false);
+  const timeline = useRef<HTMLDivElement>(null);
+  const reading = useConversationReading(actorCode);
+  const readKey = `shared/${conversationId}`;
+  const openReady = snapshot?.view.readSequence !== undefined;
+  useEffect(() => {
+    if (!openReady) return;
+    const version = takeSharedConversationOpen(conversationId);
+    if (version) void api("/friends", { action: "conversation-read", actorCode, key: readKey, operation: "open", version }).catch(() => {});
+  }, [actorCode, conversationId, openReady, readKey]);
+  const reply = snapshot?.view.messages.findLast(message => message.role === "agent" && message.readSequence !== undefined);
+  const sequence = reply?.readSequence;
+  useVisibleAgentRead(!profileOpen && reading.available(readKey) && reply && sequence !== undefined &&
+    sequence > Math.max(snapshot?.view.readBaseline ?? 0, reading.read(readKey)?.sequence ?? 0)
+    ? { id: reply.id, key: readKey, sequence } : undefined, timeline, reading.observe, 0, reading.revision);
 
   useEffect(() => {
     let active = true;
@@ -160,7 +177,7 @@ function ReadOnlyConversation({ actorCode, browserAuthEpoch, conversationId }: {
             <small>{card.ownerName} · <bdi>{ownerCode}</bdi></small></span>
         </button>
       </header>
-      <div className="im-timeline" role="region" aria-labelledby="agent-resume-title" data-testid="received-agent-resume-history">
+      <div className="im-timeline" ref={timeline} role="region" aria-labelledby="agent-resume-title" data-testid="received-agent-resume-history">
         <div className="agent-share-resume-status">
           <h1 id="agent-resume-title" tabIndex={-1} ref={heading}>Agent 原对话</h1>
           <p className="friends-muted" role="status" data-testid="received-agent-resume-access">{access} · 仅查看记录</p>

@@ -83,6 +83,7 @@ export class FriendsMobileSources {
       CREATE TABLE IF NOT EXISTS mobile_source_threads (
         owner TEXT NOT NULL, source_id TEXT NOT NULL, generation TEXT NOT NULL,
         thread_id TEXT NOT NULL, agent_id TEXT NOT NULL, title TEXT NOT NULL, updated_at INTEGER NOT NULL,
+        read_sequence INTEGER, read_baseline INTEGER,
         PRIMARY KEY(owner,source_id,generation,thread_id),
         FOREIGN KEY(owner,source_id) REFERENCES mobile_sources(owner,source_id) ON DELETE CASCADE
       );
@@ -92,6 +93,9 @@ export class FriendsMobileSources {
     if (!columns.some(column => column.name === 'publisher_device')) {
       db.exec('ALTER TABLE mobile_sources ADD COLUMN publisher_device TEXT');
     }
+    const threadColumns = db.prepare('PRAGMA table_info(mobile_source_threads)').all().map(column => column.name);
+    if (!threadColumns.includes('read_sequence')) db.exec('ALTER TABLE mobile_source_threads ADD COLUMN read_sequence INTEGER');
+    if (!threadColumns.includes('read_baseline')) db.exec('ALTER TABLE mobile_source_threads ADD COLUMN read_baseline INTEGER');
   }
 
   mint(sessionToken, sourceOrigin) {
@@ -171,7 +175,7 @@ export class FriendsMobileSources {
       digest(JSON.stringify(projection.map(({ id, appearance }) => [id, appearance])));
     if (!present || agentsChanged || removed.changes || appearanceChanged) this.onChange?.(owner);
     const entry = this.db.prepare('SELECT active FROM mobile_source_thread_indexes WHERE owner=? AND source_id=?').get(owner, sourceId);
-    return { ok: true, threadIndexGeneration: entry?.active ?? null, ...this.missingPortraits(owner, sourceId, projection) };
+    return { ok: true, threadIndexGeneration: entry?.active ?? null, threadReadSequences: true, ...this.missingPortraits(owner, sourceId, projection) };
   }
 
   checkCatalogSource(owner, sourceId, sourceName) {
@@ -226,15 +230,27 @@ export class FriendsMobileSources {
       throw changedIndex();
     }
     const insert = this.db.prepare(`
-      INSERT OR IGNORE INTO mobile_source_threads(owner,source_id,generation,thread_id,agent_id,title,updated_at) VALUES (?,?,?,?,?,?,?)
+      INSERT OR IGNORE INTO mobile_source_threads(owner,source_id,generation,thread_id,agent_id,title,updated_at,read_sequence,read_baseline)
+      VALUES (?,?,?,?,?,?,?,?,?)
+    `);
+    const prior = this.db.prepare(`
+      SELECT read_baseline FROM mobile_source_threads WHERE owner=? AND source_id=? AND generation=? AND thread_id=?
     `);
     for (const thread of threads) {
       if (!thread || typeof thread !== 'object' || Array.isArray(thread) ||
-          Object.keys(thread).some(key => !['id', 'agentId', 'title', 'updatedAt'].includes(key)) ||
+          Object.keys(thread).some(key => !['id', 'agentId', 'title', 'updatedAt', 'readSequence', 'readBaseline'].includes(key)) ||
           !indexedId(thread.id) || !agents.has(thread.agentId) ||
           typeof thread.title !== 'string' || !thread.title.trim() || thread.title.length > 80 ||
           !Number.isSafeInteger(thread.updatedAt) || thread.updatedAt < 0 || thread.updatedAt > 8.64e15) throw invalid();
-      if (!insert.run(owner, sourceId, generation, thread.id, thread.agentId, thread.title.trim(), thread.updatedAt).changes) throw invalid();
+      const { readSequence, readBaseline } = thread;
+      if (readSequence !== undefined && (!Number.isSafeInteger(readSequence) || readSequence < 0) ||
+          readBaseline !== undefined && (!Number.isSafeInteger(readBaseline) || readBaseline < 0 ||
+            readSequence === undefined || readBaseline > readSequence)) throw invalid();
+      // Seed old transcripts once with the publisher's existing local read position.
+      const baseline = prior.get(owner, sourceId, previous, thread.id)?.read_baseline ??
+        readBaseline ?? (readSequence === undefined ? null : 0);
+      if (!insert.run(owner, sourceId, generation, thread.id, thread.agentId, thread.title.trim(), thread.updatedAt,
+        readSequence ?? null, baseline).changes) throw invalid();
     }
     if (!complete) {
       this.db.prepare('UPDATE mobile_source_thread_indexes SET next_batch=? WHERE owner=? AND source_id=?').run(batch + 1, owner, sourceId);
@@ -247,12 +263,20 @@ export class FriendsMobileSources {
     return { ok: true };
   }
 
-  hasThread(owner, sourceId, threadId) {
-    return Boolean(this.db.prepare(`
-      SELECT 1 FROM mobile_source_thread_indexes index_state JOIN mobile_source_threads thread
+  indexedThread(owner, sourceId, threadId) {
+    return this.db.prepare(`
+      SELECT thread.read_sequence,thread.read_baseline FROM mobile_source_thread_indexes index_state JOIN mobile_source_threads thread
         ON thread.owner=index_state.owner AND thread.source_id=index_state.source_id AND thread.generation=index_state.active
       WHERE thread.owner=? AND thread.source_id=? AND thread.thread_id=?
-    `).get(owner, sourceId, threadId));
+    `).get(owner, sourceId, threadId);
+  }
+
+  hasThread(owner, sourceId, threadId) {
+    return Boolean(this.indexedThread(owner, sourceId, threadId));
+  }
+
+  threadReadSequence(owner, sourceId, threadId) {
+    return this.indexedThread(owner, sourceId, threadId)?.read_sequence ?? undefined;
   }
 
   readThreadIndex(owner, sources, before) {
@@ -267,7 +291,7 @@ export class FriendsMobileSources {
     if (!sourcesById.size) return { threads: [], snapshot };
     const position = before ? 'AND (thread.updated_at,thread.source_id,thread.thread_id)<(?,?,?)' : '';
     const rows = this.db.prepare(`
-      SELECT thread.source_id,thread.thread_id,thread.agent_id,thread.title,thread.updated_at
+      SELECT thread.source_id,thread.thread_id,thread.agent_id,thread.title,thread.updated_at,thread.read_sequence,thread.read_baseline
       FROM mobile_source_thread_indexes index_state JOIN mobile_source_threads thread
         ON thread.owner=index_state.owner AND thread.source_id=index_state.source_id AND thread.generation=index_state.active
       WHERE thread.owner=? AND thread.source_id IN (${[...sourcesById.keys()].map(() => '?').join(',')}) ${position}
@@ -276,7 +300,8 @@ export class FriendsMobileSources {
     const threads = rows.slice(0, 50).map(row => {
       const source = sourcesById.get(row.source_id);
       return { sourceId: source.id, sourceName: source.name, online: source.webChat.online,
-        id: row.thread_id, agentId: row.agent_id, title: row.title, updatedAt: row.updated_at };
+        id: row.thread_id, agentId: row.agent_id, title: row.title, updatedAt: row.updated_at,
+        ...(row.read_sequence !== null && { readSequence: row.read_sequence, readBaseline: Math.min(row.read_baseline ?? 0, row.read_sequence) }) };
     });
     const last = threads.at(-1);
     return { threads, snapshot, ...(rows.length > threads.length && { nextCursor: { updatedAt: last.updatedAt, sourceId: last.sourceId, threadId: last.id } }) };

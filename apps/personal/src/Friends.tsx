@@ -1,4 +1,5 @@
 import { AccountDraftConflict, useAccountConversationDraft, type AccountDraftDelivery } from "./account-conversation-draft";
+import type { ConversationRead, ConversationReadHead } from "./conversation-reading";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import { ArrowLeft, Check, ImagePlus, Link2, RefreshCw, UserPlus } from "lucide-react";
 import { api, key, RequestError } from "./api";
@@ -70,6 +71,8 @@ export type FriendsState = {
   messageReactions?: boolean;
   messageReplies?: boolean;
   readPositions?: boolean;
+  conversationReads?: ConversationRead[];
+  conversationReadHeads?: ConversationReadHead[];
   mobileSourceRetirement?: boolean;
   directImageWrites?: boolean;
   friendInbox?: { direct: { code: string; lastMessageAt: number; unread: boolean }[]; groupUnread: string[] };
@@ -188,10 +191,11 @@ type FriendChatMedia = {
   verifyAccess: (signal: AbortSignal) => Promise<boolean>;
 };
 
-function FriendChat({ profile, friend, social, revision, refreshCount, accountRefreshes, messageReactions, messageReplies, readPositions, onBack, handoff, media, contact }: {
+function FriendChat({ profile, friend, social, revision, refreshCount, accountRefreshes, messageReactions, messageReplies, readPositions, onBack, handoff, media, contact, onConversationReady }: {
   profile: Person; friend: Person; social: boolean; revision?: number; refreshCount: number;
   accountRefreshes?: boolean; messageReactions?: boolean; messageReplies?: boolean; readPositions?: boolean; onBack: () => void; handoff?: FriendChatDraft;
   media?: FriendChatMedia;
+  onConversationReady?: (key: string) => void;
   contact?: { hidden: boolean; open: () => void; buttonRef: RefObject<HTMLButtonElement | null> };
 }) {
   const draftSync = useAccountConversationDraft(profile.code, handoff ? undefined : `direct/${friend.code}`, handoff?.text);
@@ -250,7 +254,10 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
     const version = ++generation.current;
     try {
       const result = await act<FriendHistoryPage<FriendMessage> & { directImageEligible?: boolean }>("messages", { code: friend.code, ...(actorCode && { actorCode }) });
-      if (version === generation.current) { latest(result); setImageEligible(result.directImageEligible === true); setError(""); }
+      if (version === generation.current) {
+        latest(result); setImageEligible(result.directImageEligible === true); setError("");
+        if (!contact?.hidden) onConversationReady?.(`direct/${friend.code}`);
+      }
     } catch (error) {
       if (version === generation.current) {
         if (error instanceof RequestError && [401, 403, 409].includes(error.status)) {
@@ -260,7 +267,7 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
         setError(errorText(error));
       }
     }
-  }, [actorCode, clear, clearAccess, friend.code, latest]);
+  }, [actorCode, clear, clearAccess, contact?.hidden, friend.code, latest, onConversationReady]);
 
   useEffect(() => {
     void refresh();
@@ -511,7 +518,7 @@ export function FriendDraftHandoff({ scope, threadId, text, send, onClose, onDel
   </section>;
 }
 
-export function Friends({ browser = false, accountOnly = false, shareProfile = false, ownerName = "", sourceAgents = [], shareTarget, shareAgentId, renderAgentList, matrix, initialChat, initialProfile, profileHome, focusAddFriend, initialLookupCode, webWorkspace }: {
+export function Friends({ browser = false, accountOnly = false, shareProfile = false, ownerName = "", sourceAgents = [], shareTarget, shareAgentId, renderAgentList, matrix, initialChat, initialProfile, profileHome, focusAddFriend, initialLookupCode, webWorkspace, onConversationReady }: {
   browser?: boolean; accountOnly?: boolean; shareProfile?: boolean; ownerName?: string; sourceAgents?: SourceAgent[];
   shareTarget?: FriendShareTarget; shareAgentId?: string;
   initialChat?: { actorCode: string; person: Person };
@@ -519,6 +526,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
   profileHome?: { owner: Contact; startSignIn?: boolean; hasMatrix?: boolean; onAddFriend: () => void };
   focusAddFriend?: boolean;
   initialLookupCode?: string;
+  onConversationReady?: (key: string) => void;
   webWorkspace?: { groupId?: string; onOpenChat?: (person: Person) => void; onOpenGroup?: (groupId: string) => void; onCloseChat?: () => void };
   renderAgentList?: (value: { publishedAgents?: ProfileAgent[]; otherAgents?: ProfileAgent[]; busy: boolean;
     onToggle: (contactId: string, visible: boolean) => void; onHide: (agentId: string) => void }) => ReactNode;
@@ -1074,6 +1082,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
         listed={state.rooms?.some(candidate => candidate.id === room.groupId && candidate.membership === "joined")}
         messageReactions={state.messageReactions} messageReplies={state.messageReplies} readPositions={state.readPositions} requestActors={state.requestActors}
         origin={state.origin || (browser ? location.origin : undefined)} shareAgentId={shareAgentId}
+        onConversationReady={onConversationReady}
         onSwitchAccount={state.auth?.signedIn && room.agentId ? () => void signOut() : undefined}
         back={webWorkspace?.groupId && webWorkspace.onCloseChat ? webWorkspace.onCloseChat : () => setOpenedRoom(null)} refreshState={refresh} />
       : (profileFriend || selectedFriend) ? <>
@@ -1088,7 +1097,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
         onFollow={following => followPerson(profileFriend, following)} onMessage={profileOverChat ? closeProfile : () => openMessage(profileFriend)} />}
         {selectedFriend && (!profileFriend || profileOverChat) && <FriendChat key={JSON.stringify([activeAccountKey, selectedFriend.code])} profile={state.profile} friend={selectedFriend} social={socialEnabled}
         revision={state.revision} refreshCount={refreshCount} accountRefreshes={watchInWorkspace}
-        messageReactions={state.messageReactions} messageReplies={state.messageReplies} readPositions={state.readPositions}
+        messageReactions={state.messageReactions} messageReplies={state.messageReplies} readPositions={state.readPositions} onConversationReady={onConversationReady}
         contact={{ hidden: profileOverChat, buttonRef: chatContactButton, open: () => {
           setViewedProfile(selectedFriend);
           setProfileFromChat(true);

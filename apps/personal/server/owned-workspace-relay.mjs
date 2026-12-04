@@ -132,7 +132,13 @@ function projectedResult(value, request) {
         typeof message.text !== 'string' || typeof message.createdAt !== 'string' || message.createdAt.length > 64) throw invalid();
     return { id: message.id, role: message.role, text: message.text, createdAt: message.createdAt };
   });
+  const { readSequence, readBaseline } = thread;
+  if (readSequence !== undefined && (!Number.isSafeInteger(readSequence) ||
+      readSequence < messages.filter(message => message.role === 'assistant').length) ||
+      readBaseline !== undefined && (!Number.isSafeInteger(readBaseline) || readBaseline < 0 ||
+        readSequence === undefined || readBaseline > readSequence)) throw invalid();
   return { thread: { id: thread.id, agentId: thread.agentId, title: thread.title, messages,
+    ...(readSequence !== undefined && { readSequence, readBaseline }),
     ...(thread.truncated === true && { truncated: true }) } };
 }
 

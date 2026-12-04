@@ -153,7 +153,8 @@ struct RoomPinnedStrip<Content: View>: View {
 
 struct RoomPinnedIdentity<Avatar: View>: View {
     let name: String
-    var unread = false
+    var unread: String? = nil
+    var unreadCount: Int? = nil
     var presence: RoomDirectoryPresence? = nil
     @ViewBuilder let avatar: Avatar
 
@@ -164,11 +165,10 @@ struct RoomPinnedIdentity<Avatar: View>: View {
             avatar
                 .roomDirectoryPresence(presence)
                 .overlay(alignment: .topTrailing) {
-                    if unread {
-                        Circle()
-                            .fill(RoomTheme.accent)
-                            .frame(width: 11, height: 11)
-                            .overlay { Circle().strokeBorder(RoomTheme.page, lineWidth: 2) }
+                    if unread != nil {
+                        RoomChatUnreadIndicator(count: unreadCount)
+                            .padding(2)
+                            .background(RoomTheme.page, in: Capsule())
                             .accessibilityHidden(true)
                     }
                 }
@@ -181,8 +181,25 @@ struct RoomPinnedIdentity<Avatar: View>: View {
         .contentShape(.rect)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(name)
-        .accessibilityValue([String(localized: unread ? "Pinned, unread" : "Pinned"), presence?.label]
+        .accessibilityValue([String(localized: "Pinned"), unread, presence?.label]
             .compactMap { $0 }.formatted(.list(type: .and)))
+    }
+}
+
+struct RoomChatUnreadIndicator: View {
+    let count: Int?
+
+    var body: some View {
+        if let count {
+            Text(count > 99 ? "99+" : count.formatted())
+                .font(.caption2.monospacedDigit().weight(.semibold))
+                .foregroundStyle(RoomTheme.onAccent)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 2)
+                .background(RoomTheme.accent, in: Capsule())
+        } else {
+            Circle().fill(RoomTheme.accent).frame(width: 8, height: 8)
+        }
     }
 }
 

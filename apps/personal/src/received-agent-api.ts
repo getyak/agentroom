@@ -11,6 +11,8 @@ export type ReceivedAgentInvitation = {
   createdAt: number;
   conversationId?: string;
   conversationUpdatedAt?: number;
+  readSequence?: number;
+  readBaseline?: number;
   shareExpiresAt?: number | null;
   shareExpired?: boolean;
   expiresAt?: number | null;

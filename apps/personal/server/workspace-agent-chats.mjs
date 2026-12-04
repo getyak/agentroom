@@ -1,6 +1,9 @@
-export function projectWorkspaceAgentThread(thread, agentId) {
+import { assistantReadPosition } from './unread.mjs';
+
+export function projectWorkspaceAgentThread(store, thread, agentId) {
   const { id, title, summary, updatedAt, status } = thread;
-  return { id, agentId, title, summary, updatedAt, status };
+  const { readSequence, readBaseline } = assistantReadPosition(store, thread);
+  return { id, agentId, title, summary, updatedAt, status, readSequence, readBaseline };
 }
 
 export function createWorkspaceAgentChats({ store, messenger, selectedAgents, appendMessage, onThreadChanged, missing }) {
@@ -30,7 +33,7 @@ export function createWorkspaceAgentChats({ store, messenger, selectedAgents, ap
 
   function threadDetail(thread) {
     const messages = (thread.messages || []).filter(message => ['user', 'assistant'].includes(message.role) && typeof message.text === 'string');
-    return { thread: { ...projectWorkspaceAgentThread(thread, threadAgent(thread)),
+    return { thread: { ...projectWorkspaceAgentThread(store, thread, threadAgent(thread)),
       ...(messages.length > 100 && { truncated: true }),
       messages: messages.slice(-100).map(({ id, role, text, createdAt }) => ({ id, role, text, createdAt })) } };
   }

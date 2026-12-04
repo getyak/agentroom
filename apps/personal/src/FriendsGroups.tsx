@@ -113,9 +113,10 @@ export function FriendRooms({ rooms, friends, open, refresh, legacy = false, inv
   </section>;
 }
 
-export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, listed, profile, browser, sourceAgents, origin, shareAgentId, messageReactions, messageReplies, readPositions, requestActors, onSwitchAccount, back, refreshState }: {
+export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, listed, profile, browser, sourceAgents, origin, shareAgentId, messageReactions, messageReplies, readPositions, requestActors, onSwitchAccount, back, refreshState, onConversationReady }: {
   groupId: string; requestedAgent?: string; revision?: number; refreshCount: number; profile: FriendPerson; browser: boolean; sourceAgents: SourceAgent[]; origin?: string; shareAgentId?: string; messageReactions?: boolean; messageReplies?: boolean; readPositions?: boolean; onSwitchAccount?: () => void; back: () => void; refreshState: () => Promise<unknown>;
   requestActors?: boolean; listed?: boolean;
+  onConversationReady?: (key: string) => void;
 }) {
   const [view, setView] = useState<RoomDetail | null>(null);
   const [local, setLocal] = useState(shareAgentId || "");
@@ -174,7 +175,12 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, li
     const turn = ++epoch.current;
     try {
       const room = await friendAction<RoomDetail & FriendHistoryPage<RoomMessage>>("group-view", { groupId, ...(messageReactions && { actorCode: profile.code }) });
-      if (turn === epoch.current) { setView(room); latest(room); }
+      if (turn === epoch.current) {
+        setView(room); latest(room);
+        if (!requestedAgent || room.agents?.some(agent => agent.id === requestedAgent && agent.access === "source" && agent.canCall)) {
+          onConversationReady?.(`group/${groupId}`);
+        }
+      }
     } catch (error) {
       if (turn === epoch.current) {
         if (error instanceof RequestError && [401, 403, 409].includes(error.status)) {
@@ -184,7 +190,7 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, li
         setError(friendError(error));
       }
     }
-  }, [clear, clearAccess, groupId, latest, messageReactions, profile.code]);
+  }, [clear, clearAccess, groupId, latest, messageReactions, onConversationReady, profile.code, requestedAgent]);
   const refreshBindings = useCallback(async () => {
     if (!browser) setBindings((await api<{ bindings: typeof bindings }>("/friends/group-codex", { groupId, action: "list" })).bindings);
   }, [browser, groupId]);

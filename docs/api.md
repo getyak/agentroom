@@ -740,7 +740,11 @@ Mac 在提交手机发起的消息、审批或分享前重新验证来源权限�
 
 会话键形式为 `direct/<好友码>`、`group/<群 ID>`、`shared/<接收对话 ID>` 或 `workspace/<来源 ID>/<原会话 ID>`。操作复用当前私聊关系、已加入群成员、定向 Agent 接收者和由发布 Mac 登记的原线程权限。整理状态由当前账号持有，变更仅推进该账号的修订号。归档和恢复保留原会话、置顶和未读状态。来源退役后快照收起相应设置。
 
-`mobile-source-publish` 返回 `threadIndexGeneration`。识别该字段的 Mac 可提交 `mobile-source-thread-index`，请求包含 `{actorCode,sourceId,generation,previous,batch,threads,complete}`。发布设备与账号须和原来源一致。`previous` 绑定上次发布的目录，首次为 `null`。从第 0 批开始，每批最多 50 行。每行只含选中 Agent 的原线程 ID、Agent ID、标题和活动时间戳。确认最后一批后原子替换索引，上传中断时仍返回上一次完整目录。移除 Agent 或撤回来源时同步清理可见条目。
+签入后的 Friends 状态通过 `conversationReads` 提供账号私有的变更记录 `{key,version,manualUnread,sequence?}`。初始版本为 0。列表中的 `conversationReadHeads` 提供已知的消息 ID 或结果序号。好友私聊以消息 ID 推进已有已读位置，好友群还重新验证该消息对成员可见。Agent 会话使用持久回复序号，历史基线由来源提供。托管 Web Agent 使用 `agent/<Agent ID>` 和服务端结果序号。
+
+`conversation-read` 接收 `actorCode`、`key` 和 `operation`。手动操作 `mark-unread` 和 `mark-read` 需要列表看到的 `version`，过期写入返回 409。标为已读仅确认请求提供的 `messageId` 或 `sequence` 及之前的消息。主动打开会话时，`open` 只清除请求版本对应的手动标记。自动读取 `observe` 只提交已显示的 Agent 回复序号。它与好友的 `read-position` 都可以推进位置，并保留手动标记。定向 Agent 的隔离名片窗口可通过绑定会话的 `card-observe-read` 提交同样的已读位置。
+
+`mobile-source-publish` 返回 `threadIndexGeneration`。识别该字段的 Mac 可提交 `mobile-source-thread-index`，请求包含 `{actorCode,sourceId,generation,previous,batch,threads,complete}`。发布设备与账号须和原来源一致。`previous` 绑定上次发布的目录，首次为 `null`。从第 0 批开始，每批最多 50 行。每行含选中 Agent 的原线程 ID、Agent ID、标题和活动时间戳。声明 `threadReadSequences` 的服务也接收已保存的 Agent 回复总数及升级时的已读基线。确认最后一批后原子替换索引，上传中断时仍返回上一次完整目录。移除 Agent 或撤回来源时同步清理可见条目。
 
 浏览器 Friends 快照中的 `ownedAgentThreads` 提供已允许 Web 连接的自有工作区会话首页。用 `owned-agent-thread-index` 的 `{actorCode,before}` 续页，`before` 为上页的 `nextCursor`。返回的 `snapshot` 标识当前索引。跨设备整理和归档按 `sourceId` 与原线程 ID 保存。打开归档时经来源 Mac 读取原线程，并再次核对它属于链接中的 Agent。
 

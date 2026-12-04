@@ -202,7 +202,8 @@ struct RoomRootView: View {
                                       path: Binding<[RoomWorkspaceDestination]>) -> some View {
         let isActive = tab == owner && path.wrappedValue.last == destination
         switch destination {
-        case .chat(let id):
+        case .chat(let visit):
+            let id = visit.chatID
             if let chat = chatForDestination(id) {
                 let contact = RoomContactRoute(code: id, sessionID: store.accountSessionID)
                 let excerpt = agentExcerptDraft.flatMap { $0.route.target.chatID == id ? $0.route : nil }
@@ -212,6 +213,7 @@ struct RoomRootView: View {
                 let canOpenContact = chat.kind == .friend && store.contactProfile(for: contact)?.relationship.canMessage == true
                 RoomChatView(store: store, chat: chat, isActiveChat: isActive,
                              allowReadObservation: isActive && sheet == nil && store.errorMessage == nil,
+                             manualUnreadAtOpen: visit.manualUnread,
                              openContact: canOpenContact ? {
                                  guard tab == owner, path.wrappedValue.last == destination,
                                        store.contactProfile(for: contact)?.relationship.canMessage == true else { return }
@@ -224,7 +226,7 @@ struct RoomRootView: View {
                                  openedChats[target.id] = target
                                  let access = store.draftAccess(in: target)
                                  drafts.append(text, chatID: target.id, access: access, store: store)
-                                 follow(.chat(target.id), in: path)
+                                 follow(.chat(.init(target, store: store)), in: path)
                                  return true
                              },
                              excerpt: excerpt,
@@ -232,11 +234,11 @@ struct RoomRootView: View {
                                  guard tab == owner, path.wrappedValue.last == destination, sheet == nil,
                                        scenePhase == .active, agentExcerptDraft == nil,
                                        route.origin.chatID == id, store.isCurrentAgentExcerptRoute(route),
-                                       chatForDestination(route.target.chatID) != nil,
+                                       let target = chatForDestination(route.target.chatID),
                                        let prepared = RoomAgentExcerptDraft(route: route, excerpt: text,
                                            previousDraft: drafts.draft(for: route.target.chatID).text) else { return false }
                                  agentExcerptDraft = prepared
-                                 path.wrappedValue.append(.chat(route.target.chatID))
+                                 path.wrappedValue.append(.chat(.init(target, store: store)))
                                  return true
                              },
                              isExcerptActive: { route in
@@ -245,6 +247,7 @@ struct RoomRootView: View {
                              clearExcerpt: clearExcerptDraft,
                              draftActions: drafts.actions(for: id, access: draftAccess, store: store),
                              draft: draftBinding(for: id, excerpt: excerpt))
+                    .id(visit)
                     .task(id: draftRefresh) {
                         if let activeDraft { drafts.refresh(activeDraft, store: store) }
                     }
@@ -256,7 +259,7 @@ struct RoomRootView: View {
                 guard tab == owner, path.wrappedValue.last == destination,
                       store.contactProfile(for: route) != nil else { return }
                 openedChats[chat.id] = chat
-                follow(.chat(chat.id), in: path)
+                follow(.chat(.init(chat, store: store)), in: path)
             }
         case .encryptedChats(let owner):
             if store.matrixOwner == owner, matrix.owner == owner, matrix.account != nil {
@@ -269,13 +272,17 @@ struct RoomRootView: View {
 
     private func follow(_ destination: RoomWorkspaceDestination, in path: Binding<[RoomWorkspaceDestination]>) {
         // The contact's Message button (or the DM's Contact details) can return to the adjacent screen.
-        if path.wrappedValue.dropLast().last == destination { path.wrappedValue.removeLast() }
-        else { path.wrappedValue.append(destination) }
+        let previous = path.wrappedValue.dropLast().last
+        if previous == destination || (destination.chatID != nil && previous?.chatID == destination.chatID) {
+            path.wrappedValue.removeLast()
+        } else {
+            path.wrappedValue.append(destination)
+        }
     }
 
     private func showChat(_ chat: RoomChat) {
         openedChats[chat.id] = chat
-        chatPath = [.chat(chat.id)]
+        chatPath = [.chat(.init(chat, store: store))]
         sheet = nil
         tab = .chats
     }
@@ -310,7 +317,7 @@ struct RoomRootView: View {
 
     private func isExcerptVisible(_ route: RoomAgentExcerptRoute) -> Bool {
         let active = tab == .chats ? chatPath.last : tab == .friends ? friendPath.last : nil
-        return agentExcerptDraft?.route == route && active == .chat(route.target.chatID) &&
+        return agentExcerptDraft?.route == route && active?.chatID == route.target.chatID &&
             sheet == nil && scenePhase == .active && store.isCurrentAgentExcerptRoute(route)
     }
 
@@ -343,10 +350,26 @@ struct RoomRootView: View {
     }
 }
 
+private struct RoomChatVisit: Hashable {
+    let chatID: String
+    let manualUnread: RoomConversationOpenRead?
+
+    @MainActor
+    init(_ chat: RoomChat, store: RoomStore) {
+        chatID = chat.id
+        manualUnread = store.manualUnreadAtOpen(chat)
+    }
+}
+
 private enum RoomWorkspaceDestination: Hashable {
-    case chat(String)
+    case chat(RoomChatVisit)
     case contact(RoomContactRoute)
     case encryptedChats(RoomMatrixOwner)
+
+    var chatID: String? {
+        if case .chat(let visit) = self { return visit.chatID }
+        return nil
+    }
 }
 
 private enum RoomInboxDestination: Hashable {
@@ -428,6 +451,7 @@ private struct RoomHeaderActions: ToolbarContent {
 
 private enum RoomChatFilter: String, CaseIterable, Identifiable {
     case all = "All"
+    case unread = "Unread"
     case agents = "Agents"
     case people = "People"
 
@@ -436,6 +460,7 @@ private enum RoomChatFilter: String, CaseIterable, Identifiable {
     func includes(_ chat: RoomChat) -> Bool {
         switch self {
         case .all: true
+        case .unread: chat.isUnread
         case .agents: chat.isRoomAgent
         case .people: !chat.isRoomAgent
         }
@@ -497,8 +522,8 @@ private struct RoomChatList: View {
             if !pinned.isEmpty {
                 RoomPinnedStrip {
                     ForEach(pinned) { chat in
-                        NavigationLink(value: RoomWorkspaceDestination.chat(chat.id)) {
-                            RoomPinnedIdentity(name: chat.title, unread: chat.unreadCount > 0,
+                        NavigationLink(value: RoomWorkspaceDestination.chat(.init(chat, store: store))) {
+                            RoomPinnedIdentity(name: chat.title, unread: chat.readAccessibilityValue, unreadCount: chat.unreadBadgeCount,
                                                presence: chat.directoryPresence) {
                                 RoomAvatar(name: chat.title, kind: chat.avatarKind, size: RoomDirectoryMetrics.pinnedPortraitSize,
                                            content: store.avatar(for: chat), store: store)
@@ -597,11 +622,11 @@ private struct RoomChatList: View {
     private func chatRow(_ chat: RoomChat) -> some View {
         let preference = store.organization(of: chat)
         let previewRequest = isActive ? store.chatPreviewRequest(for: chat) : nil
-        return NavigationLink(value: RoomWorkspaceDestination.chat(chat.id)) {
+        return NavigationLink(value: RoomWorkspaceDestination.chat(.init(chat, store: store))) {
             RoomChatRow(chat: chat, store: store, pinned: preference?.pinned == true, muted: preference?.muted == true)
         }
         .roomDirectoryListRow()
-        .accessibilityValue(chat.directoryPresence?.label ?? "")
+        .accessibilityValue([chat.readAccessibilityValue, chat.directoryPresence?.label].compactMap { $0 }.formatted(.list(type: .and)))
         .accessibilityIdentifier("room-chat-\(chat.id)")
         .roomRowActions(chatActions(chat))
         .task(id: previewRequest) {
@@ -628,7 +653,14 @@ private struct RoomChatList: View {
                 })
             }
         }
-        if chat.unreadCount > 0 && store.canMarkRead(chat) {
+        let operation: RoomConversationRead.Operation = chat.isUnread ? .markRead : .markUnread
+        if let action = store.conversationReadAction(for: chat, operation: operation) {
+            actions.append(.init(id: chat.isUnread ? "room-chat-mark-read" : "room-chat-mark-unread",
+                                 title: chat.isUnread ? "Mark as read" : "Mark as unread",
+                                 symbol: chat.isUnread ? "envelope.open" : "envelope.badge") {
+                Task { await store.changeConversationRead(action) }
+            })
+        } else if chat.isUnread && store.canMarkRead(chat) {
             actions.append(.init(id: "room-chat-mark-read", title: "Mark as read", symbol: "envelope.open") {
                 Task { await store.markRead(chat, sessionID: sessionID) }
             })
@@ -656,6 +688,8 @@ private struct RoomChatList: View {
             RoomEmptyView(title: "No archived chats", symbol: "archivebox", detail: "Archived conversations will appear here.")
         } else if store.busy && store.chats.isEmpty {
             RoomLoadingView(title: "Loading chats")
+        } else if filter == .unread {
+            ContentUnavailableView("No unread chats", systemImage: "envelope.open")
         } else if store.chats.isEmpty {
             RoomEmptyView(
                 title: "Start a conversation",
@@ -692,7 +726,7 @@ private struct RoomChatRow: View {
             layout {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(chat.title)
-                        .font(.body.weight(chat.unreadCount > 0 ? .bold : .semibold))
+                        .font(.body.weight(chat.isUnread ? .bold : .semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(accessibilitySize ? nil : 1)
                     if !preview.isEmpty {
@@ -705,7 +739,7 @@ private struct RoomChatRow: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                if chat.time != nil || pinned || muted || chat.unreadCount > 0 {
+                if chat.time != nil || pinned || muted || chat.isUnread {
                     metadata
                         .fixedSize(horizontal: !accessibilitySize, vertical: false)
                 }
@@ -720,7 +754,7 @@ private struct RoomChatRow: View {
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
-            if chat.unreadCount > 0 || pinned || muted {
+            if chat.isUnread || pinned || muted {
                 HStack(spacing: 6) {
                     if pinned {
                         Image(systemName: "pin.fill")
@@ -734,11 +768,9 @@ private struct RoomChatRow: View {
                             .foregroundStyle(.secondary)
                             .accessibilityLabel("Muted")
                     }
-                    if chat.unreadCount > 0 {
-                        Image(systemName: "circle.fill")
-                            .font(.system(size: 8))
-                            .foregroundStyle(RoomTheme.accent)
-                            .accessibilityLabel("Unread")
+                    if chat.isUnread {
+                        RoomChatUnreadIndicator(count: chat.unreadBadgeCount)
+                            .accessibilityHidden(true)
                     }
                 }
             }
@@ -1654,7 +1686,7 @@ private struct RoomFriendsList: View {
                 if store.accountSessionID == route.sessionID { sheet = .edit(route, preference) }
             })
         }
-        if let chat = store.chats.first(where: { $0.kind == .friend && $0.id == contact.id && $0.unreadCount > 0 }) {
+        if let chat = store.chats.first(where: { $0.kind == .friend && $0.id == contact.id && $0.isUnread }), store.canMarkRead(chat) {
             actions.append(.init(id: "room-contact-mark-read", title: "Mark as read", symbol: "envelope.open") {
                 Task { await store.markRead(chat, sessionID: route.sessionID) }
             })

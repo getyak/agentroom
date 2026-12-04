@@ -1,4 +1,4 @@
-export type AgentCardShareTarget = { kind: "card"; token: string; handoff?: string };
+export type AgentCardShareTarget = { kind: "card"; token: string; handoff?: string; openReadVersion?: number };
 export type FriendShareTarget =
   | { kind: "friend"; token: string }
   | { kind: "contact"; code: string }
@@ -19,7 +19,12 @@ export function readFriendShareHash(hash: string): FriendShareTarget | null {
   const card = fields.get("card"), handoff = fields.get("handoff");
   if (card && shareToken.test(card)) {
     if (fields.size === 1) return { kind: "card", token: card };
-    if (fields.size === 2 && handoff && shareToken.test(handoff)) return { kind: "card", token: card, handoff };
+    if (handoff && shareToken.test(handoff)) {
+      if (fields.size === 2) return { kind: "card", token: card, handoff };
+      const rawVersion = fields.get("openReadVersion");
+      const openReadVersion = rawVersion && /^[1-9][0-9]*$/.test(rawVersion) ? Number(rawVersion) : NaN;
+      if (fields.size === 3 && Number.isSafeInteger(openReadVersion)) return { kind: "card", token: card, handoff, openReadVersion };
+    }
   }
   const groupId = fields.get("group"), agentId = fields.get("agent");
   if (fields.size === 2 && groupId?.startsWith("fg_") && opaque.test(groupId.slice(3)) && agentId && opaque.test(agentId)) {
@@ -31,7 +36,9 @@ export function readFriendShareHash(hash: string): FriendShareTarget | null {
 function shareFragment(target: FriendShareTarget): string {
   if (target.kind === "friend") return new URLSearchParams({ invite: target.token }).toString();
   if (target.kind === "contact") return new URLSearchParams({ contact: target.code }).toString();
-  if (target.kind === "card") return new URLSearchParams({ card: target.token, ...(target.handoff && { handoff: target.handoff }) }).toString();
+  if (target.kind === "card") return new URLSearchParams({ card: target.token,
+    ...(target.handoff && { handoff: target.handoff, ...(target.openReadVersion && { openReadVersion: String(target.openReadVersion) }) }),
+  }).toString();
   return new URLSearchParams({ group: target.groupId, agent: target.agentId }).toString();
 }
 

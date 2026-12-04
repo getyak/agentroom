@@ -566,6 +566,11 @@
 "offline" = "离线";
 "online" = "在线";
 "Mark as read" = "标记为已读";
+"Mark as unread" = "标记为未读";
+"Marked as unread" = "已标记为未读";
+"Unread" = "未读";
+"%lld unread messages" = "%lld 条未读消息";
+"No unread chats" = "没有未读会话";
 "Edit tags" = "编辑标签";
 "Pin contact" = "置顶联系人";
 "Unpin contact" = "取消置顶";

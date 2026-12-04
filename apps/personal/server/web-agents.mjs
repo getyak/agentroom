@@ -112,6 +112,7 @@ function replyText(parts) {
 
 export class WebAgentService {
   constructor(directory, accounts, entries, clock) {
+    this.directory = directory;
     this.db = directory.db;
     this.clock = clock;
     this.accountMac = accounts.mac.bind(accounts);
@@ -142,12 +143,32 @@ export class WebAgentService {
     if (!columns.some(field => field.name === 'cleared_at')) this.db.exec('ALTER TABLE web_agent_turns ADD COLUMN cleared_at INTEGER');
     if (!columns.some(field => field.name === 'read_version')) this.db.exec('ALTER TABLE web_agent_turns ADD COLUMN read_version INTEGER NOT NULL DEFAULT 0');
     if (!columns.some(field => field.name === 'read_at')) this.db.exec('ALTER TABLE web_agent_turns ADD COLUMN read_at INTEGER');
+    if (!columns.some(field => field.name === 'read_sequence')) this.transaction(() => {
+      this.db.exec(`
+        ALTER TABLE web_agent_turns ADD COLUMN read_sequence INTEGER NOT NULL DEFAULT 0;
+        UPDATE web_agent_turns SET read_sequence=rowid WHERE cleared_at IS NULL AND status IN (${terminalStatuses});
+      `);
+    }, true);
     this.db.exec(`
+      CREATE TABLE IF NOT EXISTS web_agent_read_clock (id INTEGER PRIMARY KEY CHECK(id=1), sequence INTEGER NOT NULL);
+      INSERT OR IGNORE INTO web_agent_read_clock SELECT 1,coalesce(max(read_sequence),0) FROM web_agent_turns;
       CREATE INDEX IF NOT EXISTS web_agent_unread ON web_agent_turns(owner, agent)
         WHERE read_at IS NULL AND cleared_at IS NULL AND status IN (${terminalStatuses});
       CREATE TRIGGER IF NOT EXISTS web_agent_read_version AFTER UPDATE OF status,reply,error ON web_agent_turns
         WHEN NEW.cleared_at IS NULL AND (NEW.status IS NOT OLD.status OR NEW.reply IS NOT OLD.reply OR NEW.error IS NOT OLD.error)
         BEGIN UPDATE web_agent_turns SET read_version=OLD.read_version+1,read_at=NULL WHERE id=NEW.id; END;
+      CREATE TRIGGER IF NOT EXISTS web_agent_read_sequence AFTER UPDATE OF read_version ON web_agent_turns
+        WHEN NEW.cleared_at IS NULL AND NEW.status IN (${terminalStatuses}) AND NEW.read_version<>OLD.read_version
+        BEGIN
+          UPDATE web_agent_read_clock SET sequence=sequence+1 WHERE id=1;
+          UPDATE web_agent_turns SET read_sequence=(SELECT sequence FROM web_agent_read_clock WHERE id=1) WHERE id=NEW.id;
+        END;
+      CREATE TRIGGER IF NOT EXISTS web_agent_insert_read_sequence AFTER INSERT ON web_agent_turns
+        WHEN NEW.cleared_at IS NULL AND NEW.status IN (${terminalStatuses})
+        BEGIN
+          UPDATE web_agent_read_clock SET sequence=sequence+1 WHERE id=1;
+          UPDATE web_agent_turns SET read_sequence=(SELECT sequence FROM web_agent_read_clock WHERE id=1) WHERE id=NEW.id;
+        END;
     `);
     this.db.function('web_agent_search_normalize', { deterministic: true }, value => (value ?? '').normalize('NFC').toLowerCase());
     if (this.catalog.size) {
@@ -171,7 +192,7 @@ export class WebAgentService {
         const entry = this.agentFor(owner, id);
         if (!entry) return [];
         const unreadCount = this.unread(owner, id);
-        return [{ ...entry.view, ...(unreadCount && { unreadCount }) }];
+        return [{ ...entry.view, ...(unreadCount && { unreadCount, readSequence: this.latestReadSequence(owner, id) }) }];
       });
       return { agents };
     }
@@ -209,6 +230,25 @@ export class WebAgentService {
       AND cleared_at IS NULL AND status IN (${terminalStatuses})`).get(owner, agent).count;
   }
 
+  latestReadSequence(owner, agent) {
+    return this.db.prepare(`SELECT COALESCE(MAX(read_sequence),0) AS sequence FROM web_agent_turns
+      WHERE owner=? AND agent=? AND cleared_at IS NULL AND status IN (${terminalStatuses})`).get(owner, agent).sequence;
+  }
+
+  conversationReadHeads(owner) {
+    return [...this.catalog.keys()].flatMap(id => {
+      if (!this.agentFor(owner, id)) return [];
+      const sequence = this.latestReadSequence(owner, id);
+      return sequence ? [{ key: `agent/${id}`, sequence }] : [];
+    });
+  }
+
+  acknowledgeReadThrough(owner, agent, sequence) {
+    this.db.prepare(`UPDATE web_agent_turns SET read_at=? WHERE owner=? AND agent=? AND read_at IS NULL
+      AND cleared_at IS NULL AND status IN (${terminalStatuses}) AND read_sequence BETWEEN 1 AND ?`)
+      .run(this.clock(), owner, agent, sequence);
+  }
+
   read(owner, { agentId: agent, epoch, receipts }) {
     if (!Number.isSafeInteger(epoch) || epoch < 0 || !Array.isArray(receipts) || !receipts.length || receipts.length > pageSize ||
         receipts.some(receipt => !receipt || typeof receipt.id !== 'string' || !jobId.test(receipt.id) ||
@@ -219,7 +259,9 @@ export class WebAgentService {
         const update = this.db.prepare(`UPDATE web_agent_turns SET read_at=? WHERE owner=? AND agent=? AND id=? AND read_version=?
           AND read_at IS NULL AND cleared_at IS NULL AND status IN (${terminalStatuses})`);
         const now = this.clock();
-        for (const receipt of receipts) update.run(now, owner, agent, receipt.id, receipt.version);
+        let changed = false;
+        for (const receipt of receipts) changed = Boolean(update.run(now, owner, agent, receipt.id, receipt.version).changes) || changed;
+        if (changed) this.directory.bump(owner);
       }
       return { epoch: current, unreadCount: this.unread(owner, agent) };
     }, true);

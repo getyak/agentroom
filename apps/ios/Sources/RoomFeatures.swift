@@ -8,6 +8,7 @@ struct RoomChatView: View {
     let chat: RoomChat
     let isActiveChat: Bool
     let allowReadObservation: Bool
+    let manualUnreadAtOpen: RoomConversationOpenRead?
     let openContact: (() -> Void)?
     let stageForward: (RoomChat, String) -> Bool
     let excerpt: RoomAgentExcerptRoute?
@@ -28,6 +29,8 @@ struct RoomChatView: View {
     @State private var opensFilesAfterPanel = false
     @State private var dictationError: String?
     @State private var visibleTailID: String?
+    @State private var visibleAgentReplies: Set<String> = []
+    @State private var timelineReadGeneration = 0
     @State private var topVisibleMessageID: String?
     @State private var olderHistoryRequest: OlderHistoryRequest?
     @State private var olderHistoryError: RoomFriendsHistoryContext?
@@ -68,6 +71,16 @@ struct RoomChatView: View {
         let sessionID: UUID
         let generation: Int
         let synchronizes: Bool
+    }
+
+    private struct VisibleAgentRead: Equatable {
+        let tail: RoomStore.AgentReadTail
+        let sessionID: UUID
+    }
+
+    private struct OpenRead: Equatable {
+        let ticket: RoomConversationOpenRead
+        let generation: Int
     }
 
     private struct OlderHistoryRequest: Equatable {
@@ -125,12 +138,29 @@ struct RoomChatView: View {
         return messages.first { $0.id == id && $0.friendImage != nil }
     }
 
+    private var canObserveTimeline: Bool {
+        allowReadObservation && scenePhase == .active && !showsGroupRoster && viewingPhoto == nil && composerSheet == nil
+            && excerptReview == nil && !showsTextFileImporter && !confirmsDiscardingAttachmentRetry && uncertainTextRemoval == nil
+    }
+
     private var visibleRead: VisibleRead? {
-        guard allowReadObservation, scenePhase == .active, !showsGroupRoster, viewingPhoto == nil, composerSheet == nil,
+        guard canObserveTimeline,
               let tail = store.friendsReadTailID(in: chat), visibleTailID == tail else { return nil }
         return VisibleRead(messageId: tail, sessionID: store.accountSessionID,
                            generation: store.friendsTimelineGeneration,
                            synchronizes: store.supportsPrivateReadPositions)
+    }
+
+    private var visibleAgentRead: VisibleAgentRead? {
+        guard canObserveTimeline, timelineReadGeneration > 0, let tail = store.agentReadTail(in: chat),
+              visibleAgentReplies.contains(tail.messageID) else { return nil }
+        return .init(tail: tail, sessionID: store.accountSessionID)
+    }
+
+    private var openRead: OpenRead? {
+        guard canObserveTimeline, timelineReadGeneration > 0, let ticket = manualUnreadAtOpen,
+              store.messages[chat.id] != nil, store.canClearManualUnread(ticket, in: chat) else { return nil }
+        return .init(ticket: ticket, generation: timelineReadGeneration)
     }
 
     private var groupDetail: FriendGroupDetail? { store.groupDetails[chat.id] }
@@ -157,6 +187,8 @@ struct RoomChatView: View {
         let tailID = messages.last?.id
         let pendingText = store.pendingFriendsText(in: chat)
         let read = visibleRead
+        let agentRead = visibleAgentRead
+        let opened = openRead
         let olderRequest = activeHistoryRequest
         let pickerID = textFilePickerID
         let reaction = reactionAttempt?.context == reactionAccess ? reactionAttempt : nil
@@ -379,7 +411,7 @@ struct RoomChatView: View {
         .task(id: RoomChatPhotoTaskKey(scope: photoScope, attempt: photoSelection)) { await preparePhoto(photoSelection) }
         .task(id: RoomChatPhotoTaskKey(scope: photoScope,
                                       attempt: RoomChatPhotoReadKey(messageID: viewingPhoto?.id, attempt: photoViewer.attempt))) { await readPhoto() }
-        .refreshable { await store.loadMessages(chat: chat) }
+        .refreshable { await refreshTimeline() }
         .task(id: olderRequest) {
             guard let olderRequest else { return }
             await loadOlderHistory(olderRequest)
@@ -394,6 +426,14 @@ struct RoomChatView: View {
             guard let read else { return }
             await store.observeFriendsRead(chat, messageId: read.messageId, sessionID: read.sessionID)
         }
+        .onChange(of: agentRead, initial: true) { _, agentRead in
+            guard let agentRead else { return }
+            store.observeAgentRead(chat, tail: agentRead.tail, sessionID: agentRead.sessionID)
+        }
+        .task(id: opened) {
+            guard let opened else { return }
+            await store.clearManualUnread(opened.ticket, in: chat)
+        }
         .onChange(of: store.messages[chat.id] == nil) { _, unavailable in
             if unavailable {
                 replyTarget = nil
@@ -406,9 +446,8 @@ struct RoomChatView: View {
         .task(id: TimelineLoad(phase: scenePhase,
                                friendsGeneration: chat.kind == .agent ? nil : store.friendsTimelineGeneration)) {
             guard scenePhase == .active else { return }
-            await store.loadMessages(chat: chat)
+            await refreshTimeline()
             if !Task.isCancelled { store.startFriendsText(in: chat) }
-            attemptedLoad = true
             while !Task.isCancelled {
                 do {
                     // Friends timelines also refresh on a new account revision.
@@ -417,9 +456,16 @@ struct RoomChatView: View {
                     return
                 }
                 guard !Task.isCancelled else { return }
-                await store.loadMessages(chat: chat)
+                await refreshTimeline()
             }
         }
+    }
+
+    private func refreshTimeline() async {
+        let loaded = await store.loadMessages(chat: chat)
+        guard !Task.isCancelled else { return }
+        attemptedLoad = true
+        if loaded { timelineReadGeneration += 1 }
     }
 
     private func titleDisclosure(purpose: LocalizedStringKey, action: @escaping () -> Void) -> some View {
@@ -458,6 +504,11 @@ struct RoomChatView: View {
                     messageRow(entry.message, previous: entry.previous, scroll: scroll)
                 }
                 .id(entry.message.id)
+                .onScrollVisibilityChange(threshold: 0.001) { visible in
+                    guard chat.kind == .agent, !entry.message.isMine else { return }
+                    if visible { visibleAgentReplies.insert(entry.message.id) }
+                    else { visibleAgentReplies.remove(entry.message.id) }
+                }
             }
             ForEach(pending, id: \.id) { approval in
                 NavigationLink {

@@ -57,6 +57,56 @@ async function befriend(first, second) {
   return (await second.act('respond', { code: first.code, version: relationship.version, decision: 'accept' })).relationship;
 }
 
+test('manual unread survives a second open client and only a new visit clears its version', async t => {
+  const login = await fixture(t);
+  const phone = await login('reader'), web = await login('reader', true), mac = await login('reader'), peer = await login('peer');
+  await befriend(phone, peer);
+  const key = `direct/${peer.code}`;
+  const change = (client, operation, version, extra = {}) => client.act('conversation-read', { actorCode: client.code, key, operation, version, ...extra });
+  const marker = async client => (await client.act()).conversationReads.find(item => item.key === key);
+  const { message: first } = await peer.act('send', { code: phone.code, text: 'First', clientId: randomUUID() });
+  const snapshot = await mac.act();
+  assert.deepEqual(snapshot.conversationReads, []);
+  assert.deepEqual(snapshot.conversationReadHeads.find(item => item.key === key), { key, messageId: first.id });
+  const watched = web.act('watch', { revision: snapshot.revision });
+  assert.deepEqual((await change(phone, 'mark-unread', 0)).read, { key, version: 1, manualUnread: true });
+  assert.equal((await watched).revision, snapshot.revision + 1);
+  await mac.read({ code: peer.code, messageId: first.id });
+  assert.deepEqual((await change(web, 'open', 0)).read, { key, version: 1, manualUnread: true });
+  assert.deepEqual(await marker(mac), { key, version: 1, manualUnread: true });
+  assert.deepEqual((await peer.act()).conversationReads, []);
+  assert.deepEqual((await change(web, 'open', 1)).read, { key, version: 2, manualUnread: false });
+  assert.equal((await marker(phone)).manualUnread, false);
+
+  await change(mac, 'mark-unread', 2);
+  const { message: second } = await peer.act('send', { code: phone.code, text: 'New message', clientId: randomUUID() });
+  assert.equal((await phone.call('conversation-read', { actorCode: phone.code, key, operation: 'mark-read', version: 2 })).status, 409);
+  assert.deepEqual((await change(phone, 'mark-read', 3, { messageId: first.id })).read, { key, version: 4, manualUnread: false });
+  assert.equal((await web.act()).friendInbox.direct.find(row => row.code === peer.code).unread, true);
+  await web.read({ code: peer.code, messageId: second.id });
+  assert.equal((await mac.act()).friendInbox.direct.find(row => row.code === peer.code).unread, false);
+});
+
+test('group heads exclude old history and a list read preserves newer incoming messages', async t => {
+  const login = await fixture(t);
+  const host = await login('host'), phone = await login('reader'), web = await login('reader', true), peer = await login('outsider');
+  await befriend(host, phone);
+  const { room } = await host.act('group-create', { title: 'Group', people: [phone.code], clientId: randomUUID() });
+  const key = `group/${room.id}`;
+  const send = text => host.act('group-send', { groupId: room.id, text, clientId: randomUUID() });
+  await send('Before joining');
+  await phone.act('group-answer', { groupId: room.id, decision: 'join' });
+  assert.equal((await phone.act()).conversationReadHeads.find(item => item.key === key), undefined);
+  const { message: first } = await send('Visible');
+  const snapshot = (await web.act()).conversationReadHeads.find(item => item.key === key);
+  assert.deepEqual(snapshot, { key, messageId: first.id });
+  await send('Arrived after action snapshot');
+  assert.equal((await peer.call('conversation-read', { actorCode: peer.code, key, operation: 'mark-unread', version: 0 })).status, 403);
+  await phone.act('conversation-read', { actorCode: phone.code, key, operation: 'mark-read', version: 0, messageId: snapshot.messageId });
+  assert.deepEqual((await web.act()).friendInbox.groupUnread, [room.id]);
+  assert.deepEqual((await host.act()).conversationReads, []);
+});
+
 test('foreground outgoing receipts are opt-in and appear only to the authenticated sender', async t => {
   const login = await fixture(t);
   const sender = await login('sender');

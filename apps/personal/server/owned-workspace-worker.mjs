@@ -2,8 +2,9 @@ import { randomBytes } from 'node:crypto';
 import { maximumWorkspaceResultBytes } from './owned-workspace-relay.mjs';
 
 function boundedResult(value) {
-  const { id, title, agentId, messages } = value.thread;
-  const thread = { id, title, agentId, messages: [], truncated: value.thread.truncated === true };
+  const { id, title, agentId, messages, readSequence, readBaseline } = value.thread;
+  const thread = { id, title, agentId, messages: [], truncated: value.thread.truncated === true,
+    ...(readSequence !== undefined && { readSequence, readBaseline }) };
   let remaining = maximumWorkspaceResultBytes - Buffer.byteLength(JSON.stringify({ thread })) - 32;
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index];

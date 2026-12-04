@@ -58,6 +58,20 @@ export function notificationItems(thread, unread, now, control = () => null) {
   return { id: thread.id, title: thread.kind === 'group' || thread.kind === 'direct' ? thread.title : '', group: thread.kind === 'group', attention, results };
 }
 
+// Agent replies are appended to the persisted transcript. Count only assistant
+// messages, so activity updates and the owner's sends never advance this position.
+export function assistantReadPosition(store, thread) {
+  const seen = store.get('thread_read', thread.id)?.messageId;
+  let readSequence = 0, readBaseline = 0, readHeadMessageId;
+  for (const message of thread.messages ?? []) {
+    if (message.role !== 'assistant') continue;
+    readSequence++;
+    readHeadMessageId = message.id;
+    if (message.id === seen) readBaseline = readSequence;
+  }
+  return { readSequence, readBaseline, ...(readHeadMessageId && { readHeadMessageId }) };
+}
+
 /** Workspace-owned read cursors. Message IDs bound acknowledgments to a rendered snapshot. */
 export class UnreadMessages {
   constructor(store) {
@@ -80,6 +94,11 @@ export class UnreadMessages {
 
   state(thread) {
     return { unreadCount: this.incoming(thread).length };
+  }
+
+  projection(thread) {
+    const position = assistantReadPosition(this.store, thread);
+    return { ...position, unreadCount: position.readSequence - position.readBaseline };
   }
 
   markRead(threadId, messageId) {

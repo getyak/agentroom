@@ -6,11 +6,14 @@ const sessionBindingPattern = /^[a-f0-9]{64}$/;
 
 export type AgentCardConversation = {
   conversation: { id: string; nickname: string };
+  readSequence?: number;
+  readBaseline?: number;
   messages: {
     id: string;
     role: "visitor" | "agent";
     text: string;
     createdAt?: number;
+    readSequence?: number;
     status?: "pending" | "queued" | "running" | "sent" | "failed" | "denied" | "withdrawn";
   }[];
   access: "unrequested" | "pending" | "allowed" | "denied";

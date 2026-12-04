@@ -196,6 +196,9 @@ export type ThreadSummary = {
   pendingApprovals?: number;
   attentionKind?: Exclude<import("./desktop-contract").PersonalNotificationKind, "result"> | null;
   unreadCount?: number;
+  readSequence?: number;
+  readBaseline?: number;
+  readHeadMessageId?: string;
 };
 export type Thread = ThreadSummary & {
   localTextSendClientIds?: string[];
