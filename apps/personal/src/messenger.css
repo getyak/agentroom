@@ -2,12 +2,10 @@
 
 /* Portraits carry identity, and text carries the reply. */
 .im-app {
-  --pile-canvas: #fff; --pile-paper: #fff; --pile-sidebar: #f3f5f7;
-  --pile-line: #e3e8ec; --pile-incoming: #f2f2f2;
-  --im-blue: var(--pile-blue); --im-blue-soft: var(--pile-lilac); --im-bg: var(--pile-canvas);
-  --im-paper: var(--pile-paper); --im-ink: var(--pile-ink); --im-muted: var(--pile-muted); --im-line: var(--pile-line);
+  --im-blue: var(--pile-blue); --im-blue-soft: var(--pile-lilac); --im-bg: #fff;
+  --im-paper: #fff; --im-ink: var(--pile-ink); --im-muted: var(--pile-muted); --im-line: #e3e8ec;
   --im-outgoing: var(--pile-fill); --im-hover: color-mix(in srgb, var(--im-blue) 7%, transparent);
-  --im-incoming: var(--pile-incoming); --im-sidebar: var(--pile-sidebar);
+  --im-incoming: #f2f2f2; --im-sidebar: #f3f5f7;
   --im-well: color-mix(in srgb, var(--im-ink) 5%, transparent); --im-selection: var(--im-paper);
   --im-row-shadow: 0 1px 3px rgb(25 30 43 / 6%), inset 0 0 0 1px rgb(25 30 43 / 3%);
   --attention: #86580b; --attention-soft: #fff0d6; --porch: #f2a93b; --danger: var(--pile-danger);
@@ -323,6 +321,8 @@
 .im-native .im-header { min-height: 86px; }
 @media (prefers-color-scheme: dark) {
   .im-app {
+    --im-bg: #1d232a; --im-paper: #262e36; --im-sidebar: #232a32;
+    --im-line: #39434e; --im-incoming: #343434;
     --im-well: rgb(0 0 0 / 15%);
     --im-selection: #35363e;
     --im-row-shadow: 0 1px 3px #0002, inset 0 0 0 1px #ffffff08;
