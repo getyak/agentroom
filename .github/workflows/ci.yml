@@ -95,6 +95,7 @@ jobs:
           AGENTROOM_CARDS_EVIDENCE_DIR=output/playwright/local-agent-cards node dev/local-agent-cards-acceptance.mjs
           node dev/platform-agent-cards-acceptance.mjs
           node dev/chat-tools-acceptance.mjs
+          AGENTROOM_EVIDENCE_DIR="$RUNNER_TEMP/discovery-eval" node dev/discovery-browser-eval.mjs
           node dev/cc-switch-acceptance.mjs
           AGENTROOM_EVIDENCE_DIR=output/playwright/integrated-groups node dev/integrated-groups-acceptance.mjs
           ROOMIE_EVIDENCE_DIR=output/playwright/roomie node dev/roomie-acceptance.mjs
@@ -131,6 +132,7 @@ jobs:
             output/playwright/group-avatars/
             output/playwright/agent-profile-ui/
             ${{ runner.temp }}/friend-agent-roster/
+            ${{ runner.temp }}/discovery-eval/
             output/playwright/local-agent-cards/
             output/playwright/platform-agent-cards/
             output/playwright/cc-switch/

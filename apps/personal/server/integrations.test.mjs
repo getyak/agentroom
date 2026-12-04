@@ -44,6 +44,248 @@ async function provider(t, handler) {
 }
 const sendJSON = (response, body, status = 200) => { response.writeHead(status, { 'Content-Type': 'application/json' }); response.end(JSON.stringify(body)); };
 
+test('A2A preview reads metadata and pins the original endpoint and tenant before confirmation', async t => {
+  const token = 'synthetic-preview-private-token';
+  const reads = [];
+  let route = '/rpc', tenant = 'workspace';
+  const base = await provider(t, (req, res) => {
+    reads.push(req.method);
+    sendJSON(res, { name: 'Preview agent', description: `Public description ${token}`, skills: [{ name: 'Inspect task', description: token }],
+      capabilities: { extensions: [{ uri: 'https://github.com/google-a2a/a2a-x402/v0.1', required: false }] },
+      securitySchemes: { bearer: { httpAuthSecurityScheme: { scheme: 'Bearer' } } },
+      securityRequirements: [{ schemes: { bearer: {} } }],
+      supportedInterfaces: [{ url: `http://${req.headers.host}${route}`, protocolBinding: 'HTTP+JSON', protocolVersion: '1.0', tenant }] });
+  });
+  const { app, request } = await fixture(t);
+  const input = { url: base, token };
+  const preview = await request('/integrations/preview', input);
+  assert.equal(preview.status, 200);
+  assert.deepEqual(preview.body, { type: 'a2a', url: base + '/rpc', name: 'Preview agent', previewKey: preview.body.previewKey, description: 'Public description [REDACTED]',
+    skills: [{ name: 'Inspect task', description: '[REDACTED]' }], requiresAuth: true, paymentDeclared: true,
+    routing: { protocolBinding: 'HTTP+JSON', protocolVersion: '1.0', tenant: 'workspace' } });
+  assert.match(preview.body.previewKey, /\S+/);
+  assert.equal(app.store.list('connection').length, 0);
+  assert.equal(app.store.vault.recordNames().length, 0);
+  assert.equal(app.store.vault.keyExists(), false);
+  assert.equal((await request('/integrations/connect', { ...input, token: 'different-private-token', previewKey: preview.body.previewKey })).body.error.code, 'integration_preview_changed');
+  route = '/other';
+  assert.equal((await request('/integrations/connect', { ...input, previewKey: preview.body.previewKey })).body.error.code, 'integration_preview_changed');
+  route = '/rpc'; tenant = 'another-workspace';
+  assert.equal((await request('/integrations/connect', { ...input, previewKey: preview.body.previewKey })).body.error.code, 'integration_preview_changed');
+  tenant = 'workspace';
+  assert.equal(app.store.list('connection').length, 0);
+  const saved = await request('/integrations/connect', { ...input, previewKey: preview.body.previewKey, clientId: 'verified-a2a-preview' });
+  assert.equal(saved.status, 201);
+  assert.equal(saved.body.type, 'a2a');
+  assert.equal(saved.body.url, base + '/rpc');
+  const again = await request('/integrations/preview', input);
+  assert.equal(again.body.connectionId, saved.body.id);
+  assert.equal((await request('/integrations/connect', { ...input, previewKey: again.body.previewKey })).body.id, saved.body.id);
+  assert.equal(app.store.list('connection').length, 1);
+  assert.ok(reads.length > 0 && reads.every(method => method === 'GET'));
+});
+
+test('preview preserves unsupported A2A cards and rejects cross-origin routing', async t => {
+  let required = true;
+  const seen = [];
+  const foreign = await provider(t, (_req, res) => { seen.push('foreign'); res.writeHead(404).end(); });
+  const base = await provider(t, (req, res) => {
+    seen.push(req.method);
+    sendJSON(res, { name: 'Synthetic card', capabilities: { extensions: [{ uri: 'https://example.test/required', required }] },
+      url: foreign + '/a2a' });
+  });
+  const { request, app } = await fixture(t);
+  assert.equal((await request('/integrations/preview', { url: base })).body.error.code, 'unsupported_a2a_extension');
+  required = false;
+  assert.equal((await request('/integrations/preview', { url: base })).body.error.code, 'cross_origin_agent_card');
+  assert.deepEqual(seen, ['GET', 'GET']);
+  assert.equal(app.store.list('connection').length, 0);
+});
+
+test('confirmation sends bearer only to a reviewed A2A route and defers avatar read until the review matches', async t => {
+  const token = 'synthetic-derived-route-token';
+  const derivedReads = [];
+  let route = '/agent', tenant = 'workspace', paid = false;
+  const base = await provider(t, (req, res) => {
+    if (req.url === '/card.json') return sendJSON(res, { name: 'Routed Agent', capabilities: { extendedAgentCard: true },
+      supportedInterfaces: [{ url: route, protocolBinding: 'HTTP+JSON', protocolVersion: '1.0', tenant }] });
+    derivedReads.push([req.url, req.headers.authorization]);
+    if (req.url.endsWith('/extendedAgentCard')) {
+      return sendJSON(res, { name: 'Authorized Agent', iconUrl: '/avatar.png', metadata: { registryPaymentModel: paid ? 'paid' : 'free' } });
+    }
+    return res.writeHead(404).end();
+  });
+  const { app, request } = await fixture(t);
+  const input = { url: base + '/card.json', token };
+  const preview = await request('/integrations/preview', input);
+  assert.equal(preview.status, 200);
+  assert.deepEqual(derivedReads.splice(0), [['/agent/workspace/extendedAgentCard', `Bearer ${token}`]]);
+  route = '/other';
+  assert.equal((await request('/integrations/connect', { ...input, previewKey: preview.body.previewKey })).body.error.code, 'integration_preview_changed');
+  route = '/agent'; tenant = 'unreviewed';
+  assert.equal((await request('/integrations/connect', { ...input, previewKey: preview.body.previewKey })).body.error.code, 'integration_preview_changed');
+  assert.deepEqual(derivedReads.splice(0), []);
+  tenant = 'workspace'; paid = true;
+  assert.equal((await request('/integrations/connect', { ...input, previewKey: preview.body.previewKey })).body.error.code, 'integration_preview_changed');
+  assert.deepEqual(derivedReads.splice(0), [['/agent/workspace/extendedAgentCard', `Bearer ${token}`]]);
+  assert.equal(app.store.list('connection').length, 0);
+  paid = false;
+  assert.equal((await request('/integrations/connect', { ...input, previewKey: preview.body.previewKey })).status, 201);
+  assert.deepEqual(derivedReads, [['/agent/workspace/extendedAgentCard', `Bearer ${token}`], ['/avatar.png', `Bearer ${token}`]]);
+});
+
+test('A2A preview accepts supported security alternatives and blocks unsupported schemes before saving', async t => {
+  const token = 'synthetic-security-preview-token';
+  let security;
+  const methods = [];
+  const base = await provider(t, (req, res) => {
+    methods.push(req.method);
+    sendJSON(res, { ...security, name: 'Auth fixture', url: `http://${req.headers.host}/rpc` });
+  });
+  const { app, request } = await fixture(t);
+  const v1 = {
+    securitySchemes: {
+      oauth: { oauth2SecurityScheme: { flows: {} } },
+      bearer: { httpAuthSecurityScheme: { scheme: 'Bearer' } },
+    },
+    supportedInterfaces: [{ url: '/rpc', protocolBinding: 'JSONRPC', protocolVersion: '1.0' }],
+  };
+  const legacy = {
+    securitySchemes: {
+      key: { type: 'apiKey', name: 'X-Api-Key', in: 'header' },
+      bearer: { type: 'http', scheme: 'bearer' },
+    },
+  };
+  for (const declared of [
+    { ...v1, securityRequirements: [{ schemes: { oauth: { list: ['read'] } } }] },
+    { ...v1, securityRequirements: [{ schemes: { bearer: {}, oauth: {} } }] },
+    { ...legacy, security: [{ key: [] }] },
+    { ...legacy, security: [{ undeclared: [] }] },
+  ]) {
+    security = declared;
+    const blocked = await request('/integrations/preview', { url: base, token });
+    assert.equal(blocked.status, 400);
+    assert.equal(blocked.body.error.code, 'unsupported_a2a_auth');
+  }
+  security = { ...legacy, security: [{ key: [] }, {}] };
+  assert.equal((await request('/integrations/preview', { url: base })).body.requiresAuth, false);
+  security = { ...v1, securityRequirements: [{ schemes: { oauth: {} } }, { schemes: { bearer: {} } }] };
+  const authenticated = await request('/integrations/preview', { url: base });
+  assert.equal(authenticated.status, 200);
+  assert.equal(authenticated.body.requiresAuth, true);
+  assert.equal((await request('/integrations/connect', { url: base, previewKey: authenticated.body.previewKey })).body.error.code, 'integration_auth_required');
+  security = { ...legacy, security: [{ bearer: [] }] };
+  const preview = await request('/integrations/preview', { url: base, token });
+  assert.equal(preview.body.requiresAuth, true);
+  security = { ...legacy, security: [{ key: [] }] };
+  assert.equal((await request('/integrations/connect', { url: base, token, previewKey: preview.body.previewKey })).body.error.code, 'unsupported_a2a_auth');
+  assert.equal(app.store.list('connection').length, 0);
+  assert.ok(methods.every(method => method === 'GET'));
+});
+
+test('A2A payment metadata is disclosed without a request to the task endpoint', async t => {
+  let model = 'freemium', paywall = false;
+  const reads = [];
+  const base = await provider(t, (req, res) => {
+    reads.push([req.method, req.url]);
+    if (paywall) return res.writeHead(402).end();
+    sendJSON(res, { name: 'Synthetic payment declaration', url: `http://${req.headers.host}/tasks`,
+      capabilities: { extensions: [{ uri: 'https://a2a-registry.org/extensions/registry/v1', required: false,
+        params: { payment: { model, protocols: model === 'free' ? [] : ['stripe'], direction: 'inbound' } } }] } });
+  });
+  const { request, app } = await fixture(t);
+  const input = { url: base + '/card.json' };
+  assert.equal((await request('/integrations/preview', input)).body.paymentDeclared, true);
+  model = 'free';
+  assert.equal((await request('/integrations/preview', input)).body.paymentDeclared, false);
+  paywall = true;
+  const blocked = await request('/integrations/preview', input);
+  assert.equal(blocked.status, 402);
+  assert.equal(blocked.body.error.code, 'integration_payment_required');
+  assert.deepEqual(reads, Array.from({ length: 3 }, () => ['GET', '/card.json']));
+  assert.equal(app.store.list('connection').length, 0);
+});
+
+test('MCP preview authenticates read-only and confirms against fresh discovery without executing tools', async t => {
+  const token = 'synthetic-mcp-preview-private-token';
+  const methods = [];
+  let protocolVersion = '2025-11-25', nextSession = 0;
+  const base = await provider(t, async (req, res) => {
+    if (req.method !== 'POST') return res.writeHead(404).end();
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    const rpc = JSON.parse(raw);
+    if (req.headers.authorization !== `Bearer ${token}`) return res.writeHead(401).end();
+    methods.push(rpc.method);
+    if (rpc.method === 'notifications/initialized') return res.writeHead(202).end();
+    if (rpc.method === 'initialize') {
+      res.setHeader('Mcp-Session-Id', `preview-session-${++nextSession}`);
+      return sendJSON(res, { jsonrpc: '2.0', id: rpc.id, result: {
+        protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'Synthetic MCP preview', version: '1.0.0' },
+      } });
+    }
+    if (rpc.method === 'tools/list') return sendJSON(res, { jsonrpc: '2.0', id: rpc.id, result: {
+      tools: [{ name: 'list_preview', description: `Read-only ${token}`, inputSchema: { type: 'object' } }],
+    } });
+    return res.writeHead(405).end();
+  });
+  const { request, app } = await fixture(t);
+  const url = base + '/mcp';
+  assert.equal((await request('/integrations/preview', { url })).body.error.code, 'integration_auth_required');
+  assert.equal((await request('/integrations/preview', { url, token: 'incorrect-synthetic-mcp-token' })).body.error.code, 'integration_auth_rejected');
+  const preview = await request('/integrations/preview', { url, token });
+  assert.equal(preview.status, 200);
+  assert.deepEqual(preview.body, { type: 'mcp', name: 'Synthetic MCP preview', url, requiresAuth: true, paymentDeclared: false,
+    skills: [{ name: 'list_preview', description: 'Read-only [REDACTED]' }], previewKey: preview.body.previewKey });
+  assert.equal(app.store.list('connection').length, 0);
+  assert.equal(app.store.vault.recordNames().length, 0);
+  assert.equal(app.store.vault.keyExists(), false);
+  protocolVersion = '2025-06-18';
+  const changed = await request('/integrations/connect', { url, token, previewKey: preview.body.previewKey });
+  assert.equal(changed.body.error.code, 'integration_preview_changed');
+  assert.equal(app.store.list('connection').length, 0);
+  protocolVersion = '2025-11-25';
+  const accepted = await request('/integrations/connect', { url, token, previewKey: preview.body.previewKey });
+  assert.equal(accepted.status, 201);
+  assert.equal(accepted.body.name, 'Synthetic MCP preview');
+  const savedSession = app.store.require('connection', accepted.body.id).sessionId;
+  const duplicate = await request('/integrations/preview', { url, token });
+  assert.equal(duplicate.body.connectionId, accepted.body.id);
+  assert.equal((await request('/integrations/connect', { url, token, previewKey: duplicate.body.previewKey })).body.id, accepted.body.id);
+  assert.equal(app.store.require('connection', accepted.body.id).sessionId, savedSession);
+  assert.deepEqual(new Set(methods), new Set(['initialize', 'notifications/initialized', 'tools/list']));
+});
+
+test('MCP confirmation returns the binding of the reviewed save even when a subsequent update replaces it', async t => {
+  const base = await provider(t, async (req, res) => {
+    let body = ''; for await (const chunk of req) body += chunk;
+    const rpc = JSON.parse(body);
+    if (rpc.method === 'notifications/initialized') return res.writeHead(202).end();
+    const result = rpc.method === 'initialize'
+      ? { protocolVersion: '2025-11-25', capabilities: { tools: {} }, serverInfo: { name: 'Reviewed presence', version: '1.0.0' } }
+      : { tools: [] };
+    sendJSON(res, { jsonrpc: '2.0', id: rpc.id, result });
+  });
+  const url = base + '/mcp';
+  let workspace;
+  let original;
+  const { app, request } = await fixture(t, { onChange: () => {
+    const saved = workspace?.store.list('connection').find(connection => connection.url === url);
+    if (!saved || original) return;
+    original = saved;
+    workspace.store.put('connection', { ...saved, url: base + '/replacement', credentialVersion: 1 });
+  } });
+  workspace = app;
+  const preview = await request('/integrations/preview', { url });
+  assert.equal(preview.status, 200);
+  const confirmed = await request('/integrations/connect', { url, previewKey: preview.body.previewKey });
+  assert.equal(confirmed.status, 201);
+  assert.equal(confirmed.body.url, original.url);
+  assert.match(confirmed.body.quickBinding, /^[0-9a-f]{64}$/);
+  const catalog = await request('/mcp/access');
+  assert.notEqual(confirmed.body.quickBinding, catalog.body.connections[0].quickBinding);
+});
+
 test('selecting a discovered local agent persists, and accepted work keeps the original executor', async t => {
   let finish; const called = [];
   const { app, request } = await fixture(t, { executeLocalAgent: async input => {

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { Activity, Archive, ArchiveRestore, ArrowDown, ArrowUp, Bell, BellOff, Check, FolderOpen, LockKeyhole, Mail, MailOpen, MessageCircle, Pin, PinOff, Plus, RefreshCw, Search, Settings2, ShieldCheck, SlidersHorizontal, Users } from "lucide-react";
+import { Activity, Archive, ArchiveRestore, ArrowDown, ArrowUp, Bell, BellOff, Check, Compass, FolderOpen, LockKeyhole, Mail, MailOpen, MessageCircle, Pin, PinOff, Plus, RefreshCw, Search, Settings2, ShieldCheck, SlidersHorizontal, Users } from "lucide-react";
 import { Avatar, groupAvatarMembers, type AvatarContact } from "./ContactAvatar";
 import { movePin, normalizePins, togglePin } from "./conversation-pins";
 import { conversationTime } from "./conversation-time";
@@ -13,12 +13,13 @@ import type { ConversationOrganization } from "./conversation-preferences";
 import type { ConversationReading } from "./conversation-reading";
 import type { LocalConversationUnread } from "./use-local-conversation-unread";
 
-export type MessengerScreen = "chats" | "contacts" | "approvals" | "library";
+export type MessengerScreen = "chats" | "contacts" | "discover" | "approvals" | "library";
 
 const railPages = [
   ["chats", MessageCircle, "聊天"],
   ["agent-activity", Activity, "Agent 活动"],
   ["contacts", Users, "联系人"],
+  ["discover", Compass, "发现"],
   ["approvals", ShieldCheck, "审批"],
   ["library", FolderOpen, "作品"],
 ] as const;

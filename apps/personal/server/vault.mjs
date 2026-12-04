@@ -140,16 +140,17 @@ export class CredentialVault {
     return { Authorization: `Bearer ${this.decrypt(record)}` };
   }
 
-  redactString(value) {
+  redactString(value, extraToken) {
     let result = value;
-    for (const token of [...this.secrets].sort((a, b) => b.length - a.length)) result = result.replaceAll(token, '[REDACTED]');
+    const tokens = extraToken ? [...this.secrets, extraToken] : [...this.secrets];
+    for (const token of tokens.sort((a, b) => b.length - a.length)) result = result.replaceAll(token, '[REDACTED]');
     return result;
   }
 
-  redact(value) {
-    if (typeof value === 'string') return this.redactString(value);
-    if (Array.isArray(value)) return value.map((entry) => this.redact(entry));
-    if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, entry]) => [this.redactString(key), this.redact(entry)]));
+  redact(value, extraToken) {
+    if (typeof value === 'string') return this.redactString(value, extraToken);
+    if (Array.isArray(value)) return value.map((entry) => this.redact(entry, extraToken));
+    if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, entry]) => [this.redactString(key, extraToken), this.redact(entry, extraToken)]));
     return value;
   }
 

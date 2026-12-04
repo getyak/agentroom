@@ -9,7 +9,7 @@ import { useVisibleAgentRead } from "./use-visible-agent-read";
 import { contactDescription, contactPresenceBadge, contactStatus } from "./contact-presence";
 import { agentDirectoryGroup, compareDirectoryContacts, contactDisplayName, directoryContacts, isPriorityAgent, savedContacts, canStartContactChat } from "./contact-directory.mjs";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
-import { ArrowDown, ArrowLeft, AtSign, Bot, Check, ChevronRight, Copy, FileText, Info, Link2, Loader2, MessageCircle, Monitor, PanelLeft, Paperclip, Plus, RefreshCw, Reply, Search, Share2, ShieldCheck, Sparkles, UserPlus, UserRound, Users, WifiOff, X } from "lucide-react";
+import { ArrowDown, ArrowLeft, AtSign, Bot, Check, ChevronRight, Copy, FileText, Info, Link2, Loader2, MessageCircle, Monitor, PanelLeft, Paperclip, Plus, Puzzle, RefreshCw, Reply, Search, Share2, ShieldCheck, Sparkles, UserPlus, UserRound, Users, WifiOff, X } from "lucide-react";
 import { api, key, RequestError } from "./api";
 import { desktopBridge } from "./native";
 import { NotificationSettings } from "./NotificationSettings";
@@ -29,6 +29,8 @@ import { AgentProfile } from "./AgentProfile";
 import { AgentShareControls, canOpenAgentSharing, useVisitorApprovals, VisitorApproval } from "./AgentShareControls";
 import { AgentMentionPicker } from "./AgentMentionPicker";
 import { HostDiscovery } from "./HostDiscovery";
+import { Discovery } from "./Discovery";
+import { QuickChatTools } from "./QuickChatTools";
 import { CreationCards } from "./CreationCard";
 import { ArtifactLibrary, LibraryWelcome } from "./ArtifactLibrary";
 import { ArtifactWorkspace } from "./ArtifactWorkspace";
@@ -79,7 +81,7 @@ import type { FriendShareTarget } from "./friend-share-links";
 import "./messenger.css";
 import "./messenger-navigation.css";
 
-type Screen = "chats" | "contacts" | "approvals" | "library";
+type Screen = "chats" | "contacts" | "discover" | "approvals" | "library";
 const draftCache = new Map<string, Draft>();
 const read = <T,>(name: string, fallback: T): T => {
   try { return JSON.parse(localStorage.getItem(`agentstudio.messenger.${name}`) || "null") ?? fallback; } catch { return fallback; }
@@ -208,6 +210,9 @@ function Messenger() {
   const draftRef = useRef(draft); draftRef.current = draft;
   const [error, setError] = useState(""), [draftWarning, setDraftWarning] = useState(false);
   const [search, setSearch] = useState(""), [filter, setFilter] = useState("all");
+  const [discoveryQuery, setDiscoveryQuery] = useState("");
+  const discoveryInput = useRef<HTMLInputElement>(null);
+  const [quickToolsThread, setQuickToolsThread] = useState<string>();
   const [mentionIndex, setMentionIndex] = useState(0), [dismissedMention, setDismissedMention] = useState("");
   const [manualMention, setManualMention] = useState<string>();
   const [mentionCaretAtEnd, setMentionCaretAtEnd] = useState(true);
@@ -683,7 +688,10 @@ function Messenger() {
     const command = (value: string) => {
       if (document.querySelector("dialog[open]")) return;
       if (value === "new") setNewChat(true);
-      if (value === "search") { setListHidden(false); setMobileDetail(false); requestAnimationFrame(() => searchInput.current?.focus()); }
+      if (value === "search") {
+        setListHidden(false); setMobileDetail(false);
+        requestAnimationFrame(() => (screen === "discover" ? discoveryInput : searchInput).current?.focus());
+      }
       if (value === "sidebar") toggleList();
       if (value === "settings") setPreferences(true);
     };
@@ -694,7 +702,7 @@ function Messenger() {
       if (value) { e.preventDefault(); command(value); }
     };
     window.addEventListener("keydown", shortcut); return () => { unsubscribe?.(); window.removeEventListener("keydown", shortcut); };
-  }, [desktop, toggleList]);
+  }, [desktop, screen, toggleList]);
   useEffect(() => {
     const node = timeline.current;
     if (!node) return;
@@ -703,13 +711,31 @@ function Messenger() {
     else setNewMessages(true);
   }, [thread?.id, thread?.messages.length, thread?.runs.map(r => `${r.status}:${r.progress?.updatedAt || ""}`).join(","), screen, mobileDetail, visiblePendingText?.clientId]);
 
-  const startChat = async (person: Contact, propagateError = false) => {
+  const startChat = async (person: Contact, propagateError = false, stillRequested = () => true) => {
     setBusy(person.id); setError("");
     try {
       if (!canStartContactChat(person)) throw new Error(availabilityText[person.availability] || "这位助手暂时不能聊天");
       const chat = await api<Thread>("/chats", { kind: "direct", memberIds: [person.id], clientId: actionRequests.current.get(`dm:${person.id}`) || (() => { const value = key(); actionRequests.current.set(`dm:${person.id}`, value); return value; })() });
-      setNewChat(false); openThread(chat.id); await refresh(); requestAnimationFrame(() => input.current?.focus());
+      if (stillRequested()) {
+        setNewChat(false); openThread(chat.id); await refresh(); requestAnimationFrame(() => input.current?.focus());
+      }
     } catch (e) { if (propagateError) throw e; setError(errorText(e)); } finally { setBusy(""); }
+  };
+  const openDiscoveredContact = async (person: Contact, current: () => boolean) => {
+    if (person.binding?.type !== "local" || person.added !== false) return startChat(person, true, current);
+    const request = `discovery-local:${person.id}`;
+    let clientId = actionRequests.current.get(request);
+    if (!clientId) { clientId = key(); actionRequests.current.set(request, clientId); }
+    const { contacts: added } = await api<{ contacts: Contact[] }>("/contacts/local", { agentIds: [person.binding.localAgentId], clientId });
+    const adopted = added.find(contact => contact.id === person.id);
+    if (!adopted || adopted.availability !== "ready" || adopted.configurationError) throw new Error("助手配置已变化，请重新检查后继续。");
+    if (current()) await startChat(adopted, true, current);
+  };
+  const openDiscoveredConnection = async (connectionId: string, current: () => boolean) => {
+    const { contacts: connected } = await api<{ contacts: Contact[] }>("/contacts");
+    const contact = connected.find(person => person.binding?.type === "connection" && person.binding.connectionId === connectionId);
+    if (!contact) throw new Error("连接已保存，请刷新联系人后打开聊天。");
+    if (current()) await startChat(contact, true, current);
   };
   const attachmentUploads = useRef(new Set<string>());
   const [uploadingAttachments, setUploadingAttachments] = useState<string[]>([]);
@@ -952,7 +978,10 @@ function Messenger() {
     if (value === "chats" && activePage === "agent-activity") {
       closeAgentActivity();
       setListHidden(false);
-    } else switchScreen(value);
+    } else {
+      switchScreen(value);
+      if (value === "discover") requestAnimationFrame(() => discoveryInput.current?.focus({ preventScroll: true }));
+    }
   };
   const labelFocusRequest = labels?.focusRequest;
   useEffect(() => {
@@ -1376,7 +1405,7 @@ function Messenger() {
     if (isComposerSendKey(event.nativeEvent)) { event.preventDefault(); if (!event.repeat) void send(); }
   };
 
-  return <div className={`im-app ${desktop ? "im-native" : ""} ${mobileDetail ? "im-show-detail" : ""} ${listHidden ? "im-focused" : ""}`} data-testid="im-app">
+  return <div className={`im-app ${desktop ? "im-native" : ""} ${screen === "discover" ? "im-discovery" : ""} ${mobileDetail ? "im-show-detail" : ""} ${listHidden ? "im-focused" : ""}`} data-testid="im-app">
     {desktop && <div className="im-window-drag" data-testid="im-window-drag" aria-hidden="true" />}
     <span className="workspace-mode-indicator" data-testid="workspace-mode" data-test-mode={desktop?.testMode || false} hidden={!desktop?.testMode} role="status">测试模式 · 独立资料</span>
     <a className="skip-link" data-testid="im-skip" href="#im-main">跳到聊天内容</a>
@@ -1482,7 +1511,10 @@ function Messenger() {
         {approvalMode !== "history" && receiptItem?.mode === "history" && <button type="button" className="im-text-button" data-testid="im-approval-receipt-history" onClick={openApprovalHistory}>查看历史<ChevronRight size={15} /></button>}
         <IconButton label="关闭结果" onClick={() => setApprovalNotice(undefined)}><X size={16} /></IconButton>
       </div>}
-      {screen === "chats" && currentAgentActivity && desktop && matrixAccount ? <OwnerAgentActivity
+      {screen === "discover" ? <Discovery contacts={contacts} threads={data?.threads || []} query={discoveryQuery}
+        onQuery={setDiscoveryQuery} inputRef={discoveryInput} onOpenContact={openDiscoveredContact} onOpenConnection={openDiscoveredConnection}
+        onRefresh={refresh} onSetupLocal={() => setLocalPicker("local")} onConnectionSettings={() => setPreferences(true)} />
+        : screen === "chats" && currentAgentActivity && desktop && matrixAccount ? <OwnerAgentActivity
         key={JSON.stringify([matrixAccount.mxid, matrixAccount.deviceId, currentAgentActivity.conversationId])} bridge={desktop} account={matrixAccount}
         initialConversationId={currentAgentActivity.conversationId}
         friendNames={new Map(matrixContacts.map(room => [room.id, matrixRoomName(room)]))} toolbar={focusControl}
@@ -1667,6 +1699,10 @@ function Messenger() {
                 onMouseDown={e => e.preventDefault()} onClick={openMentions}><AtSign size={18} aria-hidden="true" /></button>}
               <ComposerEmojiButton input={input} disabled={!connected || Boolean(draft.recoveryError)}
                 onChange={text => { setMentionCaretAtEnd(false); editDraft({ text }); }} />
+              {thread?.id === selected && !thread.purpose && thread.memberIds?.some(id =>
+                contacts.some(person => person.id === id && person.binding?.type === "local")) &&
+                <button type="button" className="im-icon" data-testid="im-open-quick-chat-tools" aria-label="为当前聊天添加工具" title="为当前聊天添加工具"
+                  disabled={!connected} onClick={() => setQuickToolsThread(thread.id)}><Puzzle size={17} aria-hidden="true" /></button>}
               {workingDirectoryPath && <WorkingDirectoryPicker key={workingDirectoryPath} directory={workingDirectory} thread
                 disabled={!connected || sending || Boolean(draft.pending && !draft.pending.workingDirectoryRejected)} />}
             </>} send={<ChatSendButton label={draft.pending?.workingDirectoryRejected ? "按当前工作目录重试" : draft.pending ? "重试发送原消息" : "发送消息"} sending={sending}
@@ -1704,6 +1740,9 @@ function Messenger() {
       onAddFriend={() => { cancelNotificationRouting(); setMeOpen(false); setFriendsOpen("add"); }}
       onAccountSettings={() => { setMeOpen(false); setPreferences("account"); }}
       onApprovals={() => { setMeOpen(false); switchScreen("approvals"); }} />}
+    {quickToolsThread && localChatId === quickToolsThread && <QuickChatTools key={quickToolsThread} threadId={quickToolsThread}
+      onClose={() => { setQuickToolsThread(undefined); requestAnimationFrame(() => input.current?.focus()); }}
+      onSaved={refreshSafely} />}
     {localPicker && <Modal title={preferences ? "添加 Agent" : "添加联系人"} className="im-dialog im-contact-picker-dialog" onClose={() => setLocalPicker(null)}>
       <LocalAgentPicker initialTab={localPicker}
         onConfigure={peer => { setLocalPicker(null); setPreferences(false); setContactEditor(peer); }}

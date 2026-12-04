@@ -13,6 +13,27 @@ export function nodePresence(node, clock = Date.now()) {
 }
 const safeName = value => typeof value === 'string' && value.trim() && value.length <= 100 && !/[\u0000-\u001f\u007f]/.test(value);
 const credentialChanged = () => new APIError(409, 'node_credentials_changed', '这台服务器已使用另一个令牌连接；请先处理旧任务并移除原连接');
+const nodePreviewChanged = () => new APIError(409, 'node_preview_changed', '设备身份或共享联系人已变化，请重新预览并选择联系人');
+
+function nodeInput(body) {
+  const origin = originURL(body.url), token = validateBearerToken(body.token);
+  if (!token || !/^[A-Za-z0-9_-]{32,512}$/.test(token)) throw new APIError(400, 'node_token_required', '请填写节点生成的访问令牌');
+  if (origin.includes(token)) throw new APIError(400, 'invalid_node_url', '节点地址不能包含访问令牌');
+  return { origin, token };
+}
+
+function reviewAgentIDs(value) {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length > 100 || !value.every(id => typeof id === 'string' && /^[A-Za-z0-9_-]{1,160}$/.test(id)) ||
+      new Set(value).size !== value.length) throw new APIError(400, 'bad_request', '共享联系人列表无效');
+  return [...value].sort();
+}
+
+function assertRoutingDoesNotEchoToken(node, token) {
+  if (node.id.includes(token) || node.agents.some(agent => agent.id.includes(token))) {
+    throw new APIError(400, 'invalid_node_manifest', '节点的身份和共享联系人标识不能包含访问令牌');
+  }
+}
 
 async function inspect(origin, headers) {
   let response;
@@ -48,7 +69,7 @@ export class RemoteNodes {
     return this.store.list('remote_node').flatMap(node => {
       const connections = this.store.list('connection').filter(c => c.node?.id === node.id);
       if (!connections.length) return [];
-      const { credentialFingerprint: _private, ...value } = node;
+      const { credentialFingerprint: _private, selectedAgentIds: _selected, ...value } = node;
       return [{ ...value, presence: nodePresence(node), agents: connections.map(connection => {
         const observed = node.agents.find(a => a.id === connection.node.agentId);
         return { id: connection.node.agentId, name: observed?.name || ({ codex: 'Codex', claude: 'Claude Code', pi: 'Pi' })[connection.node.agentId],
@@ -56,16 +77,38 @@ export class RemoteNodes {
       }) }];
     });
   }
+  async preview(body) {
+    if (Object.keys(body).some(key => !['url', 'token'].includes(key))) throw new APIError(400, 'bad_request', '设备预览只接受地址和令牌');
+    const { origin, token } = nodeInput(body);
+    const node = await inspect(origin, { Authorization: `Bearer ${token}` });
+    assertRoutingDoesNotEchoToken(node, token);
+    const redact = value => value.replaceAll(token, '[REDACTED]');
+    return { id: node.id, name: redact(node.name), agents: node.agents.map(({ id, name, availability }) => ({ id, name: redact(name), availability })) };
+  }
   async connect(body) {
-    if (!body || Object.keys(body).some(k => !['url', 'token', 'clientId'].includes(k))) throw new APIError(400, 'bad_request', '节点只接受地址、令牌和请求标识');
-    const origin = originURL(body.url), token = validateBearerToken(body.token);
-    if (!token || !/^[A-Za-z0-9_-]{32,512}$/.test(token)) throw new APIError(400, 'node_token_required', '请填写节点生成的访问令牌');
+    if (!body || Object.keys(body).some(k => !['url', 'token', 'clientId', 'expectedNodeId', 'expectedAgentIds', 'selectedAgentIds'].includes(k))) throw new APIError(400, 'bad_request', '节点只接受地址、令牌、已核对的联系人和请求标识');
+    const { origin, token } = nodeInput(body);
+    const { expectedNodeId } = body;
+    const expectedAgentIds = reviewAgentIDs(body.expectedAgentIds);
+    const selectedAgentIds = reviewAgentIDs(body.selectedAgentIds);
+    if (expectedNodeId !== undefined && (typeof expectedNodeId !== 'string' || !/^node_[A-Za-z0-9_-]{1,100}$/.test(expectedNodeId)) ||
+        selectedAgentIds && (!expectedNodeId || !expectedAgentIds || !selectedAgentIds.length)) {
+      throw new APIError(400, 'bad_request', '请选择至少一位已预览的设备联系人');
+    }
     const fingerprint = this.store.vault.fingerprint(token, 'node', origin), input = { origin, credentialFingerprint: fingerprint };
+    if (expectedNodeId !== undefined) input.expectedNodeId = expectedNodeId;
+    if (expectedAgentIds) input.expectedAgentIds = expectedAgentIds;
+    if (selectedAgentIds) input.selectedAgentIds = selectedAgentIds;
     if (body.clientId) { const receipt = this.store.replay('nodes:connect', body.clientId, input); if (receipt.found) return receipt.value; }
     const known = this.list().find(n => n.origin === origin);
     const knownFingerprint = known && this.store.require('remote_node', known.id).credentialFingerprint;
     if (known && known.kind !== 'desktop' && knownFingerprint !== fingerprint) throw credentialChanged();
     const node = await inspect(origin, { Authorization: `Bearer ${token}` });
+    assertRoutingDoesNotEchoToken(node, token);
+    const advertised = new Set(node.agents.map(agent => agent.id));
+    if (expectedNodeId && expectedNodeId !== node.id ||
+        expectedAgentIds && (expectedAgentIds.length !== advertised.size || expectedAgentIds.some(id => !advertised.has(id))) ||
+        selectedAgentIds?.some(id => !advertised.has(id))) throw nodePreviewChanged();
     if (!node.agents.length) throw new APIError(409, 'node_empty', '这台设备尚未共享联系人，请先在来源设备选择联系人');
     if (known && known.id !== node.id || this.list().some(n => n.id === node.id && n.origin !== origin)) throw new APIError(409, 'node_identity_changed', '服务器身份或地址已改变，请先核对并移除原连接');
     const created = [], retired = [];
@@ -94,7 +137,11 @@ export class RemoteNodes {
           Object.assign(connection, this.store.put('connection', next));
         }
       }
-      const connections = node.agents.filter(agent => !previousNode?.suppressedAgentIds?.includes(agent.id)).map(agent => {
+      const allowed = selectedAgentIds ? [...new Set([
+        ...(previousNode?.selectedAgentIds || []), ...existing.map(connection => connection.node.agentId), ...selectedAgentIds,
+      ])] : previousNode?.selectedAgentIds;
+      const suppressed = (previousNode?.suppressedAgentIds || []).filter(id => !selectedAgentIds?.includes(id));
+      const connections = node.agents.filter(agent => !suppressed.includes(agent.id) && (!allowed || allowed.includes(agent.id))).map(agent => {
         const previous = existing.find(c => c.node.agentId === agent.id);
         if (previous) return previous;
         const connection = { id: id('con'), name: `${agent.name} · ${node.name}`, type: 'a2a', url: agent.url, createdAt: now(), checkedAt: node.checkedAt,
@@ -104,7 +151,7 @@ export class RemoteNodes {
         connection.credentialFingerprint = this.store.vault.fingerprint(token, 'a2a', agent.url);
         return this.store.put('connection', connection);
       });
-      this.store.put('remote_node', { ...node, suppressedAgentIds: previousNode?.suppressedAgentIds || [], credentialFingerprint: fingerprint });
+      this.store.put('remote_node', { ...node, ...(allowed && { selectedAgentIds: allowed }), suppressedAgentIds: suppressed, credentialFingerprint: fingerprint });
       return { node: this.list().find(n => n.id === node.id), connections: connections.map(this.publicConnection) };
     };
     let result;
@@ -136,7 +183,8 @@ export class RemoteNodes {
         this.store.transaction(() => {
           const latest = this.store.require('remote_node', nodeId);
           for (const agent of observed.agents) {
-            if (latest.suppressedAgentIds?.includes(agent.id) || this.store.list('connection').some(c => c.node?.id === node.id && c.node.agentId === agent.id)) continue;
+            if (latest.suppressedAgentIds?.includes(agent.id) || (latest.selectedAgentIds && !latest.selectedAgentIds.includes(agent.id)) ||
+                this.store.list('connection').some(c => c.node?.id === node.id && c.node.agentId === agent.id)) continue;
             const added = { id: id('con'), name: `${agent.name} · ${observed.name}`, type: 'a2a', url: agent.url, createdAt: now(), checkedAt: observed.checkedAt, credentialVersion: 1,
               node: { id: node.id, name: observed.name, agentId: agent.id, origin: node.origin, taskIdScheme: 'messageId' } };
             added.credentialRef = this.store.vault.create(headers.Authorization.slice(7), added); created.push(added.id);

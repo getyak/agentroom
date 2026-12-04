@@ -10,9 +10,9 @@ import { dirname, extname, join, resolve, sep } from 'node:path';
 import { APIError, PersonalStore, digest, id, matrixOwnAgentPurpose, now } from './store.mjs';
 import { bindChatAttachments, chatAttachmentLimit, draftChatAttachment, readChatAttachment, removeDraftChatAttachment, stageChatAttachment } from './chat-attachments.mjs';
 import { PersonalWorker, codexAvailable, validatedPlannedAction } from './runtime.mjs';
-import { discoverMCP, initializeMCP, readMCPCatalog } from './mcp-sdk.mjs';
+import { discoverMCP, initializeMCP, inspectMCPEndpoint, readMCPCatalog } from './mcp-sdk.mjs';
 import { ChatTools } from './chat-tools.mjs';
-import { MCPAccess } from './mcp-access.mjs';
+import { MCPAccess, quickMCPBinding } from './mcp-access.mjs';
 import { NangoConnections } from './nango.mjs';
 import { validateBearerToken } from './vault.mjs';
 import { discoverLocalAgents, readLocalCodexUsage } from './local-agents.mjs';
@@ -20,7 +20,7 @@ import { publicAgentInfo } from './agent-info.mjs';
 import { readCcSwitch, ccSwitchNotFound } from './cc-switch.mjs';
 import { AssistantManager, AssistantManagerError } from './assistant-manager.mjs';
 import { assistantInventory } from './assistant-inventory.mjs';
-import { TOOL_PRESETS, inspectAgentCard, integrationURL, presetConnection } from './integrations.mjs';
+import { TOOL_PRESETS, connectionPreview, inspectAgentCard, integrationURL, presetConnection } from './integrations.mjs';
 import { Messenger } from './messenger.mjs';
 import { changeContactLabels, readContactLabels } from './contact-labels.mjs';
 import { AgentOnboarding } from './agent-onboarding.mjs';
@@ -394,6 +394,7 @@ export async function createPersonalServer(options = {}) {
   };
   const stopProfileWatch = options.discoverLocalAgents ? () => {} : watchAgentProfiles(() => notify({ kind: 'agent_configuration' }), localAgentDeps);
   const presets = options.toolPresets || TOOL_PRESETS;
+  const previews = connectionPreview({ fetch: options.integrationFetch, inspectMCP: (url, token, signal) => inspectMCPEndpoint(store, url, token, signal) });
   const integrationRequests = new Map();
   const agentInfoRequests = new Map();
   const usageRequests = new Map();
@@ -403,7 +404,7 @@ export async function createPersonalServer(options = {}) {
     response.end(JSON.stringify(store.vault.redact(body)));
   };
 
-  async function saveConnection(body, { verifyTools = false, checkedAt, presetId, agentInfo, agentCardURL, a2aTransport, a2aCard, avatarDataUrl, extendedUnavailable } = {}) {
+  async function saveConnection(body, { verifyTools = false, mcpSession, checkedAt, presetId, agentInfo, agentCardURL, a2aTransport, a2aCard, avatarDataUrl, extendedUnavailable } = {}) {
     const name = textValue(body.name, '连接名称', 100), urlValue = endpointURL(body.url);
     if (!['a2a', 'mcp'].includes(body.type)) invalid('连接类型必须是 a2a 或 mcp');
     if (body.headers !== undefined || body.authorization !== undefined || body.authHeader !== undefined) invalid('连接仅支持可选 Bearer token，不支持自定义认证头');
@@ -411,12 +412,18 @@ export async function createPersonalServer(options = {}) {
     const fingerprint = token ? store.vault.fingerprint(token, body.type, urlValue) : null;
     const matching = () => store.list('connection').find(item => item.url === urlValue && item.type === body.type &&
       (token ? item.credentialFingerprint === fingerprint : !item.credentialRef));
+    const project = connection => ({ ...publicConnection(connection),
+      ...(mcpSession && { quickBinding: quickMCPBinding(connection) }) });
     const existing = matching();
+    // A preview opens its own discovery session. Reusing a saved connection
+    // must preserve the session that its existing approvals bind to.
+    if (existing && mcpSession) return project(existing);
     let candidate = existing || { id: id('con'), name, url: urlValue, type: body.type, createdAt: now(), credentialVersion: token ? 1 : 0 };
     try {
       if (!existing && token) candidate = { ...candidate, credentialRef: store.vault.create(token, candidate), credentialFingerprint: fingerprint };
       if (candidate.type === 'mcp') {
-        if (verifyTools) {
+        if (mcpSession) candidate = { ...candidate, ...mcpSession };
+        else if (verifyTools) {
           const checked = await readMCPCatalog(store, candidate, undefined, false);
           candidate = checked.connection;
           checkedAt = now();
@@ -439,11 +446,18 @@ export async function createPersonalServer(options = {}) {
       const safeInput = token ? { ...body, token: undefined, authFingerprint: fingerprint } : body;
       const connection = body.clientId ? store.idempotent('connections:create', body.clientId, safeInput, make) : store.transaction(make);
       if (!existing && connection.id !== candidate.id) store.vault.removeForConnection(candidate.id);
-      notify(); return publicConnection(connection);
+      notify(); return project(connection);
     } catch (error) {
       if (!existing && !store.get('connection', candidate.id)) store.vault.removeForConnection(candidate.id);
       throw error;
     }
+  }
+
+  function saveDiscoveredAgent(card, cardURL, credentials, name = card.name) {
+    return saveConnection({ name, type: 'a2a', url: card.url, ...credentials }, {
+      checkedAt: card.discovery.checkedAt, agentInfo: card.agentInfo, agentCardURL: cardURL, a2aTransport: card.a2aTransport,
+      a2aCard: card.a2aCard, avatarDataUrl: card.avatarDataUrl, extendedUnavailable: card.discovery.extendedUnavailable,
+    });
   }
 
   let switchPrepared = false, activeMutations = 0, switchGeneration = 0;
@@ -1027,6 +1041,7 @@ export async function createPersonalServer(options = {}) {
           presets: presets.map(({ id: presetId, name, description, account, url: endpoint }) => ({ id: presetId, name, description, account,
             connectionId: store.list('connection').find(item => item.type === 'mcp' && item.url === endpoint)?.id || null })) });
       }
+      if (method === 'POST' && path === '/api/nodes/preview') return json(response, 200, await remoteNodes.preview(await readJSON(request, 20_000)));
       if (method === 'POST' && path === '/api/nodes/connect') {
         const result = await remoteNodes.connect(await readJSON(request));
         messenger.sync(await localAgents()); notify(); return json(response, 201, result);
@@ -1044,9 +1059,32 @@ export async function createPersonalServer(options = {}) {
         store.put('setting', { id: 'local-agent', agentId: agent.id, selectedAt: now() });
         notify(); return json(response, 200, { selectedLocalAgentId: agent.id });
       }
+      if (method === 'POST' && path === '/api/integrations/preview') {
+        const body = await readJSON(request, 20_000);
+        if (Object.keys(body).some(key => !['url', 'token'].includes(key)) || typeof body.url !== 'string') invalid('连接预览只接受地址和访问令牌');
+        const token = validateBearerToken(body.token);
+        const { info, previewKey } = await previews.inspect(body.url, token);
+        const { type, name, url: endpoint, skills, requiresAuth, paymentDeclared } = info;
+        const candidates = store.list('connection').filter(connection => connection.type === type && connection.url === endpoint);
+        const fingerprint = token && candidates.some(connection => connection.credentialFingerprint) && store.vault.keyExists()
+          ? store.vault.fingerprint(token, type, endpoint) : null;
+        const existing = candidates.find(connection => token ? fingerprint && connection.credentialFingerprint === fingerprint : !connection.credentialRef);
+        if (existing?.type === 'a2a' && !sameA2ABinding(existing.a2aTransport, info.a2aTransport)) {
+          throw new APIError(409, 'a2a_binding_conflict', '此地址和账号已连接到另一 A2A 接口。请核对原连接和服务提供的地址。');
+        }
+        const description = info.a2aCard?.description;
+        const { protocolBinding, protocolVersion, tenant } = info.a2aTransport || {};
+        const routing = protocolBinding && { protocolBinding, protocolVersion, ...(tenant && { tenant }) };
+        return json(response, 200, { type, name, url: endpoint, ...(description && { description }), skills, requiresAuth, paymentDeclared, previewKey,
+          ...(routing && { routing }), ...(existing && { connectionId: existing.id,
+            ...(type === 'mcp' && { quickBinding: quickMCPBinding(existing) }) }) });
+      }
       if (method === 'POST' && path === '/api/integrations/connect') {
         const body = await readJSON(request);
-        if (Object.keys(body).some(key => !['presetId', 'url', 'token', 'clientId', 'expectedType', 'name'].includes(key))) invalid('连接入口不接受自定义命令或协议参数');
+        if (Object.keys(body).some(key => !['presetId', 'url', 'token', 'clientId', 'expectedType', 'name', 'previewKey'].includes(key))) invalid('连接入口不接受自定义命令或协议参数');
+        if (body.previewKey !== undefined && (body.presetId !== undefined || body.expectedType !== undefined || body.name !== undefined || typeof body.url !== 'string')) {
+          invalid('确认预览只接受原地址、访问令牌、预览凭据和请求标识');
+        }
         const typedA2A = body.expectedType === 'a2a';
         if (body.expectedType !== undefined && !typedA2A || body.name !== undefined && !typedA2A || typedA2A && body.presetId) invalid('连接类型不受支持');
         const name = typedA2A && body.name !== undefined && body.name !== '' ? textValue(body.name, '名称', 100) : undefined;
@@ -1063,7 +1101,12 @@ export async function createPersonalServer(options = {}) {
         }
         const promise = (async () => {
           let connection;
-          if (body.presetId) {
+          if (body.previewKey !== undefined) {
+            const { url, info } = await previews.verify(body.url, token, body.previewKey);
+            const credentials = token ? { token } : {};
+            connection = info.type === 'a2a' ? await saveDiscoveredAgent(info, url, credentials)
+              : await saveConnection({ name: info.name, type: 'mcp', url: info.url, ...credentials }, { checkedAt: now(), mcpSession: info.session });
+          } else if (body.presetId) {
             if (body.url || body.token) invalid('预设连接不接受另外的地址或凭据');
             const preset = presetConnection(body.presetId, presets);
             connection = await saveConnection(preset, { verifyTools: true, presetId: preset.presetId });
@@ -1072,9 +1115,7 @@ export async function createPersonalServer(options = {}) {
             const card = await inspectAgentCard(urlValue, { token, ...(options.integrationFetch ? { fetch: options.integrationFetch } : {}) });
             const credentials = token ? { token } : {};
             if (card) {
-              connection = await saveConnection({ name: name || card.name, type: 'a2a', url: card.url, ...credentials }, { checkedAt: card.discovery.checkedAt,
-                agentInfo: card.agentInfo, agentCardURL: urlValue, a2aTransport: card.a2aTransport,
-                a2aCard: card.a2aCard, avatarDataUrl: card.avatarDataUrl, extendedUnavailable: card.discovery.extendedUnavailable });
+              connection = await saveDiscoveredAgent(card, urlValue, credentials, name || card.name);
             } else if (typedA2A) {
               if (new URL(urlValue).pathname.endsWith('.json')) throw new APIError(400, 'agent_card_unavailable', '无法读取这个 Agent Card，请核对地址或访问令牌');
               connection = await saveConnection({ name: name || new URL(urlValue).hostname, type: 'a2a', url: urlValue, ...credentials });
@@ -1305,6 +1346,9 @@ export async function createPersonalServer(options = {}) {
       if (method === 'POST' && (match = path.match(/^\/api\/mcp\/access\/([^/]+)\/agent\/([^/]+)$/))) {
         return json(response, 200, mcpAccess.saveAgent(match[1], match[2], await readJSON(request)));
       }
+      if (method === 'POST' && (match = path.match(/^\/api\/mcp\/access\/([^/]+)\/thread\/([^/]+)$/))) {
+        return json(response, 200, mcpAccess.attachThread(match[1], match[2], await readJSON(request)));
+      }
       if (method === 'POST' && (match = path.match(/^\/api\/mcp\/access\/([^/]+)$/))) {
         const body = await readJSON(request);
         const result = mcpAccess.save(match[1], body);
@@ -1469,7 +1513,10 @@ export async function createPersonalServer(options = {}) {
       clearInterval(discoveryTimer);
       clearInterval(roomieTimer);
       clearTimeout(roomieDebounce);
-      for (const client of clients) client.end();
+      for (const client of clients) {
+        clients.delete(client);
+        client.end();
+      }
       const stopped = server.listening ? new Promise((resolveClose) => server.close(resolveClose)) : Promise.resolve();
       server.closeIdleConnections();
       await mobileCompanion?.close();

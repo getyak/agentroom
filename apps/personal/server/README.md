@@ -41,7 +41,9 @@ All JSON uses camelCase. Errors are `{error:{code,message}}`. Mutating task, mes
 | `GET /api/integrations` | `{checkedAt,agents,selectedLocalAgentId,presets}`; fixed local discovery and safe preset metadata |
 | `POST /api/integrations/refresh` | `{}` → refreshed discovery, no model/login invocation |
 | `POST /api/integrations/local/:id` | `{}`, only `codex|claude|pi` → `{selectedLocalAgentId}`; installed, supported, auth configured required; otherwise 409 |
-| `POST /api/integrations/connect` | `{presetId,clientId?}` or `{url,token?,clientId?}` → public connection (201), real discovery/handshake before success |
+| `POST /api/integrations/preview` | `{url,token?}` → safe A2A or MCP metadata and a confirmation key without saving a connection |
+| `POST /api/integrations/connect` | `{url,token?,previewKey,clientId?}` or existing preset and direct connection inputs → public connection (201) |
+| `POST /api/nodes/preview` | `{url,token}` → authenticated device name and shared Agent list without adding connections |
 | `GET /api/threads/:id` | Full thread with messages, runs, artifacts, decisions, and events |
 | `POST /api/threads` | `{text,clientId,mode?,localAgentId?:"codex"\|"claude"\|"pi",connectionId?,attachments?:[{name,text}],memoryIds?:[],action?}` → full thread |
 | `POST /api/threads/:id/messages` | Same input, new run in the existing thread |
