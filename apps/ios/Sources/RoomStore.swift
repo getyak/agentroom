@@ -4365,7 +4365,7 @@ final class RoomStore {
         }
         var listedChats = Set(rows.map(\.id))
         let accountThreads = accountWorkspaceIndex.merging(accountWorkspaceRecent) { _, recent in recent }
-        rows += accountThreads.values.filter { listedChats.insert($0.chatID).inserted }.map(relayChat)
+        rows += accountThreads.values.filter { listedChats.insert($0.chatID).inserted }.map { relayChat($0) }
         for (id, cached) in sharedCards where cached.canRead {
             let card = cached.card
             agents.append(.init(id: id, name: card.name, summary: card.description,
