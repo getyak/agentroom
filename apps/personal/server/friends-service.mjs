@@ -70,7 +70,7 @@ const directContacts = `WITH contacts(peer) AS (
 const actionFields = {
   register: ['name', 'clientId'], lookup: ['code'], request: ['code', 'version', 'actorCode'],
   respond: ['code', 'version', 'decision', 'actorCode'], invite: ['clientId', 'actorCode'], revoke: ['inviteId'],
-  preview: ['token'], join: ['token', 'version'], messages: ['code', 'actorCode', 'includeOutgoingReceipts'], send: ['code', 'text', 'clientId', 'actorCode', 'replyTo'],
+  preview: ['token'], join: ['token', 'version', 'actorCode'], messages: ['code', 'actorCode', 'includeOutgoingReceipts'], send: ['code', 'text', 'clientId', 'actorCode', 'replyTo'],
   react: ['code', 'actorCode', 'messageId', 'emoji', 'clientId'],
   'read-position': ['actorCode', 'code', 'groupId', 'messageId'],
   'conversation-read': ['actorCode', 'key', 'operation', 'version', 'messageId', 'sequence'],
@@ -1706,6 +1706,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           messageReactions: true,
           ...(!accountIdentity.browser && { agentExcerptDrafts: true, outgoingMessageReceipts: true }),
           requestActors: true,
+          friendJoinActor: true,
           readPositions: true,
           friendInbox: directory.friendInbox(person.code),
           conversationReads: directory.conversationReads(person.code),
@@ -1749,7 +1750,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           'conversation-draft', 'conversation-draft-set', 'conversation-draft-clear', 'group-share-excerpt'].includes(input.action);
       if (accountAction && !session) throw mustLogin();
       const actorPinned = accountAction ||
-        (input.actorCode !== undefined && ['request', 'respond', 'group-answer', 'invite', 'auth-logout'].includes(input.action));
+        (input.actorCode !== undefined && ['request', 'respond', 'group-answer', 'invite', 'join', 'auth-logout'].includes(input.action));
       if (actorPinned && (!session || input.actorCode !== session.code)) throw loginChanged();
       if (input.action === 'auth-start') {
         if (session) throw conflict();
@@ -1990,8 +1991,18 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       }
       if (!response.destroyed) return json(response, 200, result);
     } catch (error) {
-      if (!response.destroyed && !response.headersSent) json(response, error instanceof APIError ? error.status : 500,
-        { error: { code: error instanceof APIError ? error.code : 'friends_unavailable', message: error instanceof APIError ? error.message : '好友服务暂时无法连接' } });
+      if (response.destroyed || response.headersSent) return;
+      const expected = error instanceof APIError;
+      const status = expected ? error.status : 500;
+      const code = expected ? error.code : 'friends_unavailable';
+      const message = expected ? error.message : '好友服务暂时无法连接';
+      const requestId = request.url?.split('?')[0] === API ? randomUUID() : undefined;
+      if (requestId && status >= 500) {
+        const ray = request.headers['cf-ray'];
+        const rayId = typeof ray === 'string' && /^[a-f0-9]{16,32}-[A-Z]{3}$/i.test(ray) ? ray : undefined;
+        console.warn('Friends API request failed', { requestId, rayId, status, code });
+      }
+      json(response, status, { error: { code, message } }, requestId ? { 'X-Request-Id': requestId } : undefined);
     }
   });
   try {

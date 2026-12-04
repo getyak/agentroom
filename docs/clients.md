@@ -305,6 +305,7 @@ Confirming a named recipient for an Agent draft saves their exact Friends code f
 | UI | Test hook |
 | --- | --- |
 | Public card, registration and search | `friends-panel`, `friends-name`, `friends-register`, `friends-my-code`, `friends-search`, `friends-find`, `friends-result` |
+| Friends diagnostic and retry | `friends-error`, `friends-unconfigured`, `friends-retry`, `friends-copy-diagnostic`, `friends-diagnostic-text`, `friends-notice` |
 | Email search and account privacy | `friends-email-unavailable`, `friends-email-invite-copy`, `friends-email-discovery` |
 | Link and requests | `friends-create-invite`, `friends-invite-url`, `friends-show-invite`, `friends-revoke-invite`, `friends-invite-preview`, `friends-request`, `friends-accept-<code>`, `friends-decline-<code>`, `friends-withdraw-<code>` |
 | Share landing | `friends-share-entry`, `friends-share-continue`, `friends-share-desktop`, `friends-share-download`, `friends-share-url`, `friends-share-invalid`, `friends-share-switch-account` |

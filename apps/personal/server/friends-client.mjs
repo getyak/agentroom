@@ -21,6 +21,13 @@ const verifiedActorActions = new Set([
 
 const notConnected = () => new APIError(503, 'friends_not_configured', '此工作区尚未配置好友服务');
 const unreachable = () => new APIError(503, 'friends_unreachable', '好友服务暂时无法连接，请稍后重试');
+function withFriendsDiagnostics(error, origin, response) {
+  const valid = value => typeof value === 'string' && /^[a-z0-9-]{1,64}$/i.test(value) ? value : undefined;
+  error.serviceOrigin = origin;
+  error.requestId = valid(response?.headers.get('x-request-id'));
+  error.rayId = valid(response?.headers.get('cf-ray'));
+  return error;
+}
 const loginRequired = () => new APIError(401, 'friend_login_required', '请先登录 AgentRoom 账号');
 const loginChanged = () => new APIError(409, 'friend_login_changed', '登录状态已改变，请刷新后重试');
 const managedMatrixError = status => new APIError(status, 'managed_matrix_unavailable',
@@ -173,8 +180,10 @@ export class FriendsClient {
     const reportsDevice = process.platform === 'darwin' && (signInCompletions.has(input?.action) || (!input && sessionRef));
     const device = reportsDevice ? await (macDevice ??= readMacLoginDevice()) : undefined;
     let response;
+    const timeout = AbortSignal.timeout(input?.action === 'watch' ? 14000 : 8000);
+    const timeoutError = () => new APIError(504, 'friends_timeout', '好友服务响应超时，请重试。');
+    const networkError = () => new APIError(503, 'friends_network', '网络请求失败，未能收到好友服务响应。');
     try {
-      const timeout = AbortSignal.timeout(input?.action === 'watch' ? 14000 : 8000);
       response = await this.fetch(fixedPath ? this.origin + fixedPath : this.endpoint, {
         method: input ? 'POST' : 'GET', redirect: 'error', signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
         headers: { ...headers,
@@ -182,18 +191,31 @@ export class FriendsClient {
           ...(input && { 'Content-Type': 'application/json', Origin: this.origin }) },
         ...(input && { body: JSON.stringify(input) }),
       });
-    } catch {
+    } catch (error) {
       if (checksSession) assertSameSession();
-      throw unreachable();
+      if (signal?.aborted) throw unreachable();
+      throw withFriendsDiagnostics(timeout.aborted || error?.name === 'TimeoutError' ? timeoutError() : networkError(), this.origin);
     }
     const payload = await (fixedPath ? boundedResponse(response, fixedPath === directImagePath ? directImageBodyLimit : 8192)
-      : response.json()).catch(() => null);
+      : response.json()).catch(error => {
+      if (checksSession) assertSameSession();
+      if (signal?.aborted) throw unreachable();
+      if (timeout.aborted || error?.name === 'TimeoutError') throw withFriendsDiagnostics(timeoutError(), this.origin, response);
+      if (response.ok && error instanceof TypeError) throw withFriendsDiagnostics(networkError(), this.origin, response);
+      return null;
+    });
     if (checksSession) assertSameSession();
-    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw unreachable();
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      const error = response.ok ? unreachable() : new APIError(response.status,
+        response.status >= 500 ? 'friends_service_unavailable' : 'friends_http_error',
+        response.status === 429 ? '请求过于频繁，请稍后再试。' : unreachable().message);
+      throw withFriendsDiagnostics(error, this.origin, response);
+    }
     const { sessionToken, legacyLinked, ...result } = payload;
     if (!response.ok) {
       const error = this.store.vault.redact(result.error);
-      throw new APIError(response.status, error?.code || 'friends_unreachable', error?.message || unreachable().message);
+      throw withFriendsDiagnostics(new APIError(response.status, error?.code || 'friends_unreachable',
+        error?.message || unreachable().message), this.origin, response);
     }
     if (input?.action === 'card-inbox' && this.session?.credentialRef !== sessionRef) return { requests: [] };
     if (signInCompletions.has(input?.action)) {

@@ -32,6 +32,14 @@ iPhone 在连接同一个 Matrix 账号后，会把同步到的双人加密联�
 
 桌面「联系人 → 好友」也显示 [Matrix 加密好友与邀请](../matrix-events.md#个人模式的联邦会话)。同一输入接受旧好友码、原有邀请链接、完整 Matrix ID 和 Matrix 用户分享链接。启用托管后，两个已开通托管账号且没有旧关系记录的用户可通过好友码发起加密申请。原有好友、私聊、群聊、邀请和 Agent 共享继续在 Friends 服务中运行。网页版好友和旧邀请保留原有流程。
 
+## 排查好友入口
+
+Mac 和 Web 会区分好友服务未配置、网络失败、响应超时、服务错误，以及登录或名片状态。加载账号和查找名片遇到临时故障时会自动补读一次，继续使用原名片入口。提交好友申请时若未收到回执，会先读取同一账号的关系状态。还无法确认时，再次提交前会重新读取状态。如果关系已变化，需重新查找联系人后才能发出新的申请。
+
+点「复制诊断」可取得失败步骤、时间、已知服务源站、错误代码与 HTTP 状态，以及可用的请求编号和 Cloudflare Ray ID。诊断不会复制邮箱、好友码、分享链接片段、消息或登录资料。Friends 源站在好友 API 返回 5xx 时，记录请求编号、HTTP 状态、错误代码和可用的 Ray ID，便于关联故障。
+
+从外网探测正式服务可运行 `node dev/probe-friends.mjs`，也可以传入启用了已验证账号登录的自建 HTTPS 源站。命令分别验证 `/app`、`/friends` 的网页外壳和 `/api/friends` 的匿名账号状态，输出耗时、HTTP 状态和可用的 Ray ID，任一项异常都会以非零状态退出。探测不登录账号，邮件验证码和 OAuth 完整链路由独立测试账号做验收。
+
 ## 启动服务
 
 配置一个独立 HTTPS 域名，反向代理到服务的回环端口。桌面和受邀的浏览器需要访问同一域名。服务发布好友页面、隐私说明（`/privacy`）、构建后的静态资源和好友 API。
@@ -106,7 +114,7 @@ Synapse 使用 `jwt_config.enabled: true`、`algorithm: HS256`、`issuer: agentr
 | `profile-view` | `code, actorCode`，返回本人或指定用户的名片及当前的关系权限 |
 | `profile-update` | `actorCode, name?, bio, presence, agents`，验证账号编辑名片。昵称最多 64 个字符，代表 Agent 最多三项 `{id, description, sample, cardToken?}` |
 | `follow` | `code, actorCode, following`，关注或取消关注。重复提交相同状态返回当前名片 |
-| `join` | `token, version`，提交待接受申请 |
+| `join` | `token, version, actorCode?`，提交待接受申请。验证账号收到 `friendJoinActor` 后可绑定发起账号 |
 | `messages` | `code, actorCode?` |
 | `message-history` | `actorCode, beforeMessageId, code 或 groupId`，读取同一会话中更早的可见消息 |
 | `send` | `code, text, clientId, actorCode?, replyTo?`，相同标识、正文和回复目标重试返回原消息 |

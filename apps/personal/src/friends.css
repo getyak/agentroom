@@ -226,3 +226,6 @@
 
 .sent-agent-requests .sent-agent-request-summary { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .sent-agent-requests :is(.friends-button, .friends-text) { min-height: 44px; }
+
+.friends-failure { display: grid; gap: 6px; }
+.friends-failure p { margin: 0; }
