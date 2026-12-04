@@ -1356,7 +1356,12 @@ export async function createPersonalServer(options = {}) {
     } catch (error) {
       if (response.headersSent) { response.end(); return; }
       const expected = error instanceof APIError || error instanceof AssistantManagerError;
-      json(response, expected ? error.status : 500, { error: { code: expected ? error.code : 'internal_error', message: expected ? error.message : '本机服务遇到错误，任务状态已保留，请刷新核查' } });
+      json(response, expected ? error.status : 500, { error: {
+        code: expected ? error.code : 'internal_error',
+        message: expected ? error.message : '本机服务遇到错误，任务状态已保留，请刷新核查',
+        ...(expected && error.requestId && { requestId: error.requestId }),
+        ...(expected && error.rayId && { rayId: error.rayId }),
+      } });
     } finally { if (mutating) activeMutations--; }
   });
   server.requestTimeout = 30_000;

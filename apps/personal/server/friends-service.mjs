@@ -1990,8 +1990,18 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       }
       if (!response.destroyed) return json(response, 200, result);
     } catch (error) {
-      if (!response.destroyed && !response.headersSent) json(response, error instanceof APIError ? error.status : 500,
-        { error: { code: error instanceof APIError ? error.code : 'friends_unavailable', message: error instanceof APIError ? error.message : '好友服务暂时无法连接' } });
+      if (response.destroyed || response.headersSent) return;
+      const expected = error instanceof APIError;
+      const status = expected ? error.status : 500;
+      const code = expected ? error.code : 'friends_unavailable';
+      const message = expected ? error.message : '好友服务暂时无法连接';
+      const requestId = request.url?.split('?')[0] === API ? randomUUID() : undefined;
+      if (requestId && status >= 500) {
+        const ray = request.headers['cf-ray'];
+        const rayId = typeof ray === 'string' && /^[a-f0-9]{16,32}-[A-Z]{3}$/i.test(ray) ? ray : undefined;
+        console.warn('Friends API request failed', { requestId, rayId, status, code });
+      }
+      json(response, status, { error: { code, message } }, requestId ? { 'X-Request-Id': requestId } : undefined);
     }
   });
   try {
