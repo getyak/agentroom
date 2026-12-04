@@ -418,8 +418,8 @@ try {
   await composerInput.fill(freshText);
   await send.press('Enter');
   await expect(composerInput).toHaveValue('');
-  assert.equal(new Set(wireWrites.slice(firstFresh).map(write => write.transaction)).size, 2);
   await expect(timeline.getByTestId('matrix-web-message').filter({ hasText: freshText })).toHaveCount(2);
+  assert.equal(new Set(wireWrites.slice(firstFresh).map(write => write.transaction)).size, 2);
   console.log('PASS a successful receipt held across membership change cannot duplicate the retained draft and a separately composed draft can send');
 
   const historical = 'Synthetic paged message ';

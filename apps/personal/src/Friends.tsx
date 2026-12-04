@@ -245,8 +245,13 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
   const head = queued[0];
   const outgoing = queued.filter(send => pendingChatRow(messages, send));
   useEffect(() => {
-    if (!busy && head && !pendingChatRow(messages, head)) removePending(head.clientId);
-  }, [busy, head, messages, removePending]);
+    if (busy || !head || pendingChatRow(messages, head) || (handoff && !handoff.canSend())) return;
+    if (removePending(head.clientId) && handoff && head.clientId === handoff.clientId && !handoffDelivered.current) {
+      setDraft("");
+      handoffDelivered.current = true;
+      handoff.onDelivered?.();
+    }
+  }, [busy, handoff, head, messages, removePending, setDraft]);
   useFriendReadPosition(readPositions && !contact?.hidden ? profile.code : undefined, { code: friend.code }, last?.id, list, refreshCount);
 
   useEffect(() => {
@@ -328,7 +333,7 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
       } else {
         result = await act<{ message: FriendMessage }>("send", {
           ...target, text, ...(actorCode && { actorCode }),
-          ...(desktopBridge() && { expectedProfileCode: profile.code }),
+          ...((handoff || desktopBridge()) && { expectedProfileCode: profile.code }),
         });
       }
       if (pending.current[0]?.clientId !== submission.clientId) return;
@@ -337,6 +342,7 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
       generation.current++;
       history.append(result.message);
       if (clientId === handoff?.clientId) {
+        setDraft("");
         handoffDelivered.current = true;
         handoff.onDelivered?.();
       }
