@@ -76,6 +76,7 @@ function options(deps) {
   return { ...deps, spawn: deps.spawn || nativeSpawn, env: deps.env || process.env, home: deps.home ?? homedir(),
     now: deps.now || Date.now,
     probeTimeoutMs: limit(deps.probeTimeoutMs, 5000, 10_000),
+    modelCatalogTimeoutMs: limit(deps.probeTimeoutMs, 8_000, 10_000),
     accountProbeTimeoutMs: limit(deps.probeTimeoutMs, 12_000, 15_000),
     mcpInventoryTimeoutMs: limit(deps.mcpInventoryTimeoutMs, 10_000, 10_000),
     executionTimeoutMs: limit(deps.executionTimeoutMs, 300_000, 600_000),
@@ -345,7 +346,7 @@ async function codexModelProfile(profile, command, deps, credential, refresh) {
   entry.pending = (async () => {
     let data;
     try {
-      const result = await run(command, ['app-server'], { ...deps, probeTimeoutMs: Math.min(deps.probeTimeoutMs, 2000), maxProbeBytes: 262_144 }, { probe: true, cwd: deps.home, dialogue: {
+      const result = await run(command, ['app-server'], { ...deps, probeTimeoutMs: deps.modelCatalogTimeoutMs, maxProbeBytes: 262_144 }, { probe: true, cwd: deps.home, dialogue: {
         initial: { id: 'agentroom-init', method: 'initialize', params: { clientInfo: { name: 'agentroom', version: '1' }, capabilities: null } },
         receive(message, send) {
           if (message.id === 'agentroom-init') {
@@ -366,7 +367,7 @@ async function codexModelProfile(profile, command, deps, credential, refresh) {
   cache.set(key, entry);
   entry.value = await entry.pending;
   entry.pending = null;
-  entry.expires = deps.now() + (entry.value.models.length ? 300_000 : 60_000);
+  entry.expires = deps.now() + (entry.value.models.length ? 30 * 60_000 : 60_000);
   if (cache.size > 16) for (const [oldKey, item] of cache) if (oldKey !== key && !item.pending) { cache.delete(oldKey); break; }
   return entry.value;
 }
