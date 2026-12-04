@@ -56,8 +56,10 @@ try {
     path: '/api' + path, method: body ? 'POST' : 'GET', ...(body && { body }),
   }), { path, body });
   assert.match(page.url(), /^file:/);
-  const onboarding = await request('/workspace/onboarding', { action: 'complete', name: '独立桌面验收' });
-  assert.equal(onboarding.status, 200);
+  const onboarding = await request('/workspace/onboarding', {
+    action: 'complete', name: '独立桌面验收', clientId: 'synthetic-native-discovery-onboarding',
+  });
+  assert.equal(onboarding.status, 200, onboarding.body?.error?.code);
   await page.getByTestId('im-nav-discover').click();
   const search = page.getByTestId('discovery-search');
   await search.fill(address + '/.well-known/agent-card.json');
