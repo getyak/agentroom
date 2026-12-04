@@ -75,7 +75,7 @@ try {
 
   const recoveryPeer = await account('requests-recovery', 'Readback Friend');
   const sharePath = '/friends#contact=' + recoveryPeer.code;
-  const publicContext = await browser.newContext();
+  const publicContext = await browser.newContext({ colorScheme: 'dark' });
   try {
     const publicPage = await publicContext.newPage();
     await publicPage.addInitScript(() => {
@@ -100,7 +100,10 @@ try {
     assert.doesNotMatch(report, /private gateway detail|#contact=/);
     gatewayDown = false;
     await publicPage.getByTestId('friends-retry').click();
-    await expect(publicPage.getByTestId('friends-account-login')).toBeVisible();
+    const login = publicPage.getByTestId('friends-account-login');
+    await expect(login).toBeVisible();
+    await expect(login).toHaveCSS('background-color', 'rgb(38, 38, 55)');
+    await expect(login.getByTestId('friends-account-email')).toHaveCSS('color', 'rgb(240, 239, 248)');
     assert.equal(new URL(publicPage.url()).hash, '#contact=' + recoveryPeer.code);
     const email = 'requests-bootstrap@example.test';
     await publicPage.getByTestId('friends-account-email').fill(email);

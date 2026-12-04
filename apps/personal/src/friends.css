@@ -1,6 +1,14 @@
 @import "./pile-in-theme.css";
 
-.friends-page { box-sizing: border-box; min-height: 100dvh; padding: 32px 16px; background: var(--pile-canvas); color: var(--pile-ink); font: 15px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; }
+:root.friends-page {
+  --accent: var(--pile-blue);
+  box-sizing: border-box;
+  min-height: 100dvh;
+  padding: 32px 16px;
+  background: var(--pile-canvas);
+  color: var(--pile-ink);
+  font: 15px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+}
 .friends-page body { margin: 0; }
 .friends-page main { box-sizing: border-box; max-width: 640px; margin: 0 auto; background: var(--pile-paper); border: 1px solid var(--pile-line); border-radius: 18px; padding: clamp(16px, 5vw, 32px); }
 .friends-page h1 { margin: 0 0 20px; font-size: 23px; }
@@ -91,7 +99,7 @@
 .friends-workspace-chat .friends-message.mine { border-end-start-radius: 18px; border-end-end-radius: 7px; background: var(--friends-fill); color: #fff; }
 .friends-workspace-chat > :is(.friends-muted, .friends-error) { margin-inline: clamp(18px, 4vw, 64px); }
 .friends-friendship-notice { display: grid; justify-items: center; gap: 8px; align-self: center; text-align: center; margin-block: 10px 16px; }
-.friends-friendship-notice time { font-size: .75rem; color: var(--im-muted, #59645e); }
+.friends-friendship-notice time { font-size: .75rem; color: var(--im-muted, var(--pile-muted, #59645e)); }
 .friends-friendship-notice span { display: flex; align-items: center; gap: 6px; border-radius: 18px; padding: 6px 12px; font-size: .8125rem;
   color: var(--pile-ink, #24243a); background: color-mix(in srgb, var(--friends-accent) 9%, transparent); }
 .friends-friendship-notice svg { flex: none; color: var(--friends-accent); }
@@ -147,7 +155,7 @@
 .matrix-friend-row > .friends-text { flex: none; padding: 8px; white-space: nowrap; }
 .matrix-friends-directory:empty { display: none; }
 .matrix-friends-directory .friends-options label > span { min-width: 0; overflow-wrap: anywhere; }
-@media (max-width: 390px) { .friends-page { padding: 14px 8px; } }
+@media (max-width: 390px) { :root.friends-page { padding: 14px 8px; } }
 .friends-panel select { width: 100%; min-width: 0; padding: 8px; color: inherit; font: inherit; background: transparent; border: 1px solid var(--friends-border); border-radius: 8px; }
 .friends-options { display: grid; gap: 5px; min-width: 0; margin: 0; padding: 8px; border: 1px solid var(--friends-border); border-radius: 8px; }
 .friends-options label { display: flex; align-items: center; gap: 7px; }
