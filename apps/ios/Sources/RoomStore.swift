@@ -4132,15 +4132,15 @@ final class RoomStore {
 
     private func roomChat(_ thread: SourceState.Thread, sourceId: String) -> RoomChat {
         let relayAvailable = accountWorkspaceRoutes[sourceId + "/" + thread.agentId] != nil && accountWorkspaceOnline(sourceId)
-        let summary = onlineSources.contains(sourceId) || relayAvailable ? thread.summary ?? "" : "Workspace unavailable"
-        return RoomChat(id: "workspace/" + sourceId + "/" + thread.id, title: thread.title, summary: summary,
-                        kind: .agent, time: thread.updatedAt, unreadCount: 0, agentID: sourceId + "/" + thread.agentId)
+        return RoomChat(id: "workspace/" + sourceId + "/" + thread.id, title: thread.title, summary: thread.summary ?? "",
+                        kind: .agent, time: thread.updatedAt, unreadCount: 0, agentID: sourceId + "/" + thread.agentId,
+                        workspaceOnline: onlineSources.contains(sourceId) || relayAvailable)
     }
 
     private func relayChat(_ thread: AccountWorkspaceThread) -> RoomChat {
-        RoomChat(id: thread.chatID, title: thread.title,
-                 summary: accountWorkspaceOnline(thread.sourceId) ? "" : String(localized: "Workspace unavailable"),
-                 kind: .agent, time: thread.updatedAt, unreadCount: 0, agentID: thread.sourceId + "/" + thread.agentId)
+        RoomChat(id: thread.chatID, title: thread.title, summary: "", kind: .agent,
+                 time: thread.updatedAt, unreadCount: 0, agentID: thread.sourceId + "/" + thread.agentId,
+                 workspaceOnline: accountWorkspaceOnline(thread.sourceId))
     }
 
     private func retainAccountWorkspaceThread(_ thread: SourceState.Thread, route: AccountWorkspaceAgentRoute) -> RoomChat {
@@ -4303,8 +4303,11 @@ final class RoomStore {
             guard !paired.contains(published.id) || relay != nil else { continue }
             for agent in published.agents {
                 let id = published.id + "/" + agent.id
+                let connectionStatus = published.connectionStatus
+                let status = connectionStatus == "online" && !agent.status.isEmpty && agent.status != "ready"
+                    ? agent.status : connectionStatus
                 let row = RoomAgent(id: id, name: agent.name, summary: agent.description, source: published.name,
-                                    status: published.connectionStatus, workspaceToPair: relay == nil ? pairingOrigin : nil,
+                                    status: status, workspaceToPair: relay == nil ? pairingOrigin : nil,
                                     discoveredWithoutConnection: relay == nil && pairingOrigin == nil,
                                     accountWorkspaceOnline: relay?.online, appearance: agent.appearance)
                 if listedAgents.insert(id).inserted {

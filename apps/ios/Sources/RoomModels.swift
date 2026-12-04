@@ -29,6 +29,7 @@ struct RoomChat: Identifiable, Hashable, Sendable {
     let unreadCount: Int
     var agentID: String? = nil
     var avatarMembers: [String] = []
+    var workspaceOnline: Bool? = nil
 
     var preferenceKey: String {
         switch kind {

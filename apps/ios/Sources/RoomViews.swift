@@ -496,8 +496,9 @@ private struct RoomChatList: View {
                 RoomPinnedStrip {
                     ForEach(pinned) { chat in
                         NavigationLink(value: RoomWorkspaceDestination.chat(chat.id)) {
-                            RoomPinnedIdentity(name: chat.title, unread: chat.unreadCount > 0) {
-                                RoomAvatar(name: chat.title, kind: chat.avatarKind, size: 55,
+                            RoomPinnedIdentity(name: chat.title, unread: chat.unreadCount > 0,
+                                               presence: chat.directoryPresence) {
+                                RoomAvatar(name: chat.title, kind: chat.avatarKind, size: RoomDirectoryMetrics.pinnedPortraitSize,
                                            content: store.avatar(for: chat), store: store)
                             }
                         }
@@ -522,11 +523,14 @@ private struct RoomChatList: View {
                     Button {
                         Task { await store.loadMoreReceivedChats() }
                     } label: {
-                        if store.loadingMoreReceivedChats { ProgressView() }
-                        else { Label("More shared chats", systemImage: "arrow.down") }
+                        if store.loadingMoreReceivedChats {
+                            ProgressView().frame(minHeight: RoomDirectoryMetrics.rowHeight)
+                        } else {
+                            RoomDirectoryActionLabel(title: "More shared chats", symbol: "arrow.down")
+                        }
                     }
                     .disabled(store.loadingMoreReceivedChats)
-                    .listRowBackground(Color.clear)
+                    .roomDirectoryListRow()
                     .accessibilityIdentifier("room-shared-chats-more")
                 }
             }
@@ -594,6 +598,7 @@ private struct RoomChatList: View {
             RoomChatRow(chat: chat, store: store, pinned: preference?.pinned == true, muted: preference?.muted == true)
         }
         .roomDirectoryListRow()
+        .accessibilityValue(chat.directoryPresence?.label ?? "")
         .accessibilityIdentifier("room-chat-\(chat.id)")
         .roomRowActions(chatActions(chat))
     }
@@ -665,56 +670,71 @@ private struct RoomChatRow: View {
     var pinned = false
     var muted = false
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
     var body: some View {
-        HStack(alignment: .center, spacing: 13) {
-            RoomAvatar(name: chat.title, kind: chat.avatarKind, size: 46, content: store.avatar(for: chat), store: store)
-                .alignmentGuide(.listRowSeparatorLeading) { $0[.trailing] + 13 }
-            VStack(alignment: .leading, spacing: 5) {
-                Text(chat.title)
-                    .font(.body.weight(chat.unreadCount > 0 ? .bold : .semibold))
-                    .foregroundStyle(.primary)
-                if !chat.summary.isEmpty {
-                    Text(chat.summary)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+        let accessibilitySize = dynamicTypeSize.isAccessibilitySize
+        let layout = accessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 12))
+
+        RoomDirectoryRowLayout(presence: chat.directoryPresence) {
+            RoomAvatar(name: chat.title, kind: chat.avatarKind, size: RoomDirectoryMetrics.portraitSize,
+                       content: store.avatar(for: chat), store: store)
+        } details: {
+            layout {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(chat.title)
+                        .font(.body.weight(chat.unreadCount > 0 ? .bold : .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(accessibilitySize ? nil : 1)
+                    if !chat.summary.isEmpty {
+                        Text(chat.summary)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(accessibilitySize ? 2 : 1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                if chat.time != nil || pinned || muted || chat.unreadCount > 0 {
+                    metadata
+                        .fixedSize(horizontal: !accessibilitySize, vertical: false)
                 }
             }
-            Spacer(minLength: 8)
-            VStack(alignment: .trailing, spacing: 5) {
-                if let time = chat.time {
-                    Text(time.formatted(.relative(presentation: .named, unitsStyle: .abbreviated)))
-                        .font(.caption)
-                        .foregroundStyle(chat.unreadCount > 0 ? RoomTheme.accent : .secondary)
-                        .lineLimit(1)
-                }
-                if chat.unreadCount > 0 || pinned || muted {
-                    HStack(spacing: 6) {
-                        if pinned {
-                            Image(systemName: "pin.fill")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .accessibilityLabel("Pinned")
-                        }
-                        if muted {
-                            Image(systemName: "bell.slash.fill")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .accessibilityLabel("Muted")
-                        }
-                        if chat.unreadCount > 0 {
-                            Circle()
-                                .fill(RoomTheme.accent)
-                                .frame(width: 8, height: 8)
-                                .accessibilityLabel("Unread")
-                        }
+        }
+    }
+
+    private var metadata: some View {
+        VStack(alignment: dynamicTypeSize.isAccessibilitySize ? .leading : .trailing, spacing: 3) {
+            if let time = chat.time {
+                Text(time.formatted(.relative(presentation: .named, unitsStyle: .abbreviated)))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            if chat.unreadCount > 0 || pinned || muted {
+                HStack(spacing: 6) {
+                    if pinned {
+                        Image(systemName: "pin.fill")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .accessibilityLabel("Pinned")
+                    }
+                    if muted {
+                        Image(systemName: "bell.slash.fill")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .accessibilityLabel("Muted")
+                    }
+                    if chat.unreadCount > 0 {
+                        Image(systemName: "circle.fill")
+                            .font(.system(size: 8))
+                            .foregroundStyle(RoomTheme.accent)
+                            .accessibilityLabel("Unread")
                     }
                 }
             }
         }
-        .padding(.vertical, 8)
-        .frame(minHeight: 64)
-        .accessibilityElement(children: .combine)
     }
 }
 
@@ -761,8 +781,8 @@ private struct RoomAgentList: View {
                         NavigationLink {
                             RoomAgentDetailView(store: store, agent: agent, openChat: openChat)
                         } label: {
-                            RoomPinnedIdentity(name: agent.name) {
-                                avatar(agent, size: 55)
+                            RoomPinnedIdentity(name: agent.name, presence: RoomDirectoryPresence(rawValue: agent.status)) {
+                                avatar(agent, size: RoomDirectoryMetrics.pinnedPortraitSize)
                             }
                         }
                         .buttonStyle(.plain)
@@ -802,9 +822,15 @@ private struct RoomAgentList: View {
                 } else {
                     if !mine.isEmpty {
                         if shared.isEmpty { agentRows(mine, matching: query) }
-                        else { Section("My agents") { agentRows(mine, matching: query) } }
+                        else {
+                            Section("My agents") { agentRows(mine, matching: query) }
+                                .listSectionSeparator(.hidden)
+                        }
                     }
-                    if !shared.isEmpty { Section("Shared with me") { agentRows(shared, matching: query) } }
+                    if !shared.isEmpty {
+                        Section("Shared with me") { agentRows(shared, matching: query) }
+                            .listSectionSeparator(.hidden)
+                    }
                 }
             }
             .listStyle(.plain)
@@ -893,6 +919,7 @@ private struct RoomAgentList: View {
         case "ready": String(localized: "Ready")
         case "unavailable": String(localized: "Unavailable")
         case "unknown": String(localized: "Unknown")
+        case "online": String(localized: "Online")
         case "offline": String(localized: "Offline")
         case "login_required": String(localized: "Sign-in required")
         case "not_installed": String(localized: "Not installed")
@@ -912,16 +939,18 @@ private struct RoomAgentList: View {
 
     private func agentRows(_ agents: [RoomAgent], matching query: String) -> some View {
         ForEach(agents) { agent in
+            let presence = RoomDirectoryPresence(rawValue: agent.status)
             NavigationLink {
                 RoomAgentDetailView(store: store, agent: agent, openChat: openChat)
             } label: {
                 RoomDirectoryRow(name: agent.name, detail: agent.directoryDetail(matching: query),
-                                 status: agent.status == "ready" ? "" : statusTitle(agent.status),
-                                 pinned: organization(agent).pinned) {
-                    avatar(agent, size: 46)
+                                 status: presence == nil ? statusTitle(agent.status) : "",
+                                 pinned: organization(agent).pinned, presence: presence) {
+                    avatar(agent, size: RoomDirectoryMetrics.portraitSize)
                 }
             }
             .roomDirectoryListRow()
+            .accessibilityValue(presence?.label ?? "")
             .accessibilityIdentifier("room-agent-\(agent.id)")
             .roomRowActions(agentActions(agent))
         }
@@ -1329,7 +1358,7 @@ private struct RoomFriendsList: View {
                         let route = route(for: contact)
                         Button { open(contact, route: route) } label: {
                             RoomPinnedIdentity(name: contact.displayName) {
-                                RoomAvatar(name: contact.displayName, kind: .person, size: 55,
+                                RoomAvatar(name: contact.displayName, kind: .person, size: RoomDirectoryMetrics.pinnedPortraitSize,
                                            content: .init(personID: contact.id))
                             }
                         }
@@ -1341,7 +1370,7 @@ private struct RoomFriendsList: View {
                         ForEach(encryptedPins) { contact in
                             matrixContactLink(contact, owner: owner) {
                                 RoomPinnedIdentity(name: contact.title) {
-                                    RoomMatrixAvatarView(matrix: matrix, owner: owner, room: contact, size: 55)
+                                    RoomMatrixAvatarView(matrix: matrix, owner: owner, room: contact, size: RoomDirectoryMetrics.pinnedPortraitSize)
                                 }
                             }
                             .buttonStyle(.plain)
@@ -1393,7 +1422,7 @@ private struct RoomFriendsList: View {
                                                      detail: contact.title == contact.peer ? "" : contact.peer ?? "",
                                                      status: preference?.visibility == .archived ? String(localized: "Archived contact") : "",
                                                      pinned: preference?.pinned == true) {
-                                        RoomMatrixAvatarView(matrix: matrix, owner: owner, room: contact, size: 46)
+                                        RoomMatrixAvatarView(matrix: matrix, owner: owner, room: contact, size: RoomDirectoryMetrics.portraitSize)
                                     }
                                 }
                                 .roomDirectoryListRow()
@@ -1401,6 +1430,7 @@ private struct RoomFriendsList: View {
                                 .roomRowActions(matrixActions(contact, owner: owner, account: matrixAccount))
                             }
                         }
+                        .listSectionSeparator(.hidden)
                     }
                 }
                 if filter.scope == .all && query.isEmpty && (hasArchived || filter.showHidden)
@@ -1408,10 +1438,10 @@ private struct RoomFriendsList: View {
                     Button {
                         filter.showHidden.toggle()
                     } label: {
-                        Label(LocalizedStringKey(filter.showHidden ? "Hide archived contacts" : "Show archived contacts"),
-                              systemImage: "archivebox")
+                        RoomDirectoryActionLabel(title: filter.showHidden ? "Hide archived contacts" : "Show archived contacts",
+                                                 symbol: "archivebox")
                     }
-                    .listRowBackground(Color.clear)
+                    .roomDirectoryListRow()
                     .accessibilityIdentifier("room-contacts-archive")
                 }
                 if filter.includesEncrypted, filter.scope != .favorites, query.isEmpty, let owner = setupOwner {
@@ -1419,13 +1449,14 @@ private struct RoomFriendsList: View {
                         NavigationLink {
                             RoomMatrixAccountView(store: store, matrix: matrix, owner: owner)
                         } label: {
-                            Label("Connect encrypted contacts", systemImage: "lock")
+                            RoomDirectoryActionLabel(title: "Connect encrypted contacts", symbol: "lock")
                         }
+                        .roomDirectoryListRow()
                         .accessibilityIdentifier("room-friends-connect-matrix")
                     }
-                    .listRowBackground(RoomTheme.surface)
+                    .listSectionSeparator(.hidden)
                 }
-                RoomReceivedAgentListControls(store: store)
+                RoomReceivedAgentListControls(store: store, separatorVisibility: .hidden)
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
@@ -1560,7 +1591,7 @@ private struct RoomFriendsList: View {
                 RoomDirectoryRow(name: contact.displayName,
                                  detail: contact.preference?.labels.first ?? "",
                                  status: status, pinned: contact.preference?.favorite == true) {
-                    RoomAvatar(name: contact.displayName, kind: .person, size: 46,
+                    RoomAvatar(name: contact.displayName, kind: .person, size: RoomDirectoryMetrics.portraitSize,
                                content: .init(personID: contact.id))
                 }
             }
@@ -1966,6 +1997,10 @@ extension View {
 }
 
 extension RoomChat {
+    fileprivate var directoryPresence: RoomDirectoryPresence? {
+        workspaceOnline.map { $0 ? .online : .offline }
+    }
+
     var avatarKind: RoomAvatar.Kind {
         switch kind {
         case .agent: .agent

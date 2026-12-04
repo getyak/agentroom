@@ -872,12 +872,19 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         tap(tab("Chats", in: app))
         XCTAssertFalse(app.navigationBars.staticTexts["Chats"].exists)
         wait(identified("room-compose", in: app))
-        capture("Chats with a compact toolbar", in: app)
         let chatFilter = identified("room-chat-filter", in: app)
         let agentChat = prefix("room-chat-", ending: "/" + fixture.agentThreadID, in: app)
         let personChat = identified("room-chat-" + contacts.other, in: app)
         wait(agentChat)
         wait(personChat)
+        XCTAssertEqual(agentChat.value as? String, "Online")
+        XCTAssertFalse((personChat.value as? String ?? "").contains("Online"))
+        XCTAssertGreaterThanOrEqual(agentChat.frame.height, 56)
+        XCTAssertLessThan(agentChat.frame.height, 64)
+        capture("Chats with a compact toolbar", in: app)
+        tap(personChat)
+        wait(identified("room-chat-detail", in: app))
+        back(in: app)
 
         tap(chatFilter)
         tap(identified("room-chat-scope-agents", in: app))
@@ -952,6 +959,8 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         tap(tab("Agents", in: app))
         wait(agent)
         XCTAssertFalse(app.navigationBars.staticTexts["Agents"].exists)
+        XCTAssertEqual(agent.value as? String, "Ready")
+        XCTAssertFalse(agent.label.contains("Ready"))
         capture("Compact Agent list", in: app)
         let agentFilter = identified("room-agent-filter", in: app)
         tap(agentFilter)
@@ -963,6 +972,25 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         wait(agent)
         tap(agent)
         wait(identified("room-open-agent-chat", in: app))
+        back(in: app)
+
+        guard fixture.accountWorkspace != true else { return }
+        addTeardownBlock {
+            let (_, response) = try await URLSession.shared.data(from: endpoint.appending(path: "reconnect-source"))
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+        }
+        let disconnected: Status = try await read("disconnect-source", at: endpoint)
+        XCTAssertTrue(disconnected.ok)
+        app.swipeDown(velocity: .slow)
+        let offlineAgent = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "Offline"), object: agent)
+        await fulfillment(of: [offlineAgent], timeout: 20)
+        XCTAssertFalse(agent.label.contains("Offline"))
+        capture("Agent directory with an offline portrait", in: app)
+
+        tap(tab("Chats", in: app))
+        wait(agentChat)
+        XCTAssertEqual(agentChat.value as? String, "Offline")
+        XCTAssertFalse(agentChat.label.contains("Workspace unavailable"))
     }
 
     @MainActor

@@ -56,7 +56,81 @@ extension View {
     func roomDirectoryListRow() -> some View {
         listRowInsets(EdgeInsets(top: 0, leading: 18, bottom: 0, trailing: 18))
             .listRowBackground(Color.clear)
-            .listRowSeparatorTint(.primary.opacity(0.10))
+            .listRowSeparator(.hidden)
+            .navigationLinkIndicatorVisibility(.hidden)
+    }
+}
+
+enum RoomDirectoryMetrics {
+    static let portraitSize: CGFloat = 42
+    static let pinnedPortraitSize: CGFloat = 48
+    static let rowHeight: CGFloat = 56
+}
+
+enum RoomDirectoryPresence: String {
+    case ready, online, offline, disconnected
+
+    var label: String {
+        switch self {
+        case .ready: String(localized: "Ready")
+        case .online: String(localized: "Online")
+        case .offline: String(localized: "Offline")
+        case .disconnected: String(localized: "Disconnected")
+        }
+    }
+}
+
+private extension View {
+    func roomDirectoryPresence(_ presence: RoomDirectoryPresence?) -> some View {
+        overlay(alignment: .bottomTrailing) {
+            if let presence {
+                Circle()
+                    .fill(RoomTheme.page)
+                    .frame(width: 13, height: 13)
+                    .overlay {
+                        if presence == .offline || presence == .disconnected {
+                            Circle().strokeBorder(.secondary, lineWidth: 1.5).frame(width: 9, height: 9)
+                        } else {
+                            Circle().fill(RoomTheme.accent).frame(width: 9, height: 9)
+                        }
+                    }
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+}
+
+struct RoomDirectoryRowLayout<Avatar: View, Details: View>: View {
+    var presence: RoomDirectoryPresence? = nil
+    @ViewBuilder let avatar: Avatar
+    @ViewBuilder let details: Details
+
+    var body: some View {
+        HStack(spacing: 12) {
+            avatar.roomDirectoryPresence(presence)
+            details.frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.vertical, 7)
+        .frame(minHeight: RoomDirectoryMetrics.rowHeight)
+        .contentShape(.rect)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+struct RoomDirectoryActionLabel: View {
+    let title: LocalizedStringKey
+    let symbol: String
+
+    var body: some View {
+        RoomDirectoryRowLayout {
+            Image(systemName: symbol)
+                .frame(width: RoomDirectoryMetrics.portraitSize)
+                .accessibilityHidden(true)
+        } details: {
+            Text(title)
+        }
+        .font(.subheadline.weight(.medium))
+        .foregroundStyle(RoomTheme.accent)
     }
 }
 
@@ -69,9 +143,9 @@ struct RoomPinnedStrip<Content: View>: View {
         ScrollView(.horizontal) {
             HStack(alignment: .top, spacing: 12) { content }
                 .padding(.horizontal, 18)
-                .padding(.vertical, 10)
+                .padding(.vertical, 8)
         }
-        .frame(height: 81 + captionHeight)
+        .frame(height: RoomDirectoryMetrics.pinnedPortraitSize + 22 + captionHeight)
         .scrollIndicators(.hidden)
         .accessibilityLabel("Pinned")
     }
@@ -80,6 +154,7 @@ struct RoomPinnedStrip<Content: View>: View {
 struct RoomPinnedIdentity<Avatar: View>: View {
     let name: String
     var unread = false
+    var presence: RoomDirectoryPresence? = nil
     @ViewBuilder let avatar: Avatar
 
     @ScaledMetric(relativeTo: .caption) private var width: CGFloat = 74
@@ -87,6 +162,7 @@ struct RoomPinnedIdentity<Avatar: View>: View {
     var body: some View {
         VStack(spacing: 6) {
             avatar
+                .roomDirectoryPresence(presence)
                 .overlay(alignment: .topTrailing) {
                     if unread {
                         Circle()
@@ -105,7 +181,8 @@ struct RoomPinnedIdentity<Avatar: View>: View {
         .contentShape(.rect)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(name)
-        .accessibilityValue(Text(unread ? "Pinned, unread" : "Pinned"))
+        .accessibilityValue([String(localized: unread ? "Pinned, unread" : "Pinned"), presence?.label]
+            .compactMap { $0 }.formatted(.list(type: .and)))
     }
 }
 
@@ -114,14 +191,16 @@ struct RoomDirectoryRow<Avatar: View>: View {
     var detail = ""
     var status = ""
     var pinned = false
+    var presence: RoomDirectoryPresence? = nil
     @ViewBuilder let avatar: Avatar
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        HStack(spacing: 12) {
+        let subtitle = [status, detail].filter { !$0.isEmpty }.joined(separator: " · ")
+        RoomDirectoryRowLayout(presence: presence) {
             avatar
-                .alignmentGuide(.listRowSeparatorLeading) { $0[.trailing] + 12 }
+        } details: {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(name)
@@ -135,23 +214,13 @@ struct RoomDirectoryRow<Avatar: View>: View {
                             .accessibilityLabel("Pinned")
                     }
                 }
-                if !detail.isEmpty {
-                    Text(detail)
+                if !subtitle.isEmpty {
+                    Text(subtitle)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
                 }
-                if !status.isEmpty {
-                    Text(status)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.vertical, 7)
-        .frame(minHeight: 60)
-        .contentShape(.rect)
-        .accessibilityElement(children: .combine)
     }
 }

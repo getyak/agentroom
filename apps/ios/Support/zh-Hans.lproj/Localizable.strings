@@ -387,6 +387,7 @@
 "Ready" = "就绪";
 "Unavailable" = "不可用";
 "Unknown" = "未知";
+"Online" = "在线";
 "Offline" = "离线";
 "Sign-in required" = "待登录";
 "Not installed" = "未安装";
