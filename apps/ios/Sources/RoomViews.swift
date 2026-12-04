@@ -216,6 +216,16 @@ struct RoomRootView: View {
                                        store.contactProfile(for: contact)?.relationship.canMessage == true else { return }
                                  follow(.contact(contact), in: path)
                              } : nil,
+                             stageForward: { target, text in
+                                 guard tab == owner, path.wrappedValue.last == destination, sheet == nil,
+                                       scenePhase == .active, agentExcerptDraft?.route.target.chatID != target.id,
+                                       store.canStageForward(to: target) else { return false }
+                                 openedChats[target.id] = target
+                                 let access = store.draftAccess(in: target)
+                                 drafts.append(text, chatID: target.id, access: access, store: store)
+                                 follow(.chat(target.id), in: path)
+                                 return true
+                             },
                              excerpt: excerpt,
                              stageExcerpt: { route, text in
                                  guard tab == owner, path.wrappedValue.last == destination, sheet == nil,

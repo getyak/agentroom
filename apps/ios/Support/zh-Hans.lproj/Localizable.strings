@@ -615,3 +615,35 @@
 "The Agent will move to Removed Agents on this iPhone. You can restore it from the filter." = "这个 Agent 会移到本机的「已移除的 Agent」列表。你可以通过筛选找回它。";
 "Share the Agent’s name and a link to its owner. The recipient can ask the owner for access." = "分享 Agent 名称和所有者名片。收件人可以向所有者申请访问。";
 "Share the Agent’s name. Its owner can invite someone to chat." = "分享 Agent 名称。所有者可以邀请对方聊天。";
+
+/* Chat actions and composer */
+"Forward or share" = "转发或分享";
+"Share via…" = "分享到…";
+"Forward to conversation" = "转发到会话";
+"Find a conversation" = "搜索会话";
+"Conversation unavailable" = "会话不可用";
+"Add to message" = "添加到消息";
+"Photo Library" = "照片图库";
+"Show Recent Photos" = "显示最近照片";
+"Recent photo %lld" = "最近的第 %lld 张照片";
+"Files & Drives" = "文件与云盘";
+"Choose a text file from Files or a connected drive." = "从「文件」或已连接的云盘选择文本文件。";
+"Choose contact" = "选择联系人";
+"Find a contact" = "搜索联系人";
+"React" = "添加表情";
+"Start dictation" = "开始听写";
+"Cancel dictation" = "取消听写";
+"Stop dictation" = "停止听写";
+"Finishing dictation" = "正在完成听写";
+"Dictate in English" = "英文听写";
+"Dictate in Mandarin" = "普通话听写";
+"Allow microphone access in Settings to dictate messages." = "请在设置中允许访问麦克风，以使用消息听写。";
+"Allow speech recognition in Settings to dictate messages." = "请在设置中允许语音识别，以使用消息听写。";
+"On-device dictation is unavailable for this language." = "此语言暂不支持设备端听写。";
+"On-device dictation is temporarily unavailable." = "设备端听写暂时不可用。";
+"Couldn’t start the microphone." = "无法启动麦克风。";
+"Dictation was interrupted." = "听写已中断。";
+"No speech was recognized." = "未识别到语音。";
+"Couldn’t recognize speech on this device." = "本设备无法识别这段语音。";
+"Photos" = "照片";
+"Copy" = "复制";

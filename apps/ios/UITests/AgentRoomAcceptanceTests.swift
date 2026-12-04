@@ -363,7 +363,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         tap(tab("Friends", in: app))
         tap(identified("room-friend-" + fixture.peerCode, in: app))
         wait(identified("room-message-composer", in: app))
-        wait(app.buttons["room-message-send"])
+        wait(identified("room-chat-dictation", in: app))
         return (app, endpoint)
     }
 
@@ -1348,9 +1348,45 @@ final class AgentRoomAcceptanceTests: XCTestCase {
             return timestamp
         }
         XCTAssertEqual(messages[0], messages[1])
-        XCTAssertEqual(messages[2], messages[3])
+        XCTAssertNotEqual(messages[2], messages[3])
         XCTAssertNotEqual(messages[1], messages[2])
-        capture("Same-minute Friends group messages and next-minute messages", in: app)
+        let dividers = app.descendants(matching: .any).matching(identifier: "room-chat-time-divider")
+        XCTAssertEqual(dividers.count, 2, "A change of sender or a short gap must not create a divider.")
+        capture("Conversation time separators", in: app)
+
+        let latest = identified("room-message-" + group.messageIDs[3], in: app)
+        let composer = app.textViews["room-message-composer"]
+        wait(identified("room-chat-dictation", in: app))
+        let unfocusedY = latest.frame.minY
+        tap(composer)
+        wait(app.keyboards.firstMatch)
+        XCTAssertTrue(latest.isHittable)
+        XCTAssertLessThan(latest.frame.maxY, composer.frame.minY)
+        XCTAssertLessThan(latest.frame.minY, unfocusedY)
+        capture("Latest message above the software keyboard", in: app)
+
+        composer.typeText("Sent with the keyboard")
+        wait(app.buttons["room-message-send"])
+        composer.typeText("\n")
+        let sent = message("Sent with the keyboard", in: app)
+        wait(sent)
+        wait(identified("room-chat-dictation", in: app))
+        XCTAssertTrue(sent.isHittable)
+        sent.press(forDuration: 0.8)
+        wait(identified("room-message-react", in: app))
+        wait(identified("room-message-copy", in: app))
+        wait(identified("room-message-share", in: app))
+        tap(identified("room-message-reply", in: app))
+        wait(identified("room-reply-preview", in: app))
+        tap(identified("room-cancel-reply", in: app))
+
+        tap(identified("room-chat-add", in: app))
+        wait(identified("room-chat-add-contact", in: app))
+        tap(identified("room-chat-add-contact", in: app))
+        wait(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "room-chat-insert-contact-")).firstMatch)
+        tap(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "room-chat-insert-contact-")).firstMatch)
+        wait(app.buttons["room-message-send"])
+        XCTAssertTrue((composer.value as? String)?.contains("#contact=") == true)
         let groupTitle = identified("room-group-roster-button", in: app)
         wait(groupTitle)
         XCTAssertEqual(groupTitle.value as? String, "View group members")
@@ -1709,7 +1745,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         wait(identified("room-matrix-message-" + replyEvents.replyId, in: app))
         XCTAssertFalse(app.buttons["room-matrix-reply-to-" + replyEvents.replyId].exists)
         let replyButton = app.buttons["room-matrix-reply-to-" + replyEvents.originalId]
-        let composer = app.textFields["room-matrix-message-composer"]
+        let composer = app.textViews["room-matrix-message-composer"]
         let send = app.buttons["room-matrix-message-send"]
         tap(replyButton)
         wait(identified("room-matrix-reply-draft", in: app))

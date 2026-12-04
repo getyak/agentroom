@@ -1,0 +1,3 @@
+"NSMicrophoneUsageDescription" = "使用麦克风听写聊天消息。";
+"NSSpeechRecognitionUsageDescription" = "在本机识别语音，将识别结果填入聊天草稿。";
+"NSPhotoLibraryUsageDescription" = "在聊天中添加照片时显示最近的照片。";

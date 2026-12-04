@@ -753,6 +753,9 @@ Mac 在支持的服务上通过 `im-agent-share-duration` 选择分享链接期�
 - 同一页面中，同一所有者下的两份邀请若名称、分享渠道和显示时间一致，行内的 `received-agent-share-number` 显示分享编号。操作的无障碍描述引用各自的邀请、有效 Agent 名称和准确的所有者。请求页与联系人页沿用各自的时间格式。
 - iPhone 的待处理分享入口为 `room-received-agent-inbox`，在联系人中使用 `room-agent-owner-<ownerCode>` 打开 `room-agent-owner-detail`。每个 Agent 卡的标题为 `room-received-agent-card-<agentId>`。接受、拒绝、已开放聊天和状态分别为 `room-received-agent-accept-<id>`、`room-received-agent-decline-<id>`、`room-received-agent-open-<id>` 和 `room-received-agent-status-<id>`。到期时间为 `room-received-agent-expiry-<id>`，查看访问权限为 `room-received-agent-access-<id>`。分页和重试使用 `room-received-agent-more` 与 `room-received-agent-retry`。
 - iPhone 的 Friends 私聊可通过 `room-chat-contact` 打开同一联系人详情。详情优先显示好友服务中的当前名称，并显示好友代码、当前服务的主机名及关系状态。私人备注名和笔记独立显示。收到定向 Agent 邀请的联系人可以查看和处理邀请。好友和互相关注的人还可打开私聊。通过详情打开会话后，返回键回到详情。
+- iPhone 聊天在键盘弹出时保留最新消息或当前的历史阅读位置。首条有时间的消息、跨日和间隔至少 15 分钟时显示居中时间。向左拖动消息区可查看逐条时间，松手后收起。系统返回手势仍从左侧边缘开始。
+- iPhone 长按消息可复制、引用或打开 `room-message-share`，在 `room-chat-forward-share` 中选会话会将正文加入目标草稿。支持回应的 Friends 会话用 `room-message-react` 打开表情；加密会话按当前解密与访问状态提供已有的引用和系统分享能力。
+- iPhone 空草稿可通过 `room-chat-dictation` 开始或停止设备端听写。识别结果进入草稿。键盘的发送键与输入栏按钮共用发送路径。通过 `room-chat-add` 按会话能力选择最近照片、照片图库、文件与云盘中的文本文件或联系人链接。
 - iPhone 联系人页通过 `room-edit-contact` 调整分类。编辑控件使用 `room-contact-alias`、`room-contact-note`、`room-contact-new-tag`、`room-contact-add-tag`、`room-contact-favorite`、`room-contact-hide`、`room-contact-save` 和 `room-contact-cancel`。列表使用 `room-contact-tag-filter` 和 `room-show-hidden-contacts`。
 - 运行器配对 `runner-panel`、`runner-setup-open`、`runner-setup`、`runner-platform`、`runner-platform-<darwin|wsl2|linux>`、`runner-wsl-help`、`runner-harness`、`runner-download`、`runner-install-command`、`runner-pair-start`、`runner-pair-code`、`runner-pair-command`。对话 `runner-open-<id>`、`runner-chat`、`runner-messages`、`runner-message`、`runner-reply-<jobId>`、`runner-send`、`runner-load-older`、`runner-cancel-<jobId>` 、`runner-ask-revoke` 和 `runner-revoke`。
 
