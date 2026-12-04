@@ -10,7 +10,6 @@ jobs:
     timeout-minutes: 16
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
-      BRIDGE_DIR: ${{ runner.temp }}/signed-bridge
     steps:
       - run: printf "BRIDGE_DIR=%s/signed-bridge\n" "$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
