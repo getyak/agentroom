@@ -14,14 +14,14 @@ html.macos-app {
   --moss: #2e7d5b;
   --danger: #b4321f;
   --paper: #fff;
-  --canvas: #f7f5eb;
+  --canvas: #eef1f7;
   --glass: rgb(255 255 255 / 60%);
   --glass-strong: rgb(255 255 255 / 88%);
   --glass-ring: inset 0 0 0 1px rgb(255 255 255 / 80%);
   --shadow: 0 1px 2px rgb(26 34 51 / 5%), 0 10px 28px rgb(26 34 51 / 8%);
   --sky: radial-gradient(48% 38% at 8% 0%, #ffffffd9, #fff0 70%),
     radial-gradient(40% 30% at 92% 92%, #ffe2c48c, #fff0 70%),
-    linear-gradient(180deg, #e4e0ff, #efebfc 38%, #f7f5eb 70%, #f6eee1);
+    linear-gradient(180deg, #d9e2f4, #e6eaf6 38%, #eff0f6 70%, #f6f0ec);
   color: var(--ink);
   background: var(--sky);
   color-scheme: light dark;
@@ -298,7 +298,7 @@ html.macos-app {
 /* Messenger navigation reveals the native sidebar material. Other workspaces
    keep their existing background, including the retained Matrix renderer. */
 html.macos-app:has(.im-native), .macos-app body:has(.im-native) { background: transparent; }
-.macos-app .im-native { background: transparent; --im-rail: rgb(233 231 255 / 55%); --im-sidebar: rgb(247 245 235 / 76%); }
+.macos-app .im-native { background: transparent; --im-rail: rgb(235 235 234 / 55%); --im-sidebar: rgb(247 247 246 / 70%); }
 .macos-app .im-native .im-list-panel { background: var(--im-sidebar); }
 .macos-app .im-app .modal-header h2, .macos-app .im-app .decision h3 { font-family: inherit; }
 .macos-app .im-app .modal { background: var(--im-paper); }
@@ -307,7 +307,7 @@ html.macos-app:has(.im-native), .macos-app body:has(.im-native) { background: tr
   .macos-app .im-native { --im-rail: rgb(28 29 33 / 65%); --im-sidebar: rgb(36 37 42 / 78%); }
 }
 @media (prefers-reduced-transparency: reduce) {
-  .macos-app .im-native { --im-rail: #e9e7ff; --im-sidebar: #f7f5eb; }
+  .macos-app .im-native { --im-rail: #ececea; --im-sidebar: #f4f4f3; }
   .macos-app .im-native .im-list-panel, .macos-app .im-app .modal::backdrop { backdrop-filter: none; }
   @media (prefers-color-scheme: dark) { .macos-app .im-native { --im-rail: #1e1f23; --im-sidebar: #232429; } }
 }

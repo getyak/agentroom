@@ -30,11 +30,11 @@ test('fresh workspace has one real guide conversation without executing a model'
   assert.equal(boot.workspace.guide.agentId, 'codex');
   assert.equal(boot.workspace.guide.executionVerified, false);
   const contact = (await s.get('/contacts')).contacts.find(c => c.systemRole === 'guide');
-  assert.equal(contact.name, 'Kit'); assert.equal(contact.avatar, null);
+  assert.equal(contact.name, '阿屋 Roo'); assert.equal(contact.avatar, null);
   assert.equal(contact.availability, 'ready');
   const thread = await s.get(`/threads/${boot.workspace.guide.threadId}`);
   assert.equal(thread.messages.length, 1); assert.equal(thread.runs.length, 0);
-  assert.match(thread.messages[0].text, /Kit/);
+  assert.match(thread.messages[0].text, /阿屋 Roo/);
   await Promise.all([s.get('/bootstrap'), s.get('/contacts'), s.get('/bootstrap')]);
   await s.restart();
   const again = await s.get('/bootstrap');
@@ -62,7 +62,7 @@ test('missing backend still offers a guide, binds when configured, and never sil
   assert.equal((await s.get('/contacts')).contacts.find(c => c.id === guide.contactId).availability, 'login_required');
 });
 
-test('populated workspace keeps its normal entry; reopening deliberately creates Kit', async t => {
+test('populated workspace keeps its normal entry; reopening deliberately creates 阿屋 Roo', async t => {
   const s = await setup(t, [agent('codex')]);
   s.app.store.put('memory', { id: 'private', text: 'private secret fixture' });
   await s.restart();
@@ -86,18 +86,18 @@ test('guide context is bounded facts, never private history or raw configuration
   assert.equal(context.executionVerified, false);
 });
 
-test('reopening a populated workspace preserves existing handles when seeding Kit', async t => {
+test('reopening a populated workspace preserves existing handles when seeding 阿屋 Roo', async t => {
   const s = await setup(t, [agent('codex')]);
   s.app.store.put('contact', { id: 'owner-roo', kind: 'human', name: 'Roo 原联系人', handle: 'roo', version: 1, binding: null });
-  s.app.store.put('contact', { id: 'owner-kit', kind: 'human', name: 'Kit 原联系人', handle: 'kit', version: 1, binding: null });
-  s.app.store.put('contact', { id: 'owner-kit-2', kind: 'human', name: '其他联系人', handle: 'kit-2', version: 1, binding: null });
+  s.app.store.put('contact', { id: 'owner-roo', kind: 'human', name: '阿屋 Roo 原联系人', handle: 'roo', version: 1, binding: null });
+  s.app.store.put('contact', { id: 'owner-roo-2', kind: 'human', name: '其他联系人', handle: 'roo-2', version: 1, binding: null });
   await s.restart();
   s.app.store.put('setting', { id: 'workspace-onboarding', completed: false });
   await s.get('/bootstrap');
   const contacts = (await s.get('/contacts')).contacts;
   assert.equal(contacts.find(c => c.id === 'owner-roo').handle, 'roo');
-  assert.equal(contacts.find(c => c.id === 'owner-kit').handle, 'kit');
-  assert.equal(contacts.find(c => c.systemRole === 'guide').handle, 'kit-3');
+  assert.equal(contacts.find(c => c.id === 'owner-roo').handle, 'roo');
+  assert.equal(contacts.find(c => c.systemRole === 'guide').handle, 'roo-3');
   assert.equal(new Set(contacts.map(c => c.handle)).size, contacts.length);
 });
 
@@ -181,7 +181,7 @@ test('legacy Roomie gains a local CLI and its original DM dispatches through the
   assert.equal(contact.systemRole, 'guide');
   assert.equal(contact.binding.localAgentId, 'claude');
   assert.equal(contact.availability, 'ready');
-  assert.equal(contact.name, 'Kit');
+  assert.equal(contact.name, '阿屋 Roo');
   for (const field of ['id', 'handle', 'instructions', 'configuration', 'avatar']) assert.deepEqual(contact[field], original[field]);
   assert.equal(s.app.store.get('contact', 'agentroom_guide'), null);
   assert.equal(s.app.store.require('thread', thread.id).purpose, undefined);

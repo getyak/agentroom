@@ -45,7 +45,7 @@ remote rename 保留分支原 upstream，因此旧分支不一定跟踪新 origi
 | IPC、preload、旧协议 | 保留标识，按 [API](api.md) 兼容演进。 |
 | Go module | 保留 github.com/DolphinMiner/agentstudio/server；模块标识不是提交 PR 的仓库地址。 |
 | macOS 更新包 | 过渡版沿用 `AgentRoom.app` 和旧 ZIP 名。新版更新列表按仓库 ID 读取，并且识别两个可信地址。 |
-| 内置向导 | 界面显示 Kit，沿用既有联系人、会话和后端绑定的标识。 |
+| 内置向导 | 界面显示 阿屋 Roo，沿用既有联系人、会话和后端绑定的标识。 |
 | 历史 PR/研究 | 保留原始链接，不做全局替换。 |
 
 仓库、品牌、协议和用户资料分别管理。改内部标识需要单独迁移设计、回退和原资料验收，不能随 README 改名顺带执行。

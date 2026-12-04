@@ -6,7 +6,7 @@ A group chat for you, your friends, and the AI you already use.
 
 ## 显示名称
 
-官网、发行说明、Mac 和 iPhone 采用 **Pile In**。**Kit** 是内置向导，帮助发现本机助手、准备角色和开群。已有向导沿用其联系人、会话、历史消息和模型绑定。
+官网、发行说明、Mac 和 iPhone 采用 **Pile In**。**阿屋 Roo** 是内置向导，帮助发现本机助手、准备角色和开群。已有向导沿用其联系人、会话、历史消息和模型绑定。
 
 仓库、功能和协议中各名称的用法见[命名清单](./names.md)。
 
@@ -27,7 +27,7 @@ A group chat for you, your friends, and the AI you already use.
 
 | 验收对象 | 验收内容 |
 | --- | --- |
-| macOS | 旧签名版就地更新，新应用显示名、相同 bundle ID、原会话和登录、Kit 原会话及更新回滚。 |
+| macOS | 旧签名版就地更新，新应用显示名、相同 bundle ID、原会话和登录、阿屋 Roo 原会话及更新回滚。 |
 | iPhone | 用原 App Store Connect 应用身份更新，原账号、通知、邀请链接和 Mac 配对可用。 |
 | 官网 | 桌面和移动尺寸、互动示例和短片、减弱动效、发行下载及 GitHub 地址。 |
 | 仓库 | 当前与旧 Git URL 使用同一仓库 ID，PR 与签名发布记录仍可访问。 |

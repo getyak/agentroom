@@ -2,11 +2,11 @@
 
 /* Portraits carry identity, and text carries the reply. */
 .im-app {
-  --im-blue: var(--pile-blue); --im-blue-soft: var(--pile-lilac); --im-bg: var(--pile-canvas);
-  --im-paper: var(--pile-paper); --im-ink: var(--pile-ink); --im-muted: var(--pile-muted); --im-line: var(--pile-line);
+  --im-blue: var(--pile-blue); --im-blue-soft: var(--pile-lilac); --im-bg: #fff;
+  --im-paper: #fff; --im-ink: var(--pile-ink); --im-muted: var(--pile-muted); --im-line: #e3e8ec;
   --im-outgoing: var(--pile-fill); --im-hover: color-mix(in srgb, var(--im-blue) 7%, transparent);
-  --im-incoming: var(--pile-incoming); --im-sidebar: var(--pile-sidebar);
-  --im-well: color-mix(in srgb, var(--im-ink) 5%, transparent); --im-selection: var(--im-blue-soft);
+  --im-incoming: #f2f2f2; --im-sidebar: #f3f5f7;
+  --im-well: color-mix(in srgb, var(--im-ink) 5%, transparent); --im-selection: var(--im-paper);
   --im-row-shadow: 0 1px 3px rgb(25 30 43 / 6%), inset 0 0 0 1px rgb(25 30 43 / 3%);
   --attention: #86580b; --attention-soft: #fff0d6; --porch: #f2a93b; --danger: var(--pile-danger);
   --glass: var(--im-sidebar); --glass-strong: var(--im-paper);
@@ -49,23 +49,7 @@
 .im-list-scroll { overflow: auto; flex: 1; min-height: 0; padding: 5px 10px 12px; }
 .im-chat-row { width: 100%; display: flex; align-items: center; gap: 12px; text-align: left; padding: 12px 12px; border-radius: 9px; min-height: 76px; }
 .im-chat-row:hover { background: var(--im-hover); }
-.im-chat-row.selected {
-  position: relative;
-  background: var(--im-selection);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--im-blue) 14%, var(--im-line));
-}
-.im-chat-row.selected::before {
-  content: "";
-  position: absolute;
-  inset-block-start: calc(50% - 8px);
-  inset-inline-start: 0;
-  width: 3px;
-  height: 16px;
-  border-radius: 0 3px 3px 0;
-  background: var(--im-blue);
-  animation: im-seat-selected 180ms ease-out;
-}
-@keyframes im-seat-selected { from { opacity: .35; transform: scaleY(.5); } }
+.im-chat-row.selected { background: var(--im-selection); box-shadow: inset 0 0 0 1px var(--im-line), 0 2px 6px rgb(30 50 70 / 3%); }
 .im-color.blue { background: #62a6dc; }
 .im-color.violet { background: #9a88cf; }
 .im-color.teal { background: #55b3ac; }
@@ -337,7 +321,10 @@
 .im-native .im-header { min-height: 86px; }
 @media (prefers-color-scheme: dark) {
   .im-app {
+    --im-bg: #1d232a; --im-paper: #262e36; --im-sidebar: #232a32;
+    --im-line: #39434e; --im-incoming: #343434;
     --im-well: rgb(0 0 0 / 15%);
+    --im-selection: #35363e;
     --im-row-shadow: 0 1px 3px #0002, inset 0 0 0 1px #ffffff08;
     --attention: #f0c98b; --attention-soft: #3a3022;
   }

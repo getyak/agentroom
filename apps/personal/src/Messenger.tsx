@@ -15,7 +15,8 @@ import { desktopBridge } from "./native";
 import { NotificationSettings } from "./NotificationSettings";
 import { DecisionView, Modal, Preferences, Reader } from "./ConversationPanels";
 import { WorkspaceWelcome } from "./WorkspaceTools";
-import kitIcon from "@agentstudio/brand/assets/kit.png";
+import guidePortrait from "@agentstudio/brand/assets/agentstudio.png";
+import { GUIDE_NAME } from "../server/guide-name.mjs";
 import { WorkspaceGuide } from "./WorkspaceGuide";
 import { RoomieChat } from "./RoomieChat";
 import { LocalAgentPicker, type AgentPickerTab } from "./LocalAgentPicker";
@@ -1031,7 +1032,9 @@ function Messenger() {
     thread?.kind === "group" ? (runningAgents ? `${runningAgents} 位伙伴正在参与` : hasQueuedAgents ? "消息已保存" : "") :
     runningAgents ? "正在处理" : hasQueuedAgents ? "等待处理" : "");
   const matches = (value: string) => value.toLowerCase().includes(search.toLowerCase());
-  const addressBook = savedContacts(contacts).sort(compareDirectoryContacts);
+  const guideContactId = data?.workspace?.guideContactId ?? data?.workspace?.guide?.contactId;
+  const guideName = contacts.find(contact => contact.id === guideContactId)?.name ?? GUIDE_NAME;
+  const addressBook = savedContacts(contacts, guideContactId).sort(compareDirectoryContacts);
   const quickAgents = addressBook.filter(isPriorityAgent).slice(0, 3);
   const ownMatrixAgents = addressBook.filter(contact => {
     const runtime = contact.binding?.type === "local" ? contact.binding.localAgentId : undefined;
@@ -1060,13 +1063,14 @@ function Messenger() {
   const labelNames = new Map(labels?.snapshot.labels.map(label => [label.id, label.name]));
   const targetLabels = (target?: string) => target && labels?.snapshot.assignments[target]?.map(id => labelNames.get(id)).join(" ") || "";
   const withinLabels = (target?: string, synced?: string[]) => !labels || labels.matches(target, synced);
-  const people = directoryContacts(contacts).filter(c => {
+  const directory = directoryContacts(contacts, guideContactId);
+  const people = directory.filter(c => {
     const target = contactLabelTarget(c.id);
     return c.id !== "self" && withinLabels(target) && matches(`${c.name} ${c.sourceName || ""} ${c.handle} ${c.description} ${targetLabels(target)}`) &&
       (filter === "all" || (filter === "agent" ? c.kind === "agent" : c.kind === "human"));
   }).sort(compareDirectoryContacts);
   const agentNameCounts = new Map<string, number>();
-  for (const c of directoryContacts(contacts)) {
+  for (const c of directory) {
     if (c.kind === "agent") agentNameCounts.set(c.name, (agentNameCounts.get(c.name) || 0) + 1);
   }
   const available = people.filter(c => c.kind === "agent" && agentDirectoryGroup(c) === "ready");
@@ -1266,6 +1270,15 @@ function Messenger() {
       if (!current || current.updatedAt < agent.updatedAt) taggedMatrixAgents.set(target, agent);
     }
   }
+  const initialGroupMembers = screen === "chats" && thread?.kind === "direct" ? thread.memberIds?.filter(id => id !== "self") : [];
+  const activeGroup = groupEditor && groupEditor !== "new" ? groupEditor : undefined;
+  const groupMemberIds = new Set(activeGroup
+    ? (thread?.id === activeGroup.id ? thread.memberIds : activeGroup.memberIds)
+    : initialGroupMembers);
+  const groupContacts = groupEditor ? [...addressBook, ...contacts.filter(contact =>
+    (groupMemberIds.has(contact.id) || (activeGroup && contact.externalGuest)) &&
+    !addressBook.some(person => person.id === contact.id)
+  )] : [];
   const inviteFriends: GroupInviteFriend[] = [];
   if (groupEditor && groupEditor !== "new") {
     if (friendsState?.profile) {
@@ -1501,7 +1514,7 @@ function Messenger() {
         <button type="button" className="im-text-button" data-testid="im-discovery-entry" onClick={() => setDiscoveryOpen(true)}><Search size={13} aria-hidden="true" />发现本机助手</button>
         <button type="button" className="im-text-button" data-testid="im-onboarding-open" onClick={() => setOnboardingOpen(true)}><Bot size={13} aria-hidden="true" />建议角色</button>
       </div>}
-      {(screen === "chats" || screen === "contacts") && <button className="im-onboarding-entry" data-testid="roomie-open" onClick={() => void openRoo()}><img className="roomie-entry-icon" src={kitIcon} alt=""/><span>Kit<small>配置助手、整理项目与组织群聊</small></span><ChevronRight size={16}/></button>}
+      {(screen === "chats" || screen === "contacts") && <button className="im-onboarding-entry" data-testid="roomie-open" onClick={() => void openRoo()}><img className="roomie-entry-icon" src={guidePortrait} alt=""/><span>{guideName}<small>配置助手、整理项目与组织群聊</small></span><ChevronRight size={16}/></button>}
     </aside>
     <main className="im-main" id="im-main" data-testid="im-main" tabIndex={screen === "approvals" ? -1 : undefined}>
       {(!connected && !loading) && <div className="im-connection-warning" role="status" data-testid="im-connection-warning"><WifiOff size={16} aria-hidden="true" /><span>{desktop ? "本机工作区暂时无法连接，草稿和已加载的消息仍保留。" : "连接中断，草稿和已加载的消息仍保留。"}</span><button data-testid="im-reconnect" disabled={busy === "reconnect"} onClick={() => void reconnect()}>{busy === "reconnect" ? "正在恢复…" : "重新连接"}</button></div>}
@@ -1660,7 +1673,7 @@ function Messenger() {
           </ChatBubble>}
           {directContact?.systemRole === "guide" && selected===rooThreadId && data && <WorkspaceGuide data={data} onDiscover={() => setDiscoveryOpen(true)} onLocal={() => setLocalPicker("local")} onConnect={() => setPreferences(true)} onRoles={() => setOnboardingOpen(true)} onSetup={() => void openRoo()} onRefresh={refresh} />}
           {directContact?.systemRole === "guide" && selected===rooThreadId && <details className="roo-inline-settings" open={roomieOpen} onToggle={event=>setRoomieOpen(event.currentTarget.open)} data-testid="roo-settings"><summary>项目、伙伴与对话配置</summary><RoomieChat onOpenThread={openThread} onConnect={()=>setPreferences(true)} onChanged={refresh}/></details>}
-          {directContact?.systemRole === "guide" && rooThreadId && selected!==rooThreadId && <button className="im-secondary" data-testid="roo-open-canonical" onClick={()=>void openRoo()}>回到 Kit 的对话与配置<ChevronRight size={16}/></button>}
+          {directContact?.systemRole === "guide" && rooThreadId && selected!==rooThreadId && <button className="im-secondary" data-testid="roo-open-canonical" onClick={()=>void openRoo()}>回到{guideName}的对话与配置<ChevronRight size={16}/></button>}
           {thread && <CreationCards state={thread.creation} contacts={contacts} refresh={refresh} onOpen={openArtifact} onError={setError} />}
 
         </div>
@@ -1733,7 +1746,7 @@ function Messenger() {
       matrix={matrix.snapshot?.account ? { account: matrix.snapshot.account.mxid, ready: matrix.snapshot.state === "ready", identityReady: matrix.snapshot.account.identityReady,
         agents: matrix.profileAgents, act: matrix.act } : undefined}
       matrixPending={matrix.enabled && (!matrix.snapshot || matrix.snapshot.state === "offline" && !matrix.snapshot.account)}
-      agents={directoryContacts(contacts).filter(agent => agent.kind === "agent" && !agent.systemRole &&
+      agents={directory.filter(agent => agent.kind === "agent" && !agent.systemRole &&
         (agent.added !== false || agent.availability !== "not_installed"))}
       onClose={() => setMeOpen(false)} onOpenAgent={setProfileId}
       onAddAgent={() => { setMeOpen(false); setLocalPicker("local"); }}
@@ -1803,9 +1816,9 @@ function Messenger() {
       }} />}
     {groupEditor && <GroupEditor thread={groupEditor === "new" ? undefined : groupEditor}
       latestThread={groupEditor !== "new" && thread?.id === groupEditor.id ? thread : undefined}
-      contacts={groupEditor === "new" ? addressBook : [...addressBook, ...contacts.filter(contact => contact.externalGuest)]}
+      contacts={groupContacts}
       inviteFriends={inviteFriends} onInviteFriend={friend => { setGroupInviteFriend(friend); setPlayOpen(true); }}
-      onOpenProfile={person => setProfileId(person.id)} initialMembers={screen === "chats" && thread?.kind === "direct" ? thread.memberIds?.filter(x => x !== "self") : []}
+      onOpenProfile={person => setProfileId(person.id)} initialMembers={initialGroupMembers}
       onClose={() => setGroupEditor(null)} onSaved={async saved => { setGroupEditor(null); if (currentId.current === saved.id) { setThread(saved); write(`thread.${saved.id}`, saved); } else openThread(saved.id); await refresh(); }} />}
     {shareCard && <Modal title="分享 Agent" className="im-dialog im-agent-share-dialog" onClose={() => setShareCardId(undefined)}>
       <AgentShareControls key={shareCard.id} contact={shareCard} openConfiguration={() => { setShareCardId(undefined); setProfileId(shareCard.id); setContactEditor(shareCard); }} />

@@ -4,16 +4,16 @@
 <p align="center">A group chat for you, your friends, and the AI you already use.</p>
 <p align="center"><a href="https://getyak.github.io/agentroom/">Website</a> · <a href="https://github.com/getyak/agentroom/releases">Download for Mac</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="docs/README.md">Documentation</a></p>
 
-Pile In is a local-first Mac app for conversations with your own AI agents. Meet **Kit**, find the assistants already configured on your computer, give them distinct roles, and bring them into a direct conversation or group. Review requests and keep the resulting work beside the conversation.
+Pile In is a local-first Mac app for conversations with your own AI agents. Meet **阿屋 Roo**, find the assistants already configured on your computer, give them distinct roles, and bring them into a direct conversation or group. Review requests and keep the resulting work beside the conversation.
 
 **Development happens in [the Pile In repository](https://github.com/getyak/agentroom).** GitHub issues, pull requests and releases share the same project through the rename. The [repository migration guide](docs/repository.md) covers both addresses and existing installations.
 
-## Start with Kit
+## Start with 阿屋 Roo
 
-Kit has its own chartreuse portrait and uses an eligible local Codex, Claude Code or Pi backend. It explains its choice and opens the existing setup flows. Discovering a configuration does not verify a model call; opening the app does not invoke a model. With no eligible assistant, the guide still helps you connect one.
+阿屋 Roo uses the original AgentRoom portrait and uses an eligible local Codex, Claude Code or Pi backend. It explains its choice and opens the existing setup flows. Discovering a configuration does not verify a model call; opening the app does not invoke a model. With no eligible assistant, the guide still helps you connect one.
 
 1. Download the Apple Silicon archive from [Releases](https://github.com/getyak/agentroom/releases), unzip it and move the app into Applications.
-2. Open Kit's first conversation. Inspect this computer, add a local assistant or connect an existing account/device.
+2. Open 阿屋 Roo's first conversation. Inspect this computer, add a local assistant or connect an existing account/device.
 3. Send a message, or create a group and choose which partners to include. Adopt role suggestions after reviewing them.
 
 The Apple Silicon download includes checksums and build provenance on its release page. Install the first notarized Developer ID build manually to enable future [in-app updates](apps/desktop/README.md#macos-updates). Existing workspaces keep their data. Settings → 测试与引导 reopens the guide or creates an isolated test profile.
@@ -110,4 +110,4 @@ Details per service: [docs/connectors.md](docs/connectors.md).
 
 [Apache-2.0](LICENSE). Original attribution is retained in [NOTICES.md](NOTICES.md). Service names and brand images belong to their owners; see [asset sources](packages/brand/README.md).
 
-Merged AgentStudio features are tracked in the [migration audit](docs/migrations/agentstudio-merged-features.md), including reviewed guest group invitations, shared notes/games, Kit project setup and automatic member portraits.
+Merged AgentStudio features are tracked in the [migration audit](docs/migrations/agentstudio-merged-features.md), including reviewed guest group invitations, shared notes/games, 阿屋 Roo project setup and automatic member portraits.
