@@ -1622,6 +1622,7 @@ final class RoomStore {
             let status = (error as? RoomServerError)?.status
             if status == 401 || status == 403 {
                 messages.removeValue(forKey: chat.id)
+                rebuild()
             }
             return false
         }
@@ -1645,6 +1646,7 @@ final class RoomStore {
             guard !Task.isCancelled, accountWorkspaceLoads[chatID] == attempt,
                   let status = (error as? RoomServerError)?.status, [401, 403, 404].contains(status) else { return false }
             messages.removeValue(forKey: chatID)
+            rebuild()
             return false
         }
     }
