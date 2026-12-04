@@ -56,9 +56,7 @@ try {
  await page.getByTestId('im-nav-contacts').click();await page.getByTestId('im-onboarding-open').click();await expect(page.getByTestId('im-onboarding')).toBeVisible();
  if (verifiedModel) {
    await page.getByTestId('im-onboarding-agent').selectOption('agent_codex');
-   const policy = page.getByTestId('im-model-policy');
-   if (!await policy.isVisible()) await page.getByTestId('im-model-options-toggle').click();
-   await policy.selectOption('fixed');
+   await page.getByTestId('im-model-select').selectOption('fixed');
    await page.getByTestId('im-model-provider').selectOption('openai');
    await page.getByTestId('im-model-name').fill(verifiedModel);
    await page.getByTestId('im-model-thinking').selectOption('low');
@@ -67,7 +65,6 @@ try {
  await page.getByTestId('im-onboarding-goal').fill('这是合成验收，请基于合成发布讨论建议一个审查伙伴。不要推断不存在的历史习惯。');
  await page.getByTestId('im-onboarding-context').click();await expect(page.getByTestId('im-onboarding')).toContainText('合成发布讨论');
  if (real) {
-   await page.getByTestId('im-model-options-toggle').click();
    await page.screenshot({path:join(output,'first-use-review.png')});
  }
  await page.getByTestId('im-onboarding-start').click();

@@ -1015,7 +1015,7 @@ export async function createPersonalServer(options = {}) {
       }
       if ((method === 'GET' && path === '/api/integrations') || (method === 'POST' && path === '/api/integrations/refresh')) {
         if (method === 'POST') await readJSON(request);
-        const detected = await localAgents(method === 'POST');
+        const detected = await localAgents(method === 'POST', method === 'POST');
         const agents = detected.agents.map(({ quota, ...agent }) => ({ ...agent,
           ...(quota ? { quota: publicAgentInfo({ quota }).quota } : {}) }));
         return json(response, 200, { ...detected, agents, hostPlatform: process.platform,

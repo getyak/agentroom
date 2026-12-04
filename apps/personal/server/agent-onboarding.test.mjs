@@ -54,7 +54,7 @@ test('a real execution probe must succeed before analysis; snapshots and adoptio
  assert.deepEqual(calls[0].executionSnapshot, calls[1].executionSnapshot);
  const first = f.service.adopt(job.id, done.suggestions[0].id), second = f.service.adopt(job.id, done.suggestions[0].id);
  assert.equal(first.id, second.id); assert.equal(f.store.list('contact').filter(x => x.handle === 'review-partner').length, 1);
- assert.deepEqual(first.configuration, { modelMode: 'fixed', provider: 'openai', model: 'fixture-model', thinking: 'low' });
+ assert.deepEqual(first.configuration, { modelMode: 'follow', thinking: 'follow' });
  assert.equal(f.store.require('thread', f.group.id).memberIds.length, 3);
 });
 

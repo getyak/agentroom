@@ -1,27 +1,86 @@
-import { ChevronDown } from "lucide-react";
+import { useState } from "react";
 import type { AgentConfiguration, AgentProfile } from "./types";
+
+const thinkingLabels: Record<string, string> = {
+  off: "关闭", none: "关闭", minimal: "极浅", low: "浅", medium: "中",
+  high: "深", xhigh: "很深", max: "最大", ultra: "超高",
+};
+const thinkingLabel = (level: string) => thinkingLabels[level] || level;
+const modelKey = (provider: string, model: string) => JSON.stringify([provider, model]);
 
 export function AgentOptions({ profile, value, onChange, refreshing, onRefresh }: {
   profile?: AgentProfile | null; value: AgentConfiguration; onChange: (value: AgentConfiguration) => void; refreshing: boolean; onRefresh: () => void;
 }) {
+  const [manual, setManual] = useState(false);
   if (!profile?.thinkingLevels.length) return <p className="im-field-hint">模型与运行参数由所连接的服务管理。</p>;
-  const provider = value.modelMode === "fixed" ? value.provider || "" : profile.defaults.provider || "";
-  const model = value.modelMode === "fixed" ? value.model || "" : profile.defaults.model || "";
-  const thinking = value.thinking === "follow" ? profile.modelThinkingLevels?.[`${provider}/${model}`] || profile.defaults.thinking : value.thinking;
-  const levels = profile.models.find(item => item.provider === provider && item.id === model)?.thinkingLevels || profile.thinkingLevels;
-  return <section className="im-agent-options" data-testid="im-agent-options">
-    <div className="im-model-preview"><span>本机默认模型<strong data-testid="im-detected-model">{profile.defaults.model || "由 CLI 决定"}</strong><small>{profile.defaults.provider || "本机配置"}{profile.defaults.thinking ? ` · 思考 ${profile.defaults.thinking}` : ""}</small></span><button type="button" className="im-text-button" disabled={refreshing} onClick={onRefresh} data-testid="im-profile-refresh">{refreshing ? "读取中…" : "重新读取"}</button></div>
-    <details open={value.modelMode === "fixed" || value.thinking !== "follow" || !profile.defaults.model || !profile.defaults.thinking || undefined}>
-      <summary data-testid="im-model-options-toggle">模型与思考配置<span>{value.modelMode === "follow" ? "跟随本机" : model || "独立选择"}{thinking ? ` · ${thinking}` : ""}</span><ChevronDown size={14} /></summary>
-      <div className="im-agent-fields">
-        <label>模型选择<select data-testid="im-model-policy" value={value.modelMode} onChange={e => onChange({ ...value, modelMode: e.target.value as AgentConfiguration["modelMode"], ...(e.target.value === "fixed" ? { provider, model } : {}) })}><option value="follow">跟随本机默认模型</option><option value="fixed">为这位联系人单独选择</option></select></label>
-        {value.modelMode === "fixed" && (profile.agentId === "pi" ? <label>可用模型<select required value={JSON.stringify([provider, model])} data-testid="im-model-select" onChange={e => { const [nextProvider, nextModel] = JSON.parse(e.target.value); onChange({ ...value, provider: nextProvider, model: nextModel }); }}><option value={JSON.stringify(["", ""])}>请选择模型</option>{profile.models.map(m => <option key={`${m.provider}/${m.id}`} value={JSON.stringify([m.provider, m.id])}>{m.name} · {m.provider}</option>)}</select></label> : <>
-          <label>提供商<select data-testid="im-model-provider" value={provider} onChange={e => onChange({ ...value, provider: e.target.value })}>{profile.providers.map(p => <option key={p} value={p}>{p}</option>)}</select></label>
-          <label>模型名称<input required maxLength={160} value={model} data-testid="im-model-name" onChange={e => onChange({ ...value, model: e.target.value })} placeholder="填写这位助手支持的模型 ID" /></label>
-        </>)}
-        <label>思考深度<select data-testid="im-model-thinking" value={value.thinking} onChange={e => onChange({ ...value, thinking: e.target.value })}><option value="follow">跟随该模型的默认深度</option>{!levels.includes(value.thinking) && value.thinking !== "follow" && <option value={value.thinking} disabled>{value.thinking}（当前模型不支持）</option>}{levels.map(level => <option key={level} value={level}>{level === "off" ? "关闭" : level}</option>)}</select></label>
-        <p className="im-field-hint">{profile.source}。已接受的消息保留当时的模型，修改从新消息起生效。</p>
-      </div>
-    </details>
+
+  const followsModel = value.modelMode === "follow";
+  const provider = (followsModel ? profile.defaults.provider : value.provider) || "";
+  const model = (followsModel ? profile.defaults.model : value.model) || "";
+  const findModel = (provider: string, model: string) => profile.models.find(item => item.provider === provider && item.id === model);
+  const selected = findModel(provider, model);
+  const defaultModel = findModel(profile.defaults.provider || "", profile.defaults.model || "");
+  const levels = selected?.thinkingLevels || profile.thinkingLevels;
+  const codex = profile.agentId === "codex";
+  const supportsCustom = profile.agentId !== "pi";
+  const custom = !followsModel && supportsCustom && (manual || !selected);
+  const modelSelection = followsModel ? "follow" : custom ? "fixed" : modelKey(provider, model);
+  const defaultThinking = profile.modelThinkingLevels?.[`${provider}/${model}`]
+    || (codex && (model !== (profile.defaults.model || "") || provider !== (profile.defaults.provider || "")) ? "low" : profile.defaults.thinking);
+  const automaticThinking = selected?.reasoning === false ? "off" : defaultThinking;
+  const defaultName = defaultModel?.name || profile.defaults.model;
+  const updateModel = (next: AgentConfiguration) => {
+    const nextModel = findModel(
+      (next.modelMode === "follow" ? profile.defaults.provider : next.provider) || "",
+      (next.modelMode === "follow" ? profile.defaults.model : next.model) || "",
+    );
+    const allowed = nextModel?.thinkingLevels || profile.thinkingLevels;
+    onChange({ ...next, thinking: value.thinking === "follow" || allowed.includes(value.thinking) ? value.thinking : "follow" });
+  };
+
+  return <section className="im-agent-options" aria-label="模型与思考深度" data-testid="im-agent-options">
+    <div className="im-agent-fields">
+      <label>模型
+        <select data-testid="im-model-select" value={modelSelection} onChange={event => {
+          const option = event.target.value;
+          setManual(option === "fixed");
+          if (option === "follow") {
+            updateModel({ modelMode: "follow", thinking: value.thinking });
+          } else if (option === "fixed") {
+            updateModel({ modelMode: "fixed", provider: provider || profile.providers[0], model, thinking: value.thinking });
+          } else {
+            const next = profile.models.find(item => modelKey(item.provider, item.id) === option);
+            if (next) updateModel({ modelMode: "fixed", provider: next.provider, model: next.id, thinking: value.thinking });
+          }
+        }}>
+          <option value="follow">{defaultName ? `默认 · ${defaultName}` : "默认模型"}</option>
+          {!followsModel && !custom && !selected && <option value={modelSelection} disabled>{model || "所选模型"}（暂不可用）</option>}
+          {profile.models.map(item => <option key={modelKey(item.provider, item.id)} value={modelKey(item.provider, item.id)}>{profile.providers.length > 1 ? `${item.name} · ${item.provider}` : item.name}</option>)}
+          {supportsCustom && <option value="fixed">自定义模型…</option>}
+        </select>
+      </label>
+      <label>思考深度
+        <select data-testid="im-model-thinking" value={value.thinking} onChange={event => onChange({ ...value, thinking: event.target.value })}>
+          <option value="follow">{automaticThinking ? `${codex ? "最快" : "默认"} · ${thinkingLabel(automaticThinking)}` : "默认深度"}</option>
+          {!levels.includes(value.thinking) && value.thinking !== "follow" && <option value={value.thinking} disabled>{thinkingLabel(value.thinking)}（当前模型不支持）</option>}
+          {levels.map(level => <option key={level} value={level}>{thinkingLabel(level)}</option>)}
+        </select>
+      </label>
+      {custom && <>
+        <label>提供商
+          <select data-testid="im-model-provider" value={provider} onChange={event => updateModel({ ...value, provider: event.target.value })}>
+            {provider && !profile.providers.includes(provider) && <option value={provider} disabled>{provider}（暂不可用）</option>}
+            {profile.providers.map(id => <option key={id} value={id}>{id}</option>)}
+          </select>
+        </label>
+        <label>模型 ID
+          <input required maxLength={160} value={model} data-testid="im-model-name" onChange={event => updateModel({ ...value, model: event.target.value })} placeholder="输入模型 ID" />
+        </label>
+      </>}
+    </div>
+    <div className="im-agent-options-footer">
+      <span className="im-field-hint">从下一条消息起生效</span>
+      <button type="button" className="im-text-button" disabled={refreshing} onClick={onRefresh} data-testid="im-profile-refresh">{refreshing ? "读取中…" : "刷新模型"}</button>
+    </div>
   </section>;
 }

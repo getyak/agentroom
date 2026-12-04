@@ -54,7 +54,8 @@ test('Codex selected profile never becomes an implicit OpenAI provider override'
   const profile = await readAgentProfile('codex', { home, env: {} });
   assert.equal(profile.defaults.provider, 'fixture-provider');
   assert.equal(resolveExecution(profile, {}).model, 'fixture-model');
-  assert.equal(resolveExecution(profile, {}).thinking, 'high');
+  assert.equal(resolveExecution(profile, {}).thinking, 'low');
+  assert.equal(resolveExecution(profile, { thinking: 'high' }).thinking, 'high');
 });
 
 test('Claude can follow its own defaults without requiring an explicit model or effort in settings', async t => {

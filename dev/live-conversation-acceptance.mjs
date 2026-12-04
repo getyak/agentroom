@@ -59,7 +59,7 @@ try {
   await page.getByTestId('im-nav-contacts').click(); await page.getByTestId('im-new').click();
   await page.getByTestId('im-local-customize').click();
   await page.getByTestId('im-contact-advanced').click();
-  await expect(page.getByTestId('im-detected-model')).toHaveText('alpha');
+  await expect(page.getByTestId('im-model-select').locator('option:checked')).toHaveText('默认 · alpha');
   await page.getByTestId('im-contact-name').fill('研究伙伴'); await page.getByTestId('im-contact-handle').fill('research');
   await page.getByTestId('im-extract-identity').click();
   await expect(page.getByTestId('im-contact-instructions')).toHaveValue('你是合成研究伙伴。请先核对来源，再清晰回答。');
@@ -100,8 +100,6 @@ try {
   check('replies replace their original slots, include the late prior answer and render Markdown');
   await page.getByTestId('im-chat-info').click(); await page.getByTestId('im-agent-basic').click();
   await page.getByTestId('im-contact-advanced').click();
-  await page.getByTestId('im-model-options-toggle').click();
-  await page.getByTestId('im-model-policy').selectOption('fixed');
   await page.getByTestId('im-model-select').selectOption(JSON.stringify(['fixture', 'alpha']));
   await page.getByTestId('im-model-thinking').selectOption('medium');
   expect(await page.getByTestId('im-model-thinking').evaluate(node => [...node.options].map(option => option.value))).not.toContain('max');

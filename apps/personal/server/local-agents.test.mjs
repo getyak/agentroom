@@ -7,6 +7,7 @@ import { spawn } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { discoverLocalAgents, readLocalCodexUsage, executeLocalAgent, LocalAgentError, LOCAL_AGENT_IDS } from './local-agents.mjs';
 import { guestCodexSession } from './codex-isolation.mjs';
+import { resolveExecution } from './agent-profiles.mjs';
 
 const SECRET = 'SYNTHETIC_PRIVATE_VALUE_NEVER_RETURN_479';
 const FAKE = String.raw`
@@ -29,9 +30,19 @@ else if (args[0] === 'app-server') {
     while ((at = pending.indexOf('\n')) >= 0) {
       const line = pending.slice(0, at); pending = pending.slice(at + 1);
       const c = JSON.parse(line);
-      if (!['initialize','initialized','account/read','account/rateLimits/read','account/usage/read'].includes(c.method)) throw new Error('Unexpected metadata method');
+      if (!['initialize','initialized','model/list','account/read','account/rateLimits/read','account/usage/read'].includes(c.method)) throw new Error('Unexpected metadata method');
       if (c.method === 'initialize') write(JSON.stringify({id:c.id,result:{serverInfo:'synthetic'}}) + '\n');
       if (c.method === 'initialized') initialized = true;
+      if (c.method === 'model/list') {
+        if (!initialized || c.params.modelProvider !== 'openai') throw new Error('Unexpected model provider');
+        if (fixture.modelCatalogUnavailable) { write(JSON.stringify({id:c.id,error:{message:secret}}) + '\n'); continue; }
+        const data = [
+          {model:'fixture-default',displayName:fixture.catalogLabel || 'Fixture Default',isDefault:true,supportedReasoningEfforts:[{reasoningEffort:'high'},{reasoningEffort:'low'}],headers:{Authorization:secret}},
+          {model:'fixture-light',displayName:'Fixture Light',supportedReasoningEfforts:[{reasoningEffort:'medium'},{reasoningEffort:'none'}]},
+          {model:'fixture-hidden',hidden:true},
+        ];
+        write(JSON.stringify({id:c.id,result:{data}}) + '\n');
+      }
       if (c.method === 'account/read') {
         if (!initialized) throw new Error('Missing initialized notification');
         write(JSON.stringify({ id: c.id, result: { account: { type: 'chatgpt', email: fixture.email || secret } } }) + '\n');
@@ -265,7 +276,7 @@ async function until(predicate, timeout = 3000) {
 test('discovery awaits subprocess close, bounds concurrency, deduplicates and caches only safe public records', async t => {
   const f = await fixture(t, { probeDelayMs: 25 }); let now = 1000; f.deps.now = () => now;
   const [a, b] = await Promise.all([discoverLocalAgents({ deps: f.deps }), discoverLocalAgents({ deps: f.deps })]);
-  assert.equal(f.calls.length, 9); assert.ok(f.maxActive() <= 2); assert.equal(f.closed.size, 9);
+  assert.equal(f.calls.length, 10); assert.ok(f.maxActive() <= 2); assert.equal(f.closed.size, 10);
   assert.deepEqual(a, b); assert.equal(a.agents.length, 5);
   assert.equal(a.agents[0].quota.status, 'available');
   assert.equal(a.agents[0].quota.windows[0].remainingPercent, 75);
@@ -282,10 +293,44 @@ test('discovery awaits subprocess close, bounds concurrency, deduplicates and ca
     assert.notDeepEqual(args, ['auth', 'status', '--json']);
   }
   a.agents[0].name = 'mutated';
-  assert.equal((await discoverLocalAgents({ deps: f.deps })).agents[0].name, 'Codex'); assert.equal(f.calls.length, 9);
-  await discoverLocalAgents({ force: true, deps: f.deps }); assert.equal(f.calls.length, 17);
-  now += 16_000; await discoverLocalAgents({ deps: f.deps }); assert.equal(f.calls.length, 25);
-  now += 61_000; await discoverLocalAgents({ deps: f.deps }); assert.equal(f.calls.length, 34);
+  assert.equal((await discoverLocalAgents({ deps: f.deps })).agents[0].name, 'Codex'); assert.equal(f.calls.length, 10);
+  await discoverLocalAgents({ force: true, deps: f.deps }); assert.equal(f.calls.length, 18);
+  now += 16_000; await discoverLocalAgents({ deps: f.deps }); assert.equal(f.calls.length, 26);
+  now += 61_000; await discoverLocalAgents({ deps: f.deps }); assert.equal(f.calls.length, 35);
+});
+
+test('Codex sends the default model at its lightest effort and honors per-Agent overrides', async t => {
+  const f = await fixture(t);
+  const { agents } = await discoverLocalAgents({ deps: f.deps });
+  const { profile } = agents.find(item => item.id === 'codex');
+  assert.deepEqual(profile.models.map(model => model.id), ['fixture-default', 'fixture-light']);
+  assert.equal(profile.defaults.model, 'fixture-default');
+  assert.equal(profile.defaults.thinking, 'low');
+  assert.ok(!JSON.stringify(profile).includes(SECRET));
+  const custom = { modelMode: 'fixed', provider: 'openai', model: 'fixture-light' };
+  for (const [config, model, effort] of [
+    [{}, 'fixture-default', 'low'],
+    [custom, 'fixture-light', 'none'],
+    [{ ...custom, thinking: 'medium' }, 'fixture-light', 'medium'],
+    [{}, 'fixture-default', 'low'],
+  ]) {
+    await f.execute('codex', { executionSnapshot: resolveExecution(profile, config) });
+    const { args } = JSON.parse(await readFile(f.trace, 'utf8'));
+    assert.equal(args[args.indexOf('--model') + 1], model);
+    assert.ok(args.includes(`model_reasoning_effort="${effort}"`));
+  }
+  assert.throws(() => resolveExecution(profile, { ...custom, thinking: 'high' }), /不支持/);
+  await f.execute();
+  const { args } = JSON.parse(await readFile(f.trace, 'utf8'));
+  assert.ok(!args.includes('--model'));
+  assert.ok(args.includes('model_reasoning_effort="low"'));
+  f.deps.env.LOCAL_AGENT_FIXTURE = JSON.stringify({ catalogLabel: 'Renamed model' });
+  const refreshProfile = async () => (await discoverLocalAgents({ deps: f.deps, force: true, forceQuota: true })).agents.find(item => item.id === 'codex').profile;
+  const refreshed = await refreshProfile();
+  assert.equal(refreshed.models[0].name, 'Renamed model');
+  assert.deepEqual(resolveExecution(refreshed), resolveExecution(profile));
+  f.deps.env.LOCAL_AGENT_FIXTURE = JSON.stringify({ modelCatalogUnavailable: true });
+  assert.deepEqual(await refreshProfile(), refreshed);
 });
 
 test('missing trusted override never falls back to the host CLI; common user bin search needs no shell', async t => {
@@ -342,11 +387,11 @@ test('Codex execution sends stdin without shell, awaits real completion, and par
   const f = await fixture(t, { mode: 'delayed' }), events = [], start = Date.now();
   const result = await f.execute('codex', { onEvent: event => events.push(event) });
   assert.ok(Date.now() - start >= 100); assert.equal(result.markdown, '# 合成文档\n\nActual fixture result.');
-  assert.deepEqual(result.identity, { id: 'codex', name: 'Codex', version: '2.1.123', authentication: 'configured' });
+  assert.deepEqual(result.identity, { id: 'codex', name: 'Codex', version: '2.1.123', model: null, provider: 'openai', thinking: 'low', authentication: 'configured' });
   assert.equal(result.verification.externalEffectsVerified, false);
   const trace = JSON.parse(await readFile(f.trace));
   assert.equal(trace.input, 'Only this synthetic prompt; $(not a shell command)'); assert.equal(trace.cwd, await realpath(f.workspace));
-  assert.deepEqual(trace.args, ['exec', '--json', '--ephemeral', '--skip-git-repo-check', '-s', 'read-only', '-C', f.workspace, '-']);
+  assert.deepEqual(trace.args, ['exec', '--json', '--ephemeral', '--skip-git-repo-check', '-s', 'read-only', '-C', f.workspace, '-', '-c', 'model_provider="openai"', '-c', 'model_reasoning_effort="low"']);
   assert.deepEqual(events, [{ type: 'started', agentId: 'codex' }, { type: 'progress', agentId: 'codex', phase: 'writing', text: result.markdown }, { type: 'completed', agentId: 'codex' }]);
   assert.ok(f.closed.has(trace.pid)); assert.equal(f.calls.at(-1).options.detached, process.platform !== 'win32');
 });

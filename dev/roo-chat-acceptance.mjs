@@ -39,9 +39,7 @@ try {
   if (!real) throw Error('AGENTROOM_EVAL_CODEX_MODEL requires a real runtime');
   await page.getByTestId('roomie-model-options').click();
   await page.getByTestId('roomie-backend').selectOption('codex');
-  const policy=page.getByTestId('im-model-policy');
-  if (!(await policy.isVisible())) await page.getByTestId('im-model-options-toggle').click();
-  await policy.selectOption('fixed');
+  await page.getByTestId('im-model-select').selectOption('fixed');
   await page.getByTestId('im-model-name').fill(codexModel);
   await page.getByTestId('roomie-save-backend').click();
   await expect.poll(async()=>(await api('/roomie')).settings.configuration?.model).toBe(codexModel);
@@ -90,7 +88,7 @@ try {
  expect(result.messages.at(-1).text).toContain(marker);expect((await api('/roomie')).job).toBe(null);check('two CLI turns retain conversational context without starting role recommendation jobs');
  await page.reload();await page.getByTestId('roomie-open').click();expect((await api('/roomie')).threadId).toBe(threadId);expect((await api('/threads/'+threadId)).runs).toHaveLength(2);check('reopening setup and reloading retain the same messages and execution history');
  if(!real){
-  await page.getByTestId('roomie-model-options').click();await page.getByTestId('im-model-options-toggle').click();await page.getByTestId('im-model-policy').selectOption('fixed');await page.getByTestId('im-model-name').fill('unsaved-model');await page.getByTestId('roomie-refresh').click();await expect(page.getByTestId('im-model-name')).toHaveValue('unsaved-model');
+  await page.getByTestId('roomie-model-options').click();await page.getByTestId('im-model-select').selectOption('fixed');await page.getByTestId('im-model-name').fill('unsaved-model');await page.getByTestId('roomie-refresh').click();await expect(page.getByTestId('im-model-name')).toHaveValue('unsaved-model');
   let releaseOld,oldArrived;const oldGate=new Promise(resolve=>{releaseOld=resolve;});const oldSeen=new Promise(resolve=>{oldArrived=resolve;});await page.route('**/api/roomie',async route=>{const response=await route.fetch();oldArrived();await oldGate;await route.fulfill({response});});await page.getByTestId('roomie-refresh').click();await oldSeen;
   let releaseSave,saveArrived;const gate=new Promise(resolve=>{releaseSave=resolve;});const arrived=new Promise(resolve=>{saveArrived=resolve;});
   await page.route('**/api/roomie/actions',async route=>{saveArrived();await gate;await route.continue();});await page.getByTestId('roomie-save-backend').click();await arrived;await expect(page.getByTestId('im-model-name')).toBeDisabled();releaseSave();await expect.poll(()=>api('/roomie').then(s=>s.contact.execution.model)).toBe('unsaved-model');releaseOld();await expect(page.getByTestId('im-model-name')).toBeEnabled();await expect(page.getByTestId('im-model-name')).toHaveValue('unsaved-model');await page.unrouteAll({behavior:'wait'});check('refresh preserves unsaved model settings and an in-flight save prevents newer edits being overwritten');
