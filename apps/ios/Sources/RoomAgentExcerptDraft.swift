@@ -63,6 +63,7 @@ struct RoomAgentExcerptDraft {
 
     let route: RoomAgentExcerptRoute
     var text: String
+    var submission: RoomAgentExcerptSubmission?
 
     init?(route: RoomAgentExcerptRoute, excerpt: String, previousDraft: String) {
         guard previousDraft.isEmpty, !excerpt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,

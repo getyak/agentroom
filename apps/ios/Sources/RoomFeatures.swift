@@ -15,6 +15,7 @@ struct RoomChatView: View {
     let stageExcerpt: (RoomAgentExcerptRoute, String) -> Bool
     let isExcerptActive: (RoomAgentExcerptRoute) -> Bool
     let clearExcerpt: (RoomAgentExcerptRoute) -> Void
+    @Binding var excerptSubmission: RoomAgentExcerptSubmission?
     let draftActions: RoomDraftActions
     @Binding var draft: String
 
@@ -58,7 +59,6 @@ struct RoomChatView: View {
     @State private var confirmsDiscardingAttachmentRetry = false
     @State private var reactionAttempt: ReactionAttempt?
     @State private var excerptReview: RoomAgentExcerptReview?
-    @State private var excerptSubmission: RoomAgentExcerptSubmission?
     @State private var excerptAttempt: ExcerptAttempt?
     @State private var composerFocused = false
     @State private var isComposing = false
@@ -425,7 +425,7 @@ struct RoomChatView: View {
         .onDisappear {
             clearTextAttachmentDraft()
             excerptReview = nil
-            if let excerpt { discardExcerptSubmission(excerpt) }
+            if let excerpt, excerptSubmission == nil { discardExcerptSubmission(excerpt) }
         }
         .fileImporter(isPresented: $showsTextFileImporter, allowedContentTypes: [.text], allowsMultipleSelection: true) {
             receiveTextFiles($0, pickerID: pickerID)
@@ -1199,6 +1199,7 @@ struct RoomChatView: View {
         if let excerpt {
             sending = true
             let submission = excerptSubmission ?? RoomAgentExcerptSubmission(route: excerpt, text: draft)
+            excerptSubmission = submission
             excerptAttempt = ExcerptAttempt(submission: submission)
             return
         }
