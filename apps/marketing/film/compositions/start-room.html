@@ -1,0 +1,73 @@
+<template>
+  <style>
+    #root { grid-template-columns: 660px 1010px; column-gap: 32px; padding: 0 108px 0 110px; background: var(--lilac); }
+    .start-copy { position: relative; z-index: 2; }
+    .start-wordmark { font-size: 50px; margin-bottom: 100px; }
+    .start-wordmark .seat-mark, .start-copy .scene-title span { color: var(--cobalt); }
+    .start-demo { margin-top: 37px; font-size: 31px; color: var(--muted-ink); }
+    .start-ui { position: relative; margin-top: 52px; }
+    .start-ui-content { display: grid; grid-template-columns: 245px 1fr; min-height: 558px; }
+    .start-sidebar { display: grid; align-content: start; gap: 28px; padding: 38px 26px; border-right: 2px solid #e7e3eb; background: #fbfaf5; font-size: 31px; font-weight: 700; }
+    .start-sidebar-active { margin-left: -12px; padding: 14px; border-radius: 18px; background: var(--lilac); }
+    .start-form { display: grid; align-content: start; gap: 18px; padding: 54px 57px; }
+    .start-form h2 { font-size: 59px; line-height: 1; letter-spacing: -.07em; }
+    .start-form label { font-size: 28px; font-weight: 700; color: var(--muted-ink); }
+    .start-input { margin-bottom: 5px; border: 2px solid #716ee7; border-radius: 17px; padding: 14px 19px; font-size: 38px; font-weight: 700; letter-spacing: -.04em; }
+    .start-people { display: flex; align-items: center; gap: 15px; }
+    .start-person { display: inline-flex; align-items: center; gap: 11px; padding: 7px 17px 7px 8px; border: 2px solid #e7e3eb; border-radius: 55px; font-size: 29px; font-weight: 700; white-space: nowrap; }
+    .start-person .avatar { width: 46px; height: 46px; flex-basis: 46px; font-size: 26px; }
+    .start-person .avatar.agent { border-radius: 15px; }
+    .start-form .ui-button { justify-self: end; margin-top: 12px; }
+    .start-seats { position: absolute; top: 0; right: 42px; width: 570px; height: 291px; }
+    .start-table { position: absolute; left: 182px; top: 68px; width: 230px; height: 230px; border: 30px solid var(--cobalt); border-radius: 50%; background: var(--paper); box-shadow: 0 14px 0 #25299d; }
+    .start-seat { position: absolute; width: 115px; height: 115px; border-radius: 42%; box-shadow: 0 11px 0 #17171630; }
+    .start-seat-a { left: 72px; top: 105px; background: var(--lime); }
+    .start-seat-b { left: 318px; top: 9px; background: var(--peach); }
+    .start-seat-c { left: 424px; top: 120px; background: var(--cobalt); }
+  </style>
+  <section data-hf-id="hf-ajjc" id="root" data-composition-id="start-room" data-width="1920" data-height="1080" class="scene">
+    <div data-hf-id="hf-7j1e" id="start-copy" class="start-copy">
+      <div data-hf-id="hf-342m" class="wordmark start-wordmark"><span data-hf-id="hf-prep" class="seat-mark" aria-hidden="true"><i data-hf-id="hf-wt6k"></i><i data-hf-id="hf-zeb8"></i><i data-hf-id="hf-y7e5"></i></span>Pile In</div>
+      <h1 data-hf-id="hf-bmt5" class="scene-title">Start a<br data-hf-id="hf-x5px"><span data-hf-id="hf-z35z">group.</span></h1>
+      <p data-hf-id="hf-k83t" class="start-demo">Product demo</p>
+    </div>
+    <div data-hf-id="hf-ogla" class="start-seats" aria-hidden="true">
+      <i data-hf-id="hf-isdo" id="start-table" class="start-table"></i>
+      <i data-hf-id="hf-7unk" id="start-seat-a" class="start-seat start-seat-a"></i>
+      <i data-hf-id="hf-x60w" id="start-seat-b" class="start-seat start-seat-b"></i>
+      <i data-hf-id="hf-75sg" id="start-seat-c" class="start-seat start-seat-c"></i>
+    </div>
+    <div data-hf-id="hf-71zz" id="start-ui" class="ui-window start-ui">
+      <div data-hf-id="hf-y03a" class="ui-bar"><i data-hf-id="hf-ylp6"></i><i data-hf-id="hf-0l8b"></i><i data-hf-id="hf-0zjc"></i><strong data-hf-id="hf-e76p">Pile In</strong></div>
+      <div data-hf-id="hf-fy0b" class="start-ui-content">
+        <aside data-hf-id="hf-gg5q" class="start-sidebar">
+          <span data-hf-id="hf-b51q" class="start-sidebar-active">Chats</span><span data-hf-id="hf-ddgu">Friends</span><span data-hf-id="hf-3xmz">Agents</span>
+        </aside>
+        <div data-hf-id="hf-n7qr" class="start-form">
+          <h2 data-hf-id="hf-1sqc">New group</h2>
+          <label data-hf-id="hf-tpew" for="start-name">Group name</label>
+          <div data-hf-id="hf-34ee" id="start-name" class="start-input">Weekend plans</div>
+          <label data-hf-id="hf-ypp5">AI partner</label>
+          <div data-hf-id="hf-exww" class="start-people"><span data-hf-id="hf-pve2" id="start-planner" class="start-person"><span data-hf-id="hf-a0tt" class="avatar agent">✦</span> Planner AI</span></div>
+          <span data-hf-id="hf-2i7c" id="start-submit" class="ui-button">Create group</span>
+        </div>
+      </div>
+    </div>
+    <div data-hf-id="hf-eigu" id="start-cursor" class="cursor" aria-hidden="true"></div>
+    <div data-hf-id="hf-egcn" id="start-transition" class="scene-transition" aria-hidden="true"></div>
+  </section>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    tl.fromTo("#start-ui", { y: 56, opacity: 0 }, { y: 0, opacity: 1, duration: .58, ease: "expo.out" }, .15);
+    tl.fromTo("#start-name", { clipPath: "inset(0 79% 0 0)" }, { clipPath: "inset(0 0% 0 0)", duration: .5, ease: "power2.out" }, .63);
+    tl.fromTo("#start-planner", { scale: .8, opacity: 0 }, { scale: 1, opacity: 1, duration: .4, ease: "back.out(1.1)" }, 1.05);
+    tl.fromTo("#start-table", { y: -10, rotate: -11 }, { y: 8, rotate: 10, duration: .8, ease: "power3.out" }, 0);
+    tl.fromTo("#start-seat-a", { x: -37, y: -24, rotate: -15 }, { x: 11, y: 3, rotate: 8, duration: .79, ease: "back.out(1.08)" }, .05);
+    tl.fromTo("#start-seat-b", { x: -18, y: -68, rotate: 18 }, { x: 8, y: 6, rotate: 38, duration: .9, ease: "back.out(1.1)" }, .12);
+    tl.fromTo("#start-seat-c", { x: 40, y: -33, rotate: -39 }, { x: -14, y: 4, rotate: -20, duration: .81, ease: "back.out(1.05)" }, .17);
+    tl.fromTo("#start-cursor", { x: 1870, y: 955, opacity: 0 }, { x: 1666, y: 807, opacity: 1, duration: .57, ease: "power3.out" }, 1.67);
+    tl.to("#start-submit", { scale: .95, duration: .08, repeat: 1, yoyo: true }, 2.5);
+    tl.fromTo("#start-transition", { clipPath: "circle(0% at 87% 68%)" }, { clipPath: "circle(120% at 87% 68%)", duration: .4, ease: "power3.inOut" }, 2.84);
+    window.__timelines["start-room"] = tl;
+  </script>
+</template>
