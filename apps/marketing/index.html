@@ -18,7 +18,7 @@
       <nav aria-label="Main navigation">
         <a class="top-demo" href="#demo">Try the demo</a>
         <a class="github-link" href="https://github.com/getyak/agentroom">GitHub ↗</a>
-        <a class="button ink" href="#download">Download <span aria-hidden="true">↘</span></a>
+        <a class="button ink" href="#download" aria-haspopup="dialog" data-install data-testid="marketing-install-open">Download <span aria-hidden="true">↘</span></a>
       </nav>
     </header>
     <main id="main">
@@ -125,7 +125,10 @@
       <section class="download" id="download" aria-label="Get Pile In">
         <div class="shell download-inner">
           <h2>Bring your friends.<br>Invite your AI.</h2>
-          <div class="download-links"><a class="button ink releases-link" href="https://github.com/getyak/agentroom/releases">Download for Mac <span aria-hidden="true">↗</span></a><a class="ios-link" href="https://github.com/getyak/agentroom/tree/main/apps/ios">iPhone availability <span aria-hidden="true">↗</span></a></div>
+          <div class="download-links">
+            <a class="button ink releases-link" href="https://github.com/getyak/agentroom/releases" aria-haspopup="dialog" data-install data-testid="marketing-mac-install">Download for Mac <span aria-hidden="true">↘</span></a>
+            <a class="ios-link" href="https://github.com/getyak/agentroom/tree/main/apps/ios">iPhone availability <span aria-hidden="true">↗</span></a>
+          </div>
         </div>
       </section>
     </main>
@@ -146,6 +149,48 @@
       <label for="invite-link">Demo link</label>
       <input id="invite-link" readonly data-testid="marketing-invite-link">
       <div class="invite-controls"><button class="button ink" type="button" data-copy-invite data-testid="marketing-copy-invite">Copy link</button><span role="status" data-copy-status></span></div>
+    </dialog>
+    <dialog class="install-dialog" aria-labelledby="install-title" data-install-dialog data-testid="marketing-install">
+      <form method="dialog" class="dialog-head">
+        <h2 id="install-title">Install Pile In on your Mac</h2>
+        <button aria-label="Close installation guide" autofocus>×</button>
+      </form>
+      <div class="install-content">
+        <div class="install-stage" data-install-stage data-step="zip" aria-hidden="true">
+          <div class="install-table"><i></i><i></i><i></i><b></b></div>
+          <div class="install-zip">ZIP</div>
+          <div class="install-folder"></div>
+          <img class="install-app" src="./pile-in.png" alt="" width="56" height="56">
+          <div class="install-kit"></div>
+        </div>
+        <ol class="install-steps" aria-label="Mac installation steps">
+          <li>
+            <button type="button" data-install-step="zip" data-testid="marketing-install-zip" aria-expanded="true" aria-controls="install-zip">
+              <span aria-hidden="true">1</span> Get the ZIP
+            </button>
+            <div id="install-zip" data-install-panel="zip">
+              <p>Choose the signed ZIP for Apple silicon on GitHub Releases.</p>
+              <a class="button ink" href="https://github.com/getyak/agentroom/releases" target="_blank" rel="noopener noreferrer" aria-label="Open Mac releases in a new tab" data-testid="marketing-install-releases">Open Mac releases <span aria-hidden="true">↗</span></a>
+            </div>
+          </li>
+          <li>
+            <button type="button" data-install-step="move" data-testid="marketing-install-move" aria-expanded="false" aria-controls="install-move">
+              <span aria-hidden="true">2</span> Move to Applications
+            </button>
+            <div id="install-move" data-install-panel="move" hidden>
+              <p>In Downloads, open the ZIP. Drag the extracted app into Applications. Some releases use the filename <strong>AgentRoom.app</strong>.</p>
+            </div>
+          </li>
+          <li>
+            <button type="button" data-install-step="open" data-testid="marketing-install-kit" aria-expanded="false" aria-controls="install-open">
+              <span aria-hidden="true">3</span> Open Pile In
+            </button>
+            <div id="install-open" data-install-panel="open" hidden>
+              <p>Open the app from Applications. On your first visit, Kit helps you connect the assistants you already use.</p>
+            </div>
+          </li>
+        </ol>
+      </div>
     </dialog>
     <script type="module" src="/src/main.js"></script>
   </body>
