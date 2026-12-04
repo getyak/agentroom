@@ -512,7 +512,8 @@ struct RoomChatView: View {
                               avatar: store.avatar(for: row, in: chat), senderKind: .person, store: store,
                               usesMarkdownBlocks: false, onJump: {
                                   if let quote { scroll.scrollTo(quote.id, anchor: .center) }
-                              }, onReply: nil, onShare: nil, reactions: nil, onOpenPhoto: nil)
+                              }, onReply: nil, onCopy: { UIPasteboard.general.string = row.text },
+                              onShare: nil, reactions: nil, onOpenPhoto: nil)
             if pending.isSending {
                 Text("Sending…")
                     .accessibilityIdentifier("room-friends-text-sending")
@@ -634,6 +635,10 @@ struct RoomChatView: View {
                         replyTarget = message
                     }
                     composerFocused = true
+                } : nil, onCopy: !message.text.isEmpty ? {
+                    guard isActiveChat, scenePhase == .active, request.sessionID == store.accountSessionID,
+                          messages.contains(where: { $0.id == request.messageID && $0.text == request.text }) else { return }
+                    UIPasteboard.general.string = request.text
                 } : nil, onShare: !message.text.isEmpty || message.friendImage != nil ? {
                     if let photoScope, message.friendImage != nil {
                         photoViewer = RoomChatPhotoViewer(scope: photoScope, messageID: message.id)
@@ -928,24 +933,32 @@ struct RoomChatView: View {
         return store.friends.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
+    private var canPickPhoto: Bool {
+        photoWriteEligible && photoDraft == nil && photoSelection == nil
+    }
+
+    private var canPickFiles: Bool {
+        textAttachmentsAvailable && textFileImport == nil && textAttachmentDraft.pending == nil &&
+            textAttachmentDraft.files.count < RoomOwnedTextAttachment.fileLimit
+    }
+
     private var showsAttachmentOffers: Bool {
-        photoWriteEligible || textAttachmentsAvailable || !contactOffers.isEmpty
+        canPickPhoto || canPickFiles || !contactOffers.isEmpty
     }
 
     private func attachmentPanel(sessionID: UUID) -> some View {
         RoomChatAttachmentPanel(
-            allowPhotos: photoWriteEligible && photoDraft == nil && photoSelection == nil,
-            allowFiles: textAttachmentsAvailable && textFileImport == nil && textAttachmentDraft.pending == nil &&
-                textAttachmentDraft.files.count < RoomOwnedTextAttachment.fileLimit,
+            allowPhotos: canPickPhoto,
+            allowFiles: canPickFiles,
             contacts: contactOffers,
             selectPhoto: { item in
-                guard isActiveChat, store.accountSessionID == sessionID, photoWriteEligible, photoDraft == nil else { return }
+                guard isActiveChat, store.accountSessionID == sessionID, canPickPhoto else { return }
                 photoSelectionScope = photoScope
                 photoSelection = item
                 composerSheet = nil
             },
             selectFiles: {
-                guard isActiveChat, store.accountSessionID == sessionID, textAttachmentsAvailable else { return }
+                guard isActiveChat, store.accountSessionID == sessionID, canPickFiles else { return }
                 opensFilesAfterPanel = true
                 composerSheet = nil
             },
@@ -1390,6 +1403,7 @@ private struct RoomMessageBubble: View {
     let usesMarkdownBlocks: Bool
     let onJump: () -> Void
     let onReply: (() -> Void)?
+    let onCopy: (() -> Void)?
     let onShare: (() -> Void)?
     let reactions: RoomFriendReactionMenu?
     let onOpenPhoto: (() -> Void)?
@@ -1445,8 +1459,8 @@ private struct RoomMessageBubble: View {
                             Button("Reply", systemImage: "arrowshape.turn.up.left", action: onReply)
                                 .accessibilityIdentifier("room-message-reply")
                         }
-                        if !message.text.isEmpty {
-                            Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
+                        if let onCopy {
+                            Button("Copy", systemImage: "doc.on.doc", action: onCopy)
                                 .accessibilityIdentifier("room-message-copy")
                         }
                         if let onShare {
@@ -1467,7 +1481,7 @@ private struct RoomMessageBubble: View {
             .accessibilityValue(timestampAccessibilityValue, isEnabled: combinesAccessibilityChildren && message.time != nil)
             .accessibilityActions {
                 if let onReply { Button("Reply", action: onReply) }
-                if !message.text.isEmpty { Button("Copy") { UIPasteboard.general.string = message.text } }
+                if let onCopy { Button("Copy", action: onCopy) }
                 if let onShare { Button("Forward or share", action: onShare) }
             }
             if message.isMine {
