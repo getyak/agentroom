@@ -74,7 +74,8 @@ const definition = (id) => {
 };
 const limit = (value, fallback, maximum) => Number.isFinite(value) && value > 0 ? Math.min(value, maximum) : fallback;
 function options(deps) {
-  return { ...deps, spawn: deps.spawn || nativeSpawn, env: deps.env || assistantEnvironment(process.env, deps.home), home: deps.home ?? homedir(),
+  const home = deps.home ?? homedir();
+  return { ...deps, spawn: deps.spawn || nativeSpawn, env: deps.env || assistantEnvironment(process.env, home), home,
     now: deps.now || Date.now,
     probeTimeoutMs: limit(deps.probeTimeoutMs, 5000, 10_000),
     modelCatalogTimeoutMs: limit(deps.probeTimeoutMs, 8_000, 10_000),
