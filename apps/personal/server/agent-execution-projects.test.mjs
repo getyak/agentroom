@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdir, mkdtemp, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -18,7 +18,8 @@ async function fixture(t, backend = 'codex') {
   const executions = [], changes = new EventEmitter();
   const app = await createPersonalServer({ dataDir: join(root, 'app'), port: 0, localExecutionProjects: true,
     discoverLocalAgents: async () => backend === 'codex' ? detected : { agents: [{ ...detected.agents[0],
-      id: backend, name: 'Claude Code', profile: { ...detected.agents[0].profile, agentId: backend } }] },
+      id: backend, name: backend, profile: { ...detected.agents[0].profile, agentId: backend,
+        models: [{ provider: 'openai', id: 'fixture', reasoning: true, thinkingLevels: ['low'] }] } }] },
     autoGroupNetwork: false,
     executeLocalAgent: async request => {
       const child = spawnSync(process.execPath, ['-p', 'process.cwd()'], { cwd: request.workspace, encoding: 'utf8' });
@@ -139,4 +140,19 @@ test('Claude can read selected project files through its existing scoped tool br
   assert.equal(run.status, 'completed', run.error);
   assert.ok(f.executions[0].toolSession.toolNames.includes('project_read'));
   assert.match(JSON.stringify(f.executions[0].projectRead), /Public synthetic project contents/);
+});
+
+test('Pi cannot launch a selected project with a pending legacy directory migration', async t => {
+  const f = await fixture(t, 'pi');
+  const path = `/threads/${f.thread.id}`;
+  await mkdir(join(f.projects.second, 'commands'));
+  await symlink(f.projects.second, join(f.projects.first, '.pi'));
+  const project = await f.app.registerExecutionProject(f.projects.first);
+  await f.api(`${path}/working-directory`, { selection: project.id });
+  const result = await f.api(`${path}/messages`, { text: 'Read the selected directory', workingProjectId: project.id });
+  const run = await f.wait(result.runs.at(-1).id);
+  assert.equal(run.status, 'blocked', run.error);
+  assert.match(run.error, /Pi.*迁移/);
+  assert.deepEqual(f.executions, []);
+  assert.deepEqual(await readdir(f.projects.second), ['commands']);
 });

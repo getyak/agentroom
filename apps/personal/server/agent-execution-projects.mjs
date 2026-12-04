@@ -1,3 +1,5 @@
+import { stat } from 'node:fs/promises';
+import { join } from 'node:path';
 import { APIError } from './store.mjs';
 
 const ownerId = 'self';
@@ -6,6 +8,14 @@ const cliAgents = new Set(['codex', 'claude', 'pi']);
 const unavailable = (message = '这段会话无法使用本机工作目录') => new APIError(409, 'working_directory_unavailable', message);
 const bindingOf = contact => JSON.stringify(contact?.binding || null);
 const view = ({ id, name, root }) => ({ id, name, root });
+
+async function exists(path) {
+  try { await stat(path); return true; }
+  catch (error) {
+    if (['ENOENT', 'ENOTDIR'].includes(error.code)) return false;
+    throw error;
+  }
+}
 
 export class AgentExecutionProjects {
   constructor(store, projects, enabled) {
@@ -106,13 +116,19 @@ export class AgentExecutionProjects {
 
   async directory(thread, run) {
     const { project } = this.authorize(thread, run);
-    try {
-      const { path, info } = await this.projects.target(project.id, '', true);
-      if (String(info.dev) !== project.device || String(info.ino) !== project.inode) throw unavailable();
-      return path;
-    } catch {
+    const directory = await this.projects.target(project.id, '', true).catch(() => null);
+    if (!directory || String(directory.info.dev) !== project.device || String(directory.info.ino) !== project.inode) {
       throw unavailable('工作目录已移动、替换或暂时不可访问，请重新选择');
     }
+    if (run.localAgentId === 'pi' && run.executionSnapshot?.runtime?.protocol !== 'acp') {
+      // Pi migrates legacy project commands before it checks project trust.
+      const [commands, prompts] = await Promise.all([
+        exists(join(directory.path, '.pi', 'commands')),
+        exists(join(directory.path, '.pi', 'prompts')),
+      ]).catch(() => { throw unavailable('暂时无法核对 Pi 的项目目录，请检查目录权限'); });
+      if (commands && !prompts) throw unavailable('这个项目的 Pi 命令目录需要迁移，请先在 Pi 中处理');
+    }
+    return directory.path;
   }
 
   toolScope(thread, run) {
