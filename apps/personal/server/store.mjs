@@ -272,6 +272,7 @@ export class PersonalStore {
       ...(input.executionSnapshot ? { executionSnapshot: structuredClone(input.executionSnapshot) } : {}),
       ...(input.resourceLinksSnapshot ? { resourceLinksSnapshot: structuredClone(input.resourceLinksSnapshot) } : {}),
       ...(input.projectSnapshot ? { projectSnapshot: structuredClone(input.projectSnapshot) } : {}),
+      ...(input.workingProject ? { workingProject: structuredClone(input.workingProject) } : {}),
       ...(input.sharedGroup ? { sharedGroup: structuredClone(input.sharedGroup) } : {}),
       ...(input.groupOrigin ? { groupOrigin: structuredClone(input.groupOrigin) } : {}),
       ...(input.groupTask ? { groupTask: structuredClone(input.groupTask) } : {}),

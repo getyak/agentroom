@@ -2,7 +2,7 @@ import { mkdirSync, openSync, writeFileSync, fsyncSync, closeSync, renameSync, r
 import { basename, dirname, join, isAbsolute } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import type { UtilityProcess } from "electron";
-import { isArtifactId, readPersonalRequest, type PersonalChange, type PersonalRequest, type PersonalResponse, type PersonalSaveResult } from "../shared/personal-api";
+import { isArtifactId, readPersonalRequest, type ExecutionProjectChoice, type PersonalChange, type PersonalRequest, type PersonalResponse, type PersonalSaveResult } from "../shared/personal-api";
 import type { readReceivedAgentCard } from "./received-agent-card";
 
 import type { NativeIntegrationReply } from "@agentstudio/personal/desktop-contract";
@@ -150,6 +150,7 @@ export class PersonalHost {
   private error = "本机后台尚未启动";
   private runtime: RuntimeInfo | null = null;
   private ownerId: string | null = null;
+  private friendsAccountGeneration = 0;
   private nativeSources = new Map<string, { connectionId: string; instanceId: string; service?: string }>();
   private federatedPublishes = new Map<string, AbortController>();
 
@@ -208,12 +209,14 @@ export class PersonalHost {
           if (data.workspace !== this.options.dataDir || !Number.isInteger(data.port) || Number(data.port) < 1 || Number(data.port) > 65535) { fail("本机后台返回了无效工作区或地址"); return; }
           this.captureIdentity(child);
           settled = true; clearTimeout(timer); this.origin = `http://127.0.0.1:${data.port}`; this.state = "ready";
+          this.friendsAccountGeneration = typeof data.friendsAccountGeneration === "number" ? data.friendsAccountGeneration : 0;
           this.runtime = data.runtime as RuntimeInfo; resolve();
           this.options.onFederatedReady?.();
           for (const source of this.nativeSources.values()) void this.registerNativeSource(source).catch(() => {}); this.options.onChanged({});
         } else if (data.type === "startup_error") fail(typeof data.message === "string" ? data.message.slice(0, 600) : "本机后台无法启动");
         else if (data.type === "changed" && this.state === "ready") {
           const event = data.event && typeof data.event === "object" ? data.event as PersonalChange : {};
+          if (event.friendsAccountChanged === true) this.friendsAccountGeneration++;
           const preview = event.previewCheck;
           const valid = preview && [preview.workId, preview.artifactId, preview.revisionId].every(value => typeof value === "string" && /^[A-Za-z0-9_-]{1,160}$/.test(value));
           this.options.onChanged({ ...(typeof event.threadId === "string" ? { threadId: event.threadId } : {}), ...(valid ? { previewCheck: preview } : {}), ...(event.progressOnly === true ? { progressOnly: true } : {}), ...(event.agentCardInbox === true ? { agentCardInbox: true } : {}), ...(event.friendsAccountChanged === true ? { friendsAccountChanged: true } : {}), ...(event.agentCardPending === true ? { agentCardPending: true } : {}) });
@@ -292,6 +295,41 @@ export class PersonalHost {
   async registerProject(path: string): Promise<PersonalResponse> {
     if (!isAbsolute(path) || path.length > 4096 || path.includes("\0")) throw new Error("Invalid project directory");
     return this.sendRequest({ path: "/api/roomie/projects", method: "POST", body: { clientId: randomUUID(), path } });
+  }
+
+  /** Persist the native choice using the exact utility and account that opened the picker. */
+  async chooseExecutionProject(chooseDirectory: () => Promise<string | null>, workspaceCurrent: () => boolean): Promise<ExecutionProjectChoice> {
+    const changed = () => new Error("账号或工作区已变化，请重新选择目录");
+    const unavailable = () => new Error("无法保存工作目录，请确认目录可用后重试");
+    const generation = this.generation;
+    try { await this.start(); } catch { throw unavailable(); }
+    const { child, ownerId, friendsAccountGeneration } = this;
+    const sameContext = () => this.child === child && this.ownerId === ownerId && this.state === "ready" &&
+      this.generation === generation && this.friendsAccountGeneration === friendsAccountGeneration && workspaceCurrent();
+    if (!child || !ownerId || !sameContext()) throw changed();
+    const path = await chooseDirectory();
+    if (!path) return { cancelled: true };
+    if (!sameContext()) throw changed();
+    if (!isAbsolute(path) || path.length > 4096 || path.includes("\0")) throw unavailable();
+    const requestId = randomUUID();
+    return new Promise((resolveProject, reject) => {
+      const cleanup = () => { clearTimeout(timer); child.removeListener("message", received); child.removeListener("exit", exited); };
+      const exited = () => { cleanup(); reject(unavailable()); };
+      const received = (value: unknown) => {
+        const data = value as { type?: string; ownerId?: string; requestId?: string; error?: string; result?: { id?: unknown } };
+        if (data?.type !== "execution-project-registered" || data.ownerId !== ownerId || data.requestId !== requestId) return;
+        cleanup();
+        if (!sameContext() || data.error === "account_changed") reject(changed());
+        else if (data.error || typeof data.result?.id !== "string" || !/^[A-Za-z0-9_-]{1,160}$/.test(data.result.id)) reject(unavailable());
+        else resolveProject({ cancelled: false, projectId: data.result.id });
+      };
+      const timer = setTimeout(exited, 10_000);
+      timer.unref();
+      child.on("message", received);
+      child.once("exit", exited);
+      try { child.postMessage({ type: "register-execution-project", ownerId, requestId, path, friendsAccountGeneration }); }
+      catch { exited(); }
+    });
   }
 
   private async sendRequest(request: PersonalRequest): Promise<PersonalResponse> {

@@ -205,6 +205,7 @@ export type Thread = ThreadSummary & {
   attentionTargets?: import("./desktop-contract").PersonalNotificationTarget[];
   purpose?: string;
   sharedAgent?: unknown;
+  federatedAgentScope?: unknown;
   creation?: CreationState;
   createdAt: string;
   messages: Message[];
@@ -264,6 +265,7 @@ export type Contact = {
   presence?: Presence | null;
   chatBackend?: { type: "local"; localAgentId: LocalAgentId } | null;
   connectionType?: "a2a" | "mcp" | null;
+  acceptsChatFiles?: boolean;
   id: string; kind: "agent" | "human"; name: string; handle: string;
   sourceName?: string; nameSource?: "provider" | "custom";
   description: string; instructions: string; color: string; version: number;

@@ -60,6 +60,7 @@ export interface PersonalDesktopBridge extends Partial<MatrixBridge> {
   update?(command: DesktopUpdateCommand): Promise<DesktopUpdate>;
   onUpdate?(listener: (state: DesktopUpdate) => void): () => void;
   chooseProject?(): Promise<{ cancelled: boolean }>;
+  chooseExecutionProject?(): Promise<{ cancelled: boolean; projectId?: string }>;
   copyDeviceInvitation?(grantId?: string): Promise<void>;
   copyMatrixAccount?(mxid: string): Promise<void>;
   copyPlayInvitation?(input: { roomId: string; local: boolean }): Promise<void>;

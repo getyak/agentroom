@@ -24,7 +24,7 @@ const cancelled = () => error('cancelled', '已停止原 ACP 会话。');
 const stoppedUnknown = () => error('stop_unconfirmed', 'ACP 助手的停止尚未确认。');
 
 export async function executeManagedACP({ launch, workspace, directory, sessionKey, previous, prompt, mediaFiles = [], signal,
-  onEvent, onProcess, beforeDispatch, assertActive, requestPermission, redact = value => value, redactRecord = value => value, env = {}, maxBytes = 2_000_000, timeoutMs = 300_000 }) {
+  onEvent, onProcess, beforeDispatch, assertWorkspace, assertActive, requestPermission, redact = value => value, redactRecord = value => value, env = {}, maxBytes = 2_000_000, timeoutMs = 300_000 }) {
   if (typeof prompt !== 'string' || !prompt.trim() || Buffer.byteLength(prompt) > 2_000_000) {
     throw error('acp_input_limit', '本轮 ACP 输入为空或超过上限。');
   }
@@ -43,6 +43,7 @@ export async function executeManagedACP({ launch, workspace, directory, sessionK
   let resumable = false;
   let promptCapabilities;
   const owned = new Set();
+  let workspaceFailure;
   const sessionStore = createFileSessionStore({ stateDir: join(directory, 'acpx') });
   const runtime = createAcpRuntime({
     cwd: workspace,
@@ -64,7 +65,11 @@ export async function executeManagedACP({ launch, workspace, directory, sessionK
     agentProcessEnv: { ...env, ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}) },
     timeoutMs: Math.min(timeoutMs, 15_000),
     processLifecycle: {
-      onBeforeSpawn() { if (signal?.aborted) throw cancelled(); },
+      async onBeforeSpawn() {
+        if (signal?.aborted) throw cancelled();
+        try { await assertWorkspace?.(); }
+        catch (cause) { workspaceFailure = cause; throw cause; }
+      },
       onSpawned(started) {
         owned.add(started.pid);
         if (started.scope.kind === 'runtime-session') onProcess?.(started);
@@ -90,6 +95,7 @@ export async function executeManagedACP({ launch, workspace, directory, sessionK
       });
     } catch (cause) {
       if (signal?.aborted) throw cancelled();
+      if (workspaceFailure) throw workspaceFailure;
       if (previous) throw error('acp_resume_failed', '原 ACP 会话暂时无法恢复。请检查助手，或从新聊天开始。');
       if (/AUTH/i.test(String(cause?.code))) throw error('authentication_required', '请先通过原助手完成登录。');
       throw failed();
@@ -98,6 +104,7 @@ export async function executeManagedACP({ launch, workspace, directory, sessionK
     if (!agentSessionId || (previous && previous.agentSessionId !== agentSessionId)) {
       throw error('acp_resume_failed', '助手未返回原会话标识，本次消息未发送。');
     }
+    await assertWorkspace?.();
     if (signal?.aborted) throw cancelled();
     beforeDispatch?.({ agentSessionId });
 

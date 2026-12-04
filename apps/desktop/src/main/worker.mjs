@@ -8,6 +8,7 @@ import { resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 
 let application, federated, ownerId, starting = false, closing = false;
+let friendsAccountGeneration = 0;
 const send = (message) => process.parentPort?.postMessage({ ...message, ownerId });
 const pendingReceipts = new Map();
 const pendingPortraits = new Map();
@@ -106,6 +107,24 @@ process.parentPort.on('message', async ({ data }) => {
     }
     return;
   }
+  if (data?.type === 'register-execution-project' && application && data.ownerId === ownerId && requestIdentifier(data.requestId) && !closing) {
+    const { requestId, path } = data;
+    const assertCurrent = () => {
+      if (closing || data.ownerId !== ownerId || data.friendsAccountGeneration !== friendsAccountGeneration) {
+        throw new Error('Execution project context changed');
+      }
+    };
+    try {
+      assertCurrent();
+      const result = await application.registerExecutionProject(path, assertCurrent);
+      assertCurrent();
+      send({ type: 'execution-project-registered', requestId, result });
+    } catch {
+      if (!closing) send({ type: 'execution-project-registered', requestId,
+        error: data.friendsAccountGeneration === friendsAccountGeneration ? 'directory_unavailable' : 'account_changed' });
+    }
+    return;
+  }
   if (data?.type === 'workspace-matrix-connection' && application && data.ownerId === ownerId && !closing) {
     application.updateWorkspaceMatrixConnection(data.connection);
     return;
@@ -139,16 +158,19 @@ process.parentPort.on('message', async ({ data }) => {
     federated = new FederatedAgentUtility({ publish: publishFederatedReceipt });
     application = await createPersonalServer({ dataDir: data.dataDir, port: 0, host: '127.0.0.1', staticDir: data.staticDir,
       ...(data.staticDir ? { staticAssetsDir: resolve(data.staticDir, '..', 'assets') } : {}),
-      buildRef: data.buildRef, codexCommand: data.codexCommand, workspaceDiscovery: true,
+      buildRef: data.buildRef, codexCommand: data.codexCommand, workspaceDiscovery: true, localExecutionProjects: true,
       prepareContactPortrait,
       federatedAgentCalls: federated.hostOptions(),
       onMobilePairingPrompt: (prompt) => { if (!closing) send({ type: 'mobile-pairing-prompt', prompt }); },
-      onChange: (event) => { if (!closing) send({ type: 'changed', event }); } });
+      onChange: (event) => {
+        if (event.friendsAccountChanged === true) friendsAccountGeneration++;
+        if (!closing) send({ type: 'changed', event });
+      } });
     federated.attach(application);
     starting = false;
     if (closing) { await application.close(); process.exit(0); return; }
     const address = await application.listen();
-    send({ type: 'ready', workspace: application.store.dataDir, port: address.port, runtime: { electron: process.versions.electron, node: process.versions.node, sqlite } });
+    send({ type: 'ready', workspace: application.store.dataDir, port: address.port, friendsAccountGeneration, runtime: { electron: process.versions.electron, node: process.versions.node, sqlite } });
     application.creation.runtime.resumePreviews();
   } catch (error) {
     starting = false;

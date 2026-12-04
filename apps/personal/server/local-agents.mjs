@@ -541,8 +541,8 @@ export async function conversationCodexCapability({ deps: injected = {}, executi
   } catch { return null; }
 }
 
-async function restrictedCodexMcp(command, deps, disabled, signal, cwd) {
-  const invArgs = ['mcp', 'list', '--json', ...disabled.flatMap(feature => ['--disable', feature])];
+async function restrictedCodexMcp(command, deps, disabled, signal, cwd, config = []) {
+  const invArgs = ['mcp', 'list', '--json', ...config, ...disabled.flatMap(feature => ['--disable', feature])];
   let inventory;
   try {
     inventory = await run(command, invArgs, { ...deps, probeTimeoutMs: deps.mcpInventoryTimeoutMs, maxProbeBytes: 65_536 }, { probe: true, signal, cwd });
@@ -557,21 +557,22 @@ async function restrictedCodexMcp(command, deps, disabled, signal, cwd) {
   return `mcp_servers={${servers.map(server => `${JSON.stringify(server.name)}={enabled=false}`).join(',')}}`;
 }
 
-export async function executeLocalAgent({ id, prompt, mediaFiles = [], workspace, signal, onEvent, onProcess, executionSnapshot, toolSession, conversationSession, deviceAccess, assertDeviceAccess, beforeDispatch, isolateUserContext = false, deps: injected = {} } = {}) {
+export async function executeLocalAgent({ id, prompt, mediaFiles = [], workspace, signal, onEvent, onProcess, executionSnapshot, toolSession, conversationSession, deviceAccess, assertDeviceAccess, beforeDispatch, workingProject = false, isolateUserContext = false, deps: injected = {} } = {}) {
   const deps = options(injected);
   const runtime = executionSnapshot?.runtime || await deps.assistantManager?.launch(id);
   if (runtime?.protocol === 'acp') {
     if (isolateUserContext || toolSession || deviceAccess === 'chat') throw new LocalAgentError('guest_configuration_unsupported');
+    const assertWorkspace = workingProject ? beforeDispatch : undefined;
     if (conversationSession?.session.adapter.id === 'acp') {
       const { executeManagedACP } = await import('./acp-runtime.mjs');
       const { session, beforeDispatch, assertActive, requestPermission, redact, redactRecord } = conversationSession;
       return executeManagedACP({ launch: runtime, workspace, directory: session.directory, sessionKey: session.id,
-        previous: session.receipt, prompt, mediaFiles, signal, onEvent, onProcess, beforeDispatch, assertActive, requestPermission, redact, redactRecord, env: deps.env,
+        previous: session.receipt, prompt, mediaFiles, signal, onEvent, onProcess, beforeDispatch, assertWorkspace, assertActive, requestPermission, redact, redactRecord, env: deps.env,
         maxBytes: deps.maxOutputBytes, timeoutMs: deps.executionTimeoutMs,
       });
     }
     return executeACP({ launch: runtime, prompt, mediaFiles, workspace, signal, onEvent, onProcess, env: deps.env, spawn: deps.spawn,
-      timeoutMs: deps.executionTimeoutMs, maxBytes: deps.maxOutputBytes, allowAgentTools: deviceAccess === 'tools', assertDeviceAccess });
+      timeoutMs: deps.executionTimeoutMs, maxBytes: deps.maxOutputBytes, allowAgentTools: deviceAccess === 'tools', assertDeviceAccess, assertWorkspace });
   }
   const agent = definition(id);
   if (runtime?.protocol === 'cli' && isAbsolute(runtime.command || '')) deps.commands = { ...deps.commands, [id]: runtime.command };
@@ -618,10 +619,12 @@ export async function executeLocalAgent({ id, prompt, mediaFiles = [], workspace
     claudeHelp = help;
     const flags = ['--safe-mode', '--print', '--input-format', '--output-format', '--tools', '--strict-mcp-config', '--mcp-config',
       '--disallowedTools', '--permission-mode', '--disable-slash-commands', '--no-session-persistence', '--settings'];
+    if (workingProject) flags.push('--setting-sources');
     if (!help || help.code !== 0 || flags.some((flag) => !help.stdout.includes(flag))) throw new LocalAgentError('unsupported_cli_version');
     args = ['--safe-mode', '--print', '--input-format', 'text', '--output-format', 'json', '--tools', '',
       '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--disallowedTools', 'mcp__*',
       '--permission-mode', 'plan', '--disable-slash-commands', '--no-session-persistence', '--settings', '{"disableAllHooks":true}'];
+    if (workingProject) args.push('--setting-sources', 'user');
     if (help.stdout.includes('--include-partial-messages') && help.stdout.includes('--verbose')) { args[args.indexOf('--output-format') + 1] = 'stream-json'; args.push('--verbose', '--include-partial-messages'); }
     if (selection?.model) { if (!help.stdout.includes('--model')) throw new LocalAgentError('unsupported_cli_version'); args.push('--model', selection.model); }
     if (selection?.thinking) { if (!help.stdout.includes('--effort')) throw new LocalAgentError('unsupported_cli_version'); args.push('--effort', selection.thinking); }
@@ -664,7 +667,14 @@ export async function executeLocalAgent({ id, prompt, mediaFiles = [], workspace
       deps.env.ELECTRON_RUN_AS_NODE = '1';
     }
   }
-  if (id === 'codex' && (toolSession || deviceAccess || nativeCodex)) {
+  if (id === 'codex' && (toolSession || deviceAccess || nativeCodex || workingProject)) {
+    // Apply the same project trust override during discovery and launch.
+    const projectCwd = workingProject ? await realpath(workspace) : null;
+    const projectConfig = projectCwd
+      ? ['-c', 'project_root_markers=[]', '-c', `projects={${JSON.stringify(projectCwd)}={trust_level="untrusted"}}`]
+      : [];
+    if (projectCwd) args.push(...projectConfig, '--ignore-rules');
+    const restrictProjectContext = isolateUserContext || nativeCodex || workingProject;
     const disabled = ['apps', 'browser_use', 'browser_use_external', 'computer_use', 'view_image', 'multi_agent', 'plugins', 'remote_plugin', 'in_app_browser'];
     if (deviceAccess !== 'tools') disabled.push('shell_tool', 'unified_exec');
     if (isolateUserContext) {
@@ -672,18 +682,19 @@ export async function executeLocalAgent({ id, prompt, mediaFiles = [], workspace
       if (!help || help.code !== 0 || ['--ignore-user-config', '--ignore-rules'].some(flag => !help.stdout.includes(flag))) throw new LocalAgentError('unsupported_cli_version');
       args.push('--ignore-user-config', '--ignore-rules', '--strict-config');
     }
-    if (isolateUserContext || nativeCodex) {
+    if (restrictProjectContext) {
       disabled.push('memories', 'hooks', 'skill_search');
-      args.push('--enable', 'skip_host_skill_discovery', '-c', 'skills.include_instructions=false', '-c', 'skills.bundled.enabled=false', '-c', 'cli_auth_credentials_store="file"');
+      args.push('--enable', 'skip_host_skill_discovery', '-c', 'skills.include_instructions=false', '-c', 'skills.bundled.enabled=false');
+      if (isolateUserContext || nativeCodex) args.push('-c', 'cli_auth_credentials_store="file"');
     }
-    if (deviceAccess && !isolateUserContext && !nativeCodex) disabled.push('hooks', 'memories', 'skill_search');
+    if (deviceAccess && !restrictProjectContext) disabled.push('hooks', 'memories', 'skill_search');
     const features = await probe(command, ['features', 'list'], { ...deps, maxProbeBytes: 65_536 }, signal);
     const names = new Set(features?.stdout.split(/\s+/) || []);
-    if (!features || features.code !== 0 || disabled.some(name => !names.has(name)) || ((isolateUserContext || nativeCodex) && !names.has('skip_host_skill_discovery'))) throw new LocalAgentError('unsupported_cli_version');
+    if (!features || features.code !== 0 || disabled.some(name => !names.has(name)) || (restrictProjectContext && !names.has('skip_host_skill_discovery'))) throw new LocalAgentError('unsupported_cli_version');
     // Inventory the effective restricted configuration. Empty tables merge
     // with inherited servers, so each existing server must be disabled.
     if (nativeCodex) nativeDisabled=disabled;
-    else args.push('-c',await restrictedCodexMcp(command,deps,disabled,signal,deps.home));
+    else args.push('-c', await restrictedCodexMcp(command, deps, disabled, signal, projectCwd || deps.home, projectConfig));
     for (const feature of disabled) args.push('--disable', feature);
     args.push('-c', 'web_search="disabled"', '-c', 'project_doc_max_bytes=0');
     if (toolSession) {

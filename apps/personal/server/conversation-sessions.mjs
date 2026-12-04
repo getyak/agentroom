@@ -24,7 +24,8 @@ function scopeFor(thread, run, adapter) {
     binding:run.contactSnapshot?.binding || null, execution:run.executionSnapshot,
     persona:{id:run.contactId,instructions:run.contactSnapshot?.instructions,description:run.contactSnapshot?.description,goal:run.contactSnapshot?.goal},
     memberships:(thread.members || []).map(({contactId,membershipId,visibleAfterMessageId})=>({contactId,membershipId,visibleAfterMessageId})).sort((a,b)=>a.contactId.localeCompare(b.contactId)),
-    members:[...(thread.memberIds || [])].sort(), policy:run.responsePolicy, imPolicy:run.imPolicy });
+    members:[...(thread.memberIds || [])].sort(), policy:run.responsePolicy, imPolicy:run.imPolicy,
+    ...(run.workingProject ? { workingProject: run.workingProject.projectId } : {}) });
 }
 
 /** Private backend context ownership. Public runs receive summaries, never handles or payloads. */

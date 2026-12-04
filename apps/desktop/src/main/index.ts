@@ -576,6 +576,24 @@ function registerPersonalIpc() {
       return { cancelled: false };
     } finally { nativeOperations--; }
   });
+  ipcMain.handle(PERSONAL_IPC.chooseExecutionProject, async (event, ...args: unknown[]) => {
+    const host = personalHost, window = mainWindow;
+    if (args.length || !host || !window || !fromPersonal(event) || switchingWorkspace) throw new Error("forbidden");
+    nativeOperations++;
+    try {
+      await personalStartup;
+      if (personalStartupFailed) throw new Error("个人服务尚未恢复，请先重新启动后台");
+      return await host.chooseExecutionProject(async () => {
+        const result = await dialog.showOpenDialog(window, {
+          title: "选择本机 Agent 的工作目录",
+          message: "本机 Agent 将从这个目录启动。",
+          buttonLabel: "选择目录",
+          properties: ["openDirectory"],
+        });
+        return result.canceled ? null : result.filePaths[0] ?? null;
+      }, () => !switchingWorkspace && host === personalHost && window === mainWindow && fromPersonal(event));
+    } finally { nativeOperations--; }
+  });
   ipcMain.on(PERSONAL_IPC.info, (event) => {
     event.returnValue = fromPersonal(event) ? { platform: process.platform, version: __APP_VERSION__, testMode: workspaceProfile.testMode } : null;
   });

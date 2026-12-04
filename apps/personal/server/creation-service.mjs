@@ -136,14 +136,22 @@ export class CreationService {
     if (!context.sharedGroup && this.options.projects) { try { this.options.projects.scope(context); projects = projectTools; } catch { /* No project grant for this audience. */ } }
     return context.sharedGroup ? [...groups, ...sharedArtifacts] : [...artifactTools(context.mode), ...groups, ...sharedArtifacts, ...projects];
   }
+  async readProject(context, name, args) {
+    const tool = projectTools.find(item => item.name === name);
+    if (!tool || !this.options.projects || context.signal?.aborted) fail(403, 'project_scope', '本次会话没有项目读取权限');
+    validateArtifactInput(tool.inputSchema, args);
+    const snapshot = this.options.projects.scope(context);
+    const result = await this.options.projects.call(context, name, args);
+    if (context.signal?.aborted) fail(403, 'grant_revoked', '本次工具会话已撤销');
+    this.recordRead(context, { kind: 'project', ...snapshot });
+    return result;
+  }
   call(original, name, args, callId) {
     if (original.signal?.aborted) fail(403, 'grant_revoked', '本次工具会话已撤销');
     const context = this.context(original.threadId, original.runId), tool = this.tools(context).find(item => item.name === name);
     if (name.startsWith('project_')) {
       if (!tool) fail(403, 'project_scope', '本次会话没有项目读取权限');
-      validateArtifactInput(tool.inputSchema, args);
-      const snapshot = this.options.projects.scope(context);
-      return this.options.projects.call(context, name, args).then(result => { this.context(context.threadId, context.runId); this.recordRead(context, { kind: 'project', ...snapshot }); return result; });
+      return this.readProject({ ...context, signal: original.signal }, name, args);
     }
     if (name.startsWith('group_artifact_')) return this.options.groupSharing.artifacts.call(context, name, args, callId);
     if (name.startsWith('group_')) return this.options.groupTools.call(context, name, args, callId);

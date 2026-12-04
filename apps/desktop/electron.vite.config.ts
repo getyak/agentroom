@@ -38,6 +38,7 @@ export default defineConfig({
         for (const file of friendsRuntimeFiles) this.addWatchFile(resolve(__dirname, "../personal/server", file));
         this.addWatchFile(resolve(__dirname, "../personal/server/workspace-guide.mjs"));
         this.addWatchFile(resolve(__dirname, "../personal/server/agent-workspaces.mjs"));
+        this.addWatchFile(resolve(__dirname, "../personal/server/agent-execution-projects.mjs"));
         this.addWatchFile(resolve(__dirname, "../personal/server/cc-switch.mjs"));
         this.addWatchFile(resolve(__dirname, "../personal/server/contact-labels.mjs"));
         this.addWatchFile(resolve(__dirname, "../personal/server/contact-label-name.mjs"));
@@ -55,6 +56,7 @@ export default defineConfig({
         for (const file of friendsRuntimeFiles) copyFileSync(resolve(__dirname, "../personal/server", file), resolve(output, file));
         copyFileSync(resolve(__dirname, "../personal/server/workspace-guide.mjs"), resolve(output, "workspace-guide.mjs"));
         copyFileSync(resolve(__dirname, "../personal/server/agent-workspaces.mjs"), resolve(output, "agent-workspaces.mjs"));
+        copyFileSync(resolve(__dirname, "../personal/server/agent-execution-projects.mjs"), resolve(output, "agent-execution-projects.mjs"));
         copyFileSync(resolve(__dirname, "../personal/server/cc-switch.mjs"), resolve(output, "cc-switch.mjs"));
         copyFileSync(resolve(__dirname, "../personal/server/contact-labels.mjs"), resolve(output, "contact-labels.mjs"));
         copyFileSync(resolve(__dirname, "../personal/server/contact-label-name.mjs"), resolve(output, "contact-label-name.mjs"));

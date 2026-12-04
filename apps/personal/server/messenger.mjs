@@ -17,6 +17,10 @@ import { directGroupRecipient, explicitGroupPlan, followupGroupReply, mentionedH
 const SELF = 'self';
 const currentDevice = process.platform === 'darwin' ? '这台 Mac' : '本机';
 const policies = ['auto', 'mention', 'always', 'manual'];
+const remoteMaterialLimit = 8 * 1024;
+const remoteMaterialsLimit = 16 * 1024;
+const remoteMaterialsJSONLimit = 24 * 1024;
+
 const fail = (message, status = 400, code = 'bad_request') => { throw new APIError(status, code, message); };
 const text = (value, max, fallback = '') => {
   if (value == null) return fallback;
@@ -134,6 +138,7 @@ export class Messenger {
       !contact.systemRole && !contact.externalGuest && !contact.groupLegacy && contact.added !== false
       ? { ...agentCardDetails(contact, binding.localAgentId), avatar: agentCardAvatar(contact) } : undefined;
     return { ...publicContact, ...appearance, ...(card && { card }), taskTeamIdentity, agentInfo, agentOrigin, localCodexAccount, avatarActivity, presence,
+      ...(binding?.type === 'connection' ? { acceptsChatFiles: connection?.type === 'a2a' && !connection.node && !native } : {}),
       ...(a2aCard ? { a2aCard, ...(connection.avatarDataUrl ? { avatarDataUrl: connection.avatarDataUrl } : {}) } : {}), ...(native?.service ? { avatarService: native.service } : {}), ...(native?.avatarDataUrl ? { avatarDataUrl: native.avatarDataUrl } : {}), connectionType: connection?.type || null, profile, execution, configurationError, ...(contact.kind === 'human' ? { availability: contact.id === SELF ? 'self' : 'local_only' }
       : configurationError ? { availability: 'configuration_required', providerName: connection?.name || base?.providerName || '' }
       : chatBinding?.type === 'local' ? { availability: base?.availability || 'not_installed', providerName: connection?.name || base?.providerName || chatBinding.localAgentId }
@@ -456,7 +461,7 @@ export class Messenger {
     return { threadId: accepted.id, runId: accepted.runs.at(-1).id };
   }
 
-  appendAcceptedMessage(thread, body, validateInput, actorId, { workspaceTrigger, goalSchedule, taskPlan }) {
+  appendAcceptedMessage(thread, body, validateInput, actorId, { workspaceTrigger, goalSchedule, taskPlan, workingProject }) {
     if (thread.taskTeam?.finishedAt) fail('这次任务已经结束', 409, 'task_team_finished');
     if (thread.purpose === 'roomie') fail('请使用小伴的配置对话入口', 409, 'roomie_route');
     if (!thread.memberIds.includes(actorId)) fail('你已不在这个群聊中', 403, 'membership_required');
@@ -509,10 +514,21 @@ export class Messenger {
         return [];
       }
       const binding = contact.binding;
-      if (binding.type !== 'local' && basic.attachments.some(attachment => attachment.media)) {
+      if (binding.type !== 'local' && basic.attachments.length) {
         const connection = this.store.require('connection', binding.connectionId);
-        if (connection.type !== 'a2a' || connection.node || nativeSource(this.store, connection)) {
+        if (basic.attachments.some(attachment => attachment.media) &&
+            (connection.type !== 'a2a' || connection.node || nativeSource(this.store, connection))) {
           fail(`${contact.name} 的连接仅接收文本资料，请移除二进制附件后重试`, 409, 'attachment_provider_unsupported');
+        }
+        if (connection.type === 'a2a' && actorId === SELF && thread.kind === 'direct' &&
+            !thread.purpose && !thread.sharedAgent && !thread.federatedAgentScope && !thread.taskTeam) {
+          const sources = basic.attachments.filter(attachment => !attachment.media);
+          const sizes = sources.map(source => Buffer.byteLength(source.text));
+          if (sizes.some(size => size > remoteMaterialLimit) ||
+              sizes.reduce((total, size) => total + size, 0) > remoteMaterialsLimit ||
+              Buffer.byteLength(JSON.stringify(sources)) > remoteMaterialsJSONLimit) {
+            fail('发送到外部连接的文本资料每份最多 8 KiB，合计最多 16 KiB，请缩小资料范围', 413, 'remote_project_material_limit');
+          }
         }
       }
       const input = validateInput({ ...body, mode: binding.type === 'local' ? 'codex' : 'connection',
@@ -526,7 +542,8 @@ export class Messenger {
         if (soul) contactSnapshot.instructions = goalSchedule ? soul : '';
       }
       const prepared = { ...input, resourceLinksSnapshot: deviceRequest ? [] : (thread.resourceLinkIds || (thread.kind === 'direct' ? contact.resourceLinkIds : []) || []).slice(0,20).map(id => this.store.get('workspace_link', id)).filter(Boolean).map(({ id, label, url }) => ({ id, label, url })), ...(contact.execution ? { executionSnapshot: structuredClone(contact.execution) } : {}), contactId: contact.id, contactSnapshot,
-        ...((['codex', 'pi'].includes(input.localAgentId) && binding.type === 'local' && !deviceRequest && !publication && !workspaceTrigger && (thread.projectGrant || (thread.kind === 'direct' && contact.projectGrant))) ? { projectSnapshot: structuredClone(thread.projectGrant || contact.projectGrant) } : {}),
+        ...(workingProject ? { workingProject } : {}),
+        ...((!workingProject && ['codex', 'pi'].includes(input.localAgentId) && binding.type === 'local' && !deviceRequest && !publication && !workspaceTrigger && (thread.projectGrant || (thread.kind === 'direct' && contact.projectGrant))) ? { projectSnapshot: structuredClone(thread.projectGrant || contact.projectGrant) } : {}),
         imPolicy: { allowSilence: !plan && (thread.responsePolicies[contact.id] !== 'always') && (thread.allowSilence ?? imSettings(this.store).allowSilence), allowReactions: !plan },
         ...(plan ? { groupStage: stage, groupTask: { instruction, step: index + 1, total: plan.total,
           ...(taskPlan ? { sharePrevious, shareAttachments } : {}) }, preservePending: true } : {}),

@@ -21,6 +21,7 @@ class FakeUtility extends EventEmitter {
   postMessage(value: unknown) {
     this.commands.push(value);
     const command = value as { type: string; ownerId?: string; dataDir?: string };
+    this.emit(command.type, value);
     if (command.type === "start" && this.autoReady) setImmediate(() => this.emit("message", { type: "ready", ownerId: command.ownerId, workspace: command.dataDir, port: this.port, runtime: { node: "24.22.1", sqlite: "3.53.4", electron: "45.2.1" } }));
     if (command.type === "stop" && !this.ignoreStop) setImmediate(() => { this.pid = undefined; this.emit("exit", 0); });
   }
@@ -225,5 +226,80 @@ describe("native artifact save", () => {
     const f = await fixture((_request, response) => { response.setHeader("Content-Type", "application/json"); response.end(JSON.stringify({ title: "Owned", body, sha256: corrupt ? "0".repeat(64) : sha256 })); }, { chooseSavePath: choose });
     expect(await f.host.saveArtifact("art_owned")).toEqual({ cancelled: true }); expect(choose).toHaveBeenCalledTimes(1);
     corrupt = true; await expect(f.host.saveArtifact("art_owned")).rejects.toThrow(); expect(choose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("native execution folder selection", () => {
+  it("lets the renderer read or save preferences for opaque contact and thread IDs", async () => {
+    const requests: [string | undefined, string | undefined][] = [];
+    const f = await fixture((request, response) => {
+      requests.push([request.method, request.url]);
+      response.end("{}");
+    });
+    const body = { selection: "project_selected", clientId: "directory-request-1" };
+    const contact = "/api/contacts/contact_owned/working-directory", thread = "/api/threads/thr_owned/working-directory";
+    for (const path of [contact, thread]) {
+      expect((await f.host.request({ path, method: "GET" })).status).toBe(200);
+      expect((await f.host.request({ path, method: "POST", body })).status).toBe(200);
+      await expect(f.host.request({ path, method: "DELETE" })).rejects.toThrow(/not allowed/);
+    }
+    await expect(f.host.request({ path: "/api/threads/../working-directory", method: "POST", body })).rejects.toThrow(/not allowed/);
+    expect(requests).toEqual([["GET", contact], ["POST", contact], ["GET", thread], ["POST", thread]]);
+  });
+
+  it("registers only the native choice with the owned utility and returns the project ID", async () => {
+    const f = await fixture((_request, response) => response.end("{}"));
+    await expect(f.host.request({ path: "/api/workspace/working-directory/register", method: "POST", body: { path: "/forged" } })).rejects.toThrow(/not allowed/);
+    await f.host.start();
+    const child = f.children[0]!;
+    const { ownerId } = child.commands[0] as { ownerId: string };
+    const path = join(f.directory, "selected");
+    const posted = once(child, "register-execution-project");
+    const selection = f.host.chooseExecutionProject(async () => path, () => true);
+    const [command] = await posted;
+    expect(command).toMatchObject({ type: "register-execution-project", ownerId, path, friendsAccountGeneration: 0 });
+    const reply = { type: "execution-project-registered", requestId: command.requestId, ownerId };
+    child.emit("message", { ...reply, ownerId: "old-owner", result: { id: "project_wrong" } });
+    child.emit("message", { ...reply, requestId: "old-request", result: { id: "project_wrong" } });
+    child.emit("message", { ...reply, result: { id: "project_selected", name: "selected", root: path } });
+    await expect(selection).resolves.toEqual({ cancelled: false, projectId: "project_selected" });
+  });
+
+  it("reports an account change detected by the utility before the host observes it", async () => {
+    const f = await fixture((_request, response) => response.end("{}"));
+    await f.host.start();
+    const child = f.children[0]!;
+    const posted = once(child, "register-execution-project");
+    const selection = f.host.chooseExecutionProject(async () => join(f.directory, "selected"), () => true);
+    const [command] = await posted;
+    child.emit("message", { type: "execution-project-registered", requestId: command.requestId, ownerId: command.ownerId, error: "account_changed" });
+    await expect(selection).rejects.toThrow(/已变化/);
+  });
+
+  it("finishes quietly when the native picker is cancelled", async () => {
+    const f = await fixture((_request, response) => response.end("{}"));
+    await expect(f.host.chooseExecutionProject(async () => null, () => true)).resolves.toEqual({ cancelled: true });
+    expect(f.children[0]!.commands).toHaveLength(1);
+  });
+
+  it.each(["account", "workspace", "runtime"])("rejects the native choice after the %s changes", async (change) => {
+    const f = await fixture((_request, response) => response.end("{}"));
+    await f.host.start();
+    const child = f.children[0]!;
+    const opened = Promise.withResolvers<void>(), picked = Promise.withResolvers<string>();
+    let workspaceCurrent = true;
+    const selection = f.host.chooseExecutionProject(() => {
+      opened.resolve();
+      return picked.promise;
+    }, () => workspaceCurrent);
+    await opened.promise;
+    if (change === "account") {
+      const { ownerId } = child.commands[0] as { ownerId: string };
+      child.emit("message", { type: "changed", ownerId, event: { friendsAccountChanged: true } });
+    } else if (change === "workspace") workspaceCurrent = false;
+    else await f.host.restart();
+    picked.resolve(join(f.directory, "selected"));
+    await expect(selection).rejects.toThrow(/已变化/);
+    for (const utility of f.children) expect(utility.commands).not.toContainEqual(expect.objectContaining({ type: "register-execution-project" }));
   });
 });
