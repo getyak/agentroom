@@ -102,6 +102,16 @@ try {
     await publicPage.getByTestId('friends-retry').click();
     await expect(publicPage.getByTestId('friends-account-login')).toBeVisible();
     assert.equal(new URL(publicPage.url()).hash, '#contact=' + recoveryPeer.code);
+    const email = 'requests-bootstrap@example.test';
+    await publicPage.getByTestId('friends-account-email').fill(email);
+    await publicPage.getByTestId('friends-account-start').click();
+    const code = publicPage.getByTestId('friends-account-code');
+    await expect(code).toBeVisible();
+    await code.fill(codes.get(email));
+    await publicPage.getByTestId('friends-account-name').fill('Public Entry Friend');
+    await publicPage.getByTestId('friends-account-verify').click();
+    await expect(publicPage.getByTestId('friends-request')).toBeVisible();
+    assert.equal(new URL(publicPage.url()).hash, '#contact=' + recoveryPeer.code);
   } finally {
     await publicContext.close();
   }
@@ -134,7 +144,29 @@ try {
   } finally {
     await recoveryPage.close();
   }
-  console.log('PASS gateway diagnostics, contact retry and lost friend receipt reconciliation');
+  const { link: invite } = await call(inviter.context, 'invite', { clientId: randomUUID(), actorCode: inviter.code });
+  const staleInvitePage = await viewer.context.newPage();
+  const viewerCookies = await viewer.context.cookies(service.origin);
+  try {
+    await staleInvitePage.goto(invite.url);
+    await staleInvitePage.getByTestId('friends-share-continue').click();
+    const join = staleInvitePage.getByTestId('friends-request');
+    await expect(join).toBeVisible();
+    // Model a cookie swap that just preceded delivery of the other tab's auth notification.
+    await viewer.context.addCookies(await other.context.cookies(service.origin));
+    const [reply] = await Promise.all([
+      staleInvitePage.waitForResponse(response => friendsPost(response.request())?.action === 'join'),
+      join.click(),
+    ]);
+    assert.equal(reply.request().postDataJSON().actorCode, viewer.code);
+    assert.equal(reply.status(), 409);
+    assert.equal((await reply.json()).error.code, 'friend_login_changed');
+    assert.equal(relationship(await snapshot(other.context), inviter), undefined);
+  } finally {
+    await staleInvitePage.close();
+    await viewer.context.addCookies(viewerCookies);
+  }
+  console.log('PASS gateway diagnostics, contact retry, lost friend receipt and stale invitation actor');
 
   for (const member of [viewer, other]) {
     const pending = await request(inviter, member);

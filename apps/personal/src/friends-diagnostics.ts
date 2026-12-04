@@ -1,10 +1,11 @@
-type Correlation = { requestId?: string; rayId?: string };
+type Correlation = { requestId?: string; rayId?: string; serviceOrigin?: string };
 
 export class RequestError extends Error {
   readonly code: string;
   readonly status: number;
   readonly requestId?: string;
   readonly rayId?: string;
+  readonly serviceOrigin?: string;
   readonly occurredAt = new Date().toISOString();
 
   constructor(message: string, code: string, status: number, correlation: Correlation = {}) {
@@ -13,6 +14,7 @@ export class RequestError extends Error {
     this.status = status;
     this.requestId = safeIdentifier(correlation.requestId);
     this.rayId = safeIdentifier(correlation.rayId);
+    this.serviceOrigin = correlation.serviceOrigin;
   }
 }
 
@@ -65,7 +67,8 @@ export function friendsDiagnostic(error: unknown, step: string, origin?: string)
   const failure = error instanceof RequestError ? error : undefined;
   let serviceOrigin: string | undefined;
   try {
-    const service = origin && new URL(origin);
+    const address = failure?.serviceOrigin || origin;
+    const service = address && new URL(address);
     if (service && ["https:", "http:"].includes(service.protocol)) serviceOrigin = service.origin;
   } catch { /* Skip unknown origins. */ }
   return [
@@ -94,6 +97,14 @@ export async function retryFriendsRead<T>(read: () => Promise<T>, active = () =>
     if (!active()) throw error;
     return read();
   }
+}
+
+export function friendRequestReceipt<T extends { state: string; version: number }>(relationship: T | undefined, version: number) {
+  if (relationship && (relationship.state === "accepted" || relationship.state === "pending")) return relationship;
+  if ((relationship?.version ?? 0) !== version) {
+    throw new RequestError("好友关系已变化，请重新查找联系人后再决定是否发送。", "friends_request_changed", 409);
+  }
+  return null;
 }
 
 export async function sendFriendRequestWithReadback<T>(

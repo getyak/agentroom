@@ -67,11 +67,11 @@ async function follow(account: Account, code: string, signal: AbortSignal) {
   }
 }
 
-export function startBrowserFriendsWatch(account: Account) {
+export function startBrowserFriendsWatch(account: Account, watchRevisions = true) {
   let active: { code: string; controller: AbortController } | undefined;
   const reconcile = () => {
     const state = account.getSnapshot().state;
-    const code = !document.hidden && state?.auth?.signedIn === true ? state.profile?.code : undefined;
+    const code = watchRevisions && !document.hidden && state?.auth?.signedIn === true ? state.profile?.code : undefined;
     if (active?.code === code) return;
     active?.controller.abort();
     if (!code) {

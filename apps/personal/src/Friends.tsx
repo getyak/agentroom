@@ -12,7 +12,7 @@ import { ComposerEmojiButton, submitComposerOnEnter } from "./ComposerEmojiButto
 import { GroupInvitationMessage } from "./GroupInvitationMessage";
 import { useFriendsAccount } from "./FriendsAccount";
 import { FriendsFailure } from "./FriendsFailure";
-import { friendsUnconfigured, retryFriendsRead, sendFriendRequestWithReadback } from "./friends-diagnostics";
+import { friendRequestReceipt, friendsUnconfigured, retryFriendsRead, sendFriendRequestWithReadback } from "./friends-diagnostics";
 import { ContactLabels, friendLabelTarget } from "./ContactLabels";
 import type { FriendsProvider } from "./friends-provider";
 import { FriendsSignIn, focusFriendsInput } from "./FriendsSignIn";
@@ -89,6 +89,7 @@ export type FriendsState = {
   ownedAgentThreads?: OwnedThreadPage;
   localOwnedWorkspaceId?: string;
   requestActors?: boolean;
+  friendJoinActor?: boolean;
   socialProfile?: SocialProfile;
   socialContacts?: SocialContact[];
   contactPreferences?: FriendContactPreference[];
@@ -534,7 +535,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
     onToggle: (contactId: string, visible: boolean) => void; onHide: (agentId: string) => void }) => ReactNode;
   matrix?: { mxid?: string; directory: ReactNode; preferManagedLookup?: boolean; request?: (mxid: string) => Promise<unknown> };
 }) {
-  const { state, error: accountError, failure: accountFailure, setState, refresh, getSnapshot, refreshCount: accountRefreshCount } = useFriendsAccount();
+  const { state, error: accountError, failure: accountFailure, setState, refresh, getSnapshot, refreshCount: accountRefreshCount, unconfirmedRequests } = useFriendsAccount();
   const watchInWorkspace = Boolean(webWorkspace);
   const profileCode = state?.profile?.code;
   const activeAccountKey = accountKey(state);
@@ -572,8 +573,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
   const [showHiddenContacts, setShowHiddenContacts] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<{ error: unknown; step: string }>();
-  const unconfirmedRequest = useRef(new Map<string, RequestError>());
+  const [failure, setFailure] = useState<{ error: unknown; step: string; retryQuery?: string }>();
   const [notice, setNotice] = useState("");
   const registration = useRef<string>(null);
   const inviteKey = useRef<{ account: typeof account; key: string }>(null);
@@ -718,7 +718,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
     return () => { current = false; };
   }, [candidatePreviewToken, profileCode, showShareEntry, state?.revision]);
 
-  const run = async (work: () => Promise<void>, step = "操作好友服务") => {
+  const run = async (work: () => Promise<void>, step = "操作好友服务", retryQuery?: string) => {
     if (busy) return false;
     setBusy(true);
     setFailure(undefined);
@@ -726,7 +726,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
     try { await work(); return true; }
     catch (error) {
       if (!isCurrentAccount()) return false;
-      setFailure({ error, step });
+      setFailure({ error, step, retryQuery });
       if (error instanceof RequestError && error.code === "friend_login_required") lockAccount(account.key);
       if (error instanceof RequestError && ["friend_login_required", "friend_login_changed"].includes(error.code)) {
         await refresh({ fresh: true });
@@ -788,16 +788,16 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
     setNotice("已发送好友申请，等待对方接受");
   };
 
-  const search = async (event: FormEvent) => {
-    event.preventDefault();
+  const search = async (event?: FormEvent) => {
+    event?.preventDefault();
+    const value = query.trim();
+    const mxid = matrix && matrixFriendAddress(value);
     await run(async () => {
-      const value = query.trim();
       const currentSearch = () => isCurrentAccount() && latestQuery.current.trim() === value;
       setCandidate(null);
       setCardLink("");
       setEmailUnavailable(false);
       setShowCopyFallback(false);
-      const mxid = matrix && matrixFriendAddress(value);
       if (mxid) { await sendMatrixRequest(mxid); return; }
       if (matrix && !state?.profile) throw new Error("请输入完整的 Matrix ID 或 Matrix 邀请链接");
       if (/^https?:\/\//i.test(value)) {
@@ -823,7 +823,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
         const result = await retryFriendsRead(() => actAsProfile<Candidate>("lookup", { code: value }), currentSearch);
         if (currentSearch()) setCandidate(result);
       }
-    }, "查找好友");
+    }, mxid ? "发送加密好友申请" : "查找好友", mxid ? undefined : value);
   };
 
   const register = async (event: FormEvent) => {
@@ -846,28 +846,17 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
     const current = () => isCurrentAccount() && getSnapshot().browserAuthEpoch === epoch;
     const target = person.person.code;
     const requestKey = JSON.stringify([account.key, epoch, target]);
-    let version = state?.relationships.find(item => item.person.code === target)?.version ?? person.relationship?.version ?? 0;
+    const previous = unconfirmedRequests.get(requestKey);
+    const version = previous?.version ?? state?.relationships.find(item => item.person.code === target)?.version ?? person.relationship?.version ?? 0;
     const readback = async () => {
       if (!current()) return undefined;
       const latest = await refresh({ fresh: true });
       if (!latest?.enabled || !current()) return undefined;
-      const relation = latest.relationships.find(item => item.person.code === target);
-      version = relation?.version ?? 0;
-      return relation && (relation.state === "accepted" || relation.state === "pending") ? relation : null;
+      return friendRequestReceipt(latest.relationships.find(item => item.person.code === target), version);
     };
-    let receipt: Relationship | null | undefined;
-    const previous = unconfirmedRequest.current.get(requestKey);
-    if (previous) {
-      receipt = await readback();
-      if (receipt === undefined) {
-        if (current()) throw new RequestError("暂时无法检查好友申请状态，请稍后重试。",
-          "friends_request_unconfirmed", previous.status, previous);
-        return;
-      }
-    }
-    if (!current()) return;
     const send = async () => {
-      const result = person.token ? await actAsProfile<{ relationship: Relationship }>("join", { token: person.token, version })
+      const result = person.token ? await actAsProfile<{ relationship: Relationship }>("join",
+        { token: person.token, version, ...(state?.friendJoinActor && profileCode && { actorCode: profileCode }) })
         : await actAsProfile<{ relationship: Relationship }>("request",
           { code: target, version, ...scopedProfile, ...(state?.requestActors && profileCode && { actorCode: profileCode }) });
       if (!result.relationship) {
@@ -875,17 +864,28 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
       }
       return result.relationship;
     };
+    let receipt: Relationship;
     try {
-      receipt ??= await sendFriendRequestWithReadback(send, readback);
+      const previousReceipt = previous && await readback();
+      if (!current()) return;
+      if (previous && previousReceipt === undefined) {
+        throw new RequestError("暂时无法检查好友申请状态，请稍后重试。",
+          "friends_request_unconfirmed", previous.error.status, previous.error);
+      }
+      receipt = previousReceipt ?? await sendFriendRequestWithReadback(send, readback);
     } catch (error) {
-      if (current() && error instanceof RequestError &&
-          ["friends_request_unconfirmed", "friends_request_not_observed"].includes(error.code)) {
-        unconfirmedRequest.current.set(requestKey, error);
+      if (current() && error instanceof RequestError) {
+        if (["friends_request_unconfirmed", "friends_request_not_observed"].includes(error.code)) {
+          unconfirmedRequests.set(requestKey, { version, error });
+        } else if (error.code === "friends_request_changed") {
+          unconfirmedRequests.delete(requestKey);
+          if (latestQuery.current === query) setCandidate(null);
+        }
       }
       throw error;
     }
     if (!current()) return;
-    unconfirmedRequest.current.delete(requestKey);
+    unconfirmedRequests.delete(requestKey);
     const openedLink = browser && readFriendShareHash(location.hash);
     if (openedLink && openedLink.kind === "friend" && openedLink.token === person.token) history.replaceState(history.state, "", location.pathname + location.search);
     if (latestQuery.current === query) setCandidate({ person: person.person, relationship: receipt, foundByEmail: person.foundByEmail });
@@ -896,7 +896,8 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
   }, "发送好友申请");
 
   const respond = (item: Relationship, decision: Decision) => run(async () => {
-    await act("respond", { code: item.person.code, version: item.version, decision });
+    await act("respond", { code: item.person.code, version: item.version, decision,
+      ...(state?.requestActors && profileCode && { actorCode: profileCode }) });
     if (!isCurrentAccount()) return;
     setNotice({ accept: "已添加好友", decline: "已拒绝申请", withdraw: "已撤回申请", remove: "已移除好友" }[decision]);
     setConfirmRemove(null);
@@ -1006,8 +1007,11 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
   const friendsUnavailable = state?.enabled === false && !matrix?.mxid;
   const visibleError = failure ? errorText(failure.error) : accountError;
   const failureMessage = visibleError || (friendsUnavailable ? friendsUnconfigured.message : "");
+  const retryShare = failure?.step === "查找联系人名片" || failure?.step === "预览好友邀请" ||
+    Boolean((sharedContactCode || inviteToken) && failure?.error instanceof RequestError && failure.error.code === "friends_request_changed");
+  const retrySearch = failure?.retryQuery === query.trim() && !busy && !(matrix && matrixFriendAddress(query.trim()));
   const retryFailure = () => {
-    const retryShare = failure?.step === "查找联系人名片" || failure?.step === "预览好友邀请";
+    if (retrySearch) { void search(); return; }
     setFailure(undefined);
     if (retryShare) setShareRetry(attempt => attempt + 1);
     else void refresh({ fresh: true });
@@ -1015,6 +1019,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
   const errorPanel = failureMessage && <FriendsFailure message={failureMessage}
     error={failure?.error ?? accountFailure ?? friendsUnconfigured} step={failure?.step ?? "读取账号"}
     origin={state?.origin || (browser ? location.origin : undefined)} retry={retryFailure}
+    retryLabel={!failure || retryShare || retrySearch ? "重试" : "刷新状态"}
     testId={visibleError ? "friends-error" : "friends-unconfigured"} />;
   const addFriend = <form className="friends-field" onSubmit={search}>
     <label htmlFor="friend-search">添加好友</label>

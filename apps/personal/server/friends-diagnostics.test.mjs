@@ -55,3 +55,19 @@ test('a lost send response is reconciled without reissuing the write', async () 
     { code: 'friends_request_unconfirmed' });
   assert.equal(writes, 3);
 });
+
+test('a lost request followed by a withdrawal requires a new explicit decision', () => {
+  assert.throws(() => diagnostics.friendRequestReceipt({ state: 'withdrawn', version: 2 }, 0),
+    { code: 'friends_request_changed' });
+  assert.equal(diagnostics.friendRequestReceipt({ state: 'withdrawn', version: 2 }, 2), null);
+  const received = { state: 'pending', version: 1 };
+  assert.equal(diagnostics.friendRequestReceipt(received, 0), received);
+});
+
+test('JSON 503 application errors retain typed login failure details', async () => {
+  const response = Response.json({ error: { code: 'friend_login_unavailable', message: '暂时无法发送验证码' } },
+    { status: 503, headers: { 'x-request-id': 'login-test-request' } });
+  await assert.rejects(() => diagnostics.readFriendsResponse(response), {
+    code: 'friend_login_unavailable', status: 503, message: '暂时无法发送验证码', requestId: 'login-test-request',
+  });
+});

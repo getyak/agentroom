@@ -70,7 +70,7 @@ const directContacts = `WITH contacts(peer) AS (
 const actionFields = {
   register: ['name', 'clientId'], lookup: ['code'], request: ['code', 'version', 'actorCode'],
   respond: ['code', 'version', 'decision', 'actorCode'], invite: ['clientId', 'actorCode'], revoke: ['inviteId'],
-  preview: ['token'], join: ['token', 'version'], messages: ['code', 'actorCode', 'includeOutgoingReceipts'], send: ['code', 'text', 'clientId', 'actorCode', 'replyTo'],
+  preview: ['token'], join: ['token', 'version', 'actorCode'], messages: ['code', 'actorCode', 'includeOutgoingReceipts'], send: ['code', 'text', 'clientId', 'actorCode', 'replyTo'],
   react: ['code', 'actorCode', 'messageId', 'emoji', 'clientId'],
   'read-position': ['actorCode', 'code', 'groupId', 'messageId'],
   'conversation-read': ['actorCode', 'key', 'operation', 'version', 'messageId', 'sequence'],
@@ -1706,6 +1706,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           messageReactions: true,
           ...(!accountIdentity.browser && { agentExcerptDrafts: true, outgoingMessageReceipts: true }),
           requestActors: true,
+          friendJoinActor: true,
           readPositions: true,
           friendInbox: directory.friendInbox(person.code),
           conversationReads: directory.conversationReads(person.code),
@@ -1749,7 +1750,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           'conversation-draft', 'conversation-draft-set', 'conversation-draft-clear', 'group-share-excerpt'].includes(input.action);
       if (accountAction && !session) throw mustLogin();
       const actorPinned = accountAction ||
-        (input.actorCode !== undefined && ['request', 'respond', 'group-answer', 'invite', 'auth-logout'].includes(input.action));
+        (input.actorCode !== undefined && ['request', 'respond', 'group-answer', 'invite', 'join', 'auth-logout'].includes(input.action));
       if (actorPinned && (!session || input.actorCode !== session.code)) throw loginChanged();
       if (input.action === 'auth-start') {
         if (session) throw conflict();

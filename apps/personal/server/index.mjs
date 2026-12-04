@@ -1361,6 +1361,7 @@ export async function createPersonalServer(options = {}) {
         message: expected ? error.message : '本机服务遇到错误，任务状态已保留，请刷新核查',
         ...(expected && error.requestId && { requestId: error.requestId }),
         ...(expected && error.rayId && { rayId: error.rayId }),
+        ...(expected && error.serviceOrigin && { serviceOrigin: error.serviceOrigin }),
       } });
     } finally { if (mutating) activeMutations--; }
   });

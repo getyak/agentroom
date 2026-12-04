@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { friendsDiagnostic } from "./friends-diagnostics";
 
-export function FriendsFailure({ message, error, step, origin, retry, testId = "friends-error" }: {
-  message: string; error: unknown; step: string; origin?: string; retry?: () => void; testId?: string;
+export function FriendsFailure({ message, error, step, origin, retry, retryLabel = "重试", testId = "friends-error" }: {
+  message: string; error: unknown; step: string; origin?: string; retry?: () => void; retryLabel?: string; testId?: string;
 }) {
   const [copied, setCopied] = useState(false);
   const [manual, setManual] = useState("");
@@ -20,7 +20,7 @@ export function FriendsFailure({ message, error, step, origin, retry, testId = "
   return <div className="friends-error friends-failure" data-testid={testId}>
     <p role="alert">{message}</p>
     <div className="friends-actions">
-      {retry && <button type="button" className="friends-text" data-testid="friends-retry" onClick={retry}>重试</button>}
+      {retry && <button type="button" className="friends-text" data-testid="friends-retry" onClick={retry}>{retryLabel}</button>}
       <button type="button" className="friends-text" data-testid="friends-copy-diagnostic" onClick={() => void copy()}>复制诊断</button>
       {copied && <small role="status">已复制</small>}
     </div>

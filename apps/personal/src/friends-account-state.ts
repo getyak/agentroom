@@ -1,4 +1,5 @@
 import type { FriendsState } from "./Friends";
+import type { RequestError } from "./friends-diagnostics";
 
 export type FriendContactPreference = {
   code: string;
@@ -40,8 +41,10 @@ export function createFriendsAccountState(load: (active: () => boolean) => Promi
   let browserAuthPending = false;
   let browserAuthEpoch = 0;
   const listeners = new Set<() => void>();
+  const unconfirmedRequests = new Map<string, { version: number; error: RequestError }>();
 
   const publish = (state: FriendsState | null, error = "", refreshCount = snapshot.refreshCount, failure?: unknown) => {
+    if (state?.profile?.code !== snapshot.state?.profile?.code || state?.origin !== snapshot.state?.origin) unconfirmedRequests.clear();
     snapshot = { state, error, failure, refreshCount, browserAuthEpoch, browserAuthPending };
     for (const listener of listeners) listener();
   };
@@ -50,6 +53,7 @@ export function createFriendsAccountState(load: (active: () => boolean) => Promi
 
   return {
     getSnapshot: () => snapshot,
+    unconfirmedRequests,
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => { listeners.delete(listener); };

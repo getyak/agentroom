@@ -22,7 +22,7 @@ export async function api<T>(
       if (path === "/friends") throw friendsTransportError(error);
       throw error;
     });
-    const result = response.body as { error?: { message?: string; code?: string; requestId?: string; rayId?: string } } | null;
+    const result = response.body as { error?: { message?: string; code?: string; requestId?: string; rayId?: string; serviceOrigin?: string } } | null;
     if (response.status < 200 || response.status >= 300)
       throw new RequestError(
         result?.error?.message ?? "工作间暂时无法连接，内容已保留。",

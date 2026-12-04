@@ -8,8 +8,8 @@ import { RequestError, retryFriendsRead } from "./friends-diagnostics";
 
 const FriendsAccountContext = createContext<ReturnType<typeof createFriendsAccountState> | null>(null);
 
-export function FriendsAccountProvider({ children, keepFresh = false, liveBrowser = false }: {
-  children: ReactNode; keepFresh?: boolean; liveBrowser?: boolean;
+export function FriendsAccountProvider({ children, keepFresh = false, liveBrowser = false, watchBrowserAuth = false }: {
+  children: ReactNode; keepFresh?: boolean; liveBrowser?: boolean; watchBrowserAuth?: boolean;
 }) {
   const [account] = useState(() => createFriendsAccountState(active => retryFriendsRead(async () => {
     const state = await api<FriendsState>("/friends");
@@ -21,7 +21,7 @@ export function FriendsAccountProvider({ children, keepFresh = false, liveBrowse
 
   useEffect(() => {
     void account.refresh();
-    const stopWatch = liveBrowser ? startBrowserFriendsWatch(account) : undefined;
+    const stopWatch = liveBrowser || watchBrowserAuth ? startBrowserFriendsWatch(account, liveBrowser) : undefined;
     const unsubscribe = keepFresh ? desktopBridge()?.onChanged(change => {
       if (change?.friendsAccountChanged) void account.refresh({ fresh: true });
     }) : undefined;
@@ -34,7 +34,7 @@ export function FriendsAccountProvider({ children, keepFresh = false, liveBrowse
       window.clearInterval(timer);
       window.removeEventListener("focus", refresh);
     };
-  }, [account, keepFresh, liveBrowser]);
+  }, [account, keepFresh, liveBrowser, watchBrowserAuth]);
 
   return <FriendsAccountContext.Provider value={account}>{children}</FriendsAccountContext.Provider>;
 }
@@ -46,5 +46,5 @@ export function useFriendsAccount() {
   const { browserAuthEpoch } = snapshot;
   const setState = useCallback((update: Parameters<typeof account.setState>[0]) =>
     account.setState(update, browserAuthEpoch), [account, browserAuthEpoch]);
-  return { ...snapshot, getSnapshot: account.getSnapshot, setState, refresh: account.refresh };
+  return { ...snapshot, getSnapshot: account.getSnapshot, setState, refresh: account.refresh, unconfirmedRequests: account.unconfirmedRequests };
 }

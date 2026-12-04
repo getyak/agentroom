@@ -110,3 +110,13 @@ async function send(...args) {
   const response = await raw(...args);
   return { status: response.status, value: await response.json() };
 }
+
+test('Friends proxy keeps timeout and correlation details after receiving headers', async () => {
+  const origin = 'https://friends.example.test';
+  const response = Response.json({}, { headers: { 'x-request-id': 'body-timeout-test' } });
+  response.json = async () => { throw new DOMException('fixture', 'TimeoutError'); };
+  const desktop = new FriendsClient({ get() {} }, { origin, fetch: async () => response });
+  await assert.rejects(() => desktop.state(), {
+    code: 'friends_timeout', status: 504, requestId: 'body-timeout-test', serviceOrigin: origin,
+  });
+});
