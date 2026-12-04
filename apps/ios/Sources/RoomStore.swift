@@ -963,12 +963,13 @@ final class RoomStore {
                                      isRequested: () -> Bool = { true }) async -> Bool {
         let sourceID = transport.source.sourceId
         let sessionID = accountSessionID
+        let historyEpoch = sourceHistoryEpochs[sourceID]
         guard !Task.isCancelled, isRequested(), isCurrentSource(transport),
               let read = sourceStateReads.begin(sourceID: sourceID, forNotice: forNotice) else { return false }
         defer { sourceStateReads.finish(read) }
         @MainActor func isCurrent() -> Bool {
             !Task.isCancelled && accountSessionID == sessionID && isCurrentSource(transport)
-                && sourceStateReads.isCurrent(read) && isRequested()
+                && sourceStateReads.isCurrent(read) && sourceHistoryEpochs[sourceID] == historyEpoch && isRequested()
         }
 
         do {
@@ -1759,6 +1760,8 @@ final class RoomStore {
             if status == 401 || status == 403 {
                 discardSourceState(route.sourceId)
                 rebuild()
+            } else if status == 404 {
+                denyPairedThread(chat.id, sourceID: route.sourceId)
             }
             return false
         }
@@ -2185,6 +2188,11 @@ final class RoomStore {
                 if !Task.isCancelled, isCurrentSource(transport), sourceHistoryEpochs[paired.sourceId] == epoch {
                     discardSourceState(paired.sourceId)
                     rebuild()
+                }
+                throw error
+            } catch let error as RoomServerError where error.status == 404 {
+                if !Task.isCancelled, isCurrentSource(transport), sourceHistoryEpochs[paired.sourceId] == epoch {
+                    Task { await loadMessages(chat: chat) }
                 }
                 throw error
             }
@@ -4391,6 +4399,15 @@ final class RoomStore {
         discardFriendTimeline(id)
     }
 
+    private func denyPairedThread(_ chatID: String, sourceID: String) {
+        sourceHistoryEpochs[sourceID] = UUID()
+        removedPairedThreads.insert(chatID)
+        threadRoutes.removeValue(forKey: chatID)
+        accountWorkspaceIndex.removeValue(forKey: chatID)
+        accountWorkspaceRecent.removeValue(forKey: chatID)
+        handleWorkspaceHistoryDenial(404, chatID: chatID)
+    }
+
     private func handleWorkspaceHistoryDenial(_ status: Int, chatID: String) {
         if status == 401 {
             clearAccount()
@@ -4886,8 +4903,9 @@ final class RoomStore {
                                      canShareToGroup: online && agent.canShareToGroup == true,
                                      appearance: agent.appearance)
                 }
-                rows += state.threads.map { thread in
+                rows += state.threads.compactMap { thread in
                     let chat = roomChat(thread, sourceId: state.sourceId)
+                    guard !removedPairedThreads.contains(chat.id) else { return nil }
                     threadRoutes[chat.id] = SourceRoute(sourceId: state.sourceId, value: thread.id)
                     return chat
                 }
