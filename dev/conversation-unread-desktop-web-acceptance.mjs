@@ -112,7 +112,7 @@ try {
   };
   const webMenu = async (row, operation) => {
     await row.click({ button: 'right' });
-    await web.getByTestId(`web-chat-mark-${operation}`).click();
+    await web.getByTestId('web-conversation-row').filter({ has: row }).getByTestId(`web-chat-mark-${operation}`).click();
   };
 
   await web.goto(`${service.origin}/app?person=${peer.code}`);
@@ -226,6 +226,13 @@ try {
   await watchMarked(`shared/${invitation.conversationId}`, false);
   await expect(webAgent.getByTestId('web-manual-unread')).toHaveCount(0, timeout);
   check('Received Agent right-click marks synchronize in both directions without invoking an Agent');
+  await webMenu(webAgent, 'unread');
+  await expect(macAgent.getByTestId('im-manual-unread')).toBeVisible(timeout);
+  const openedCard = app.waitForEvent('window');
+  await macAgent.click();
+  await openedCard;
+  await watchMarked(`shared/${invitation.conversationId}`, false);
+  check('Opening the verified Mac Agent card clears the exact reminder through its isolated window');
   assert.deepEqual(pageErrors, []);
 } finally {
   await app?.close();
