@@ -50,6 +50,7 @@ jobs:
         run: |
           export AGENTROOM_EVIDENCE_DIR="$RUNNER_TEMP/friendship-${TOPOLOGY}"
           export AGENTROOM_SYNAPSE_PYTHON="$(command -v python)"
+          mkdir -m 700 "$AGENTROOM_EVIDENCE_DIR"
           flags=(--friendship-parity)
           if [[ "$TOPOLOGY" == same-server ]]; then flags+=(--same-homeserver); fi
           node dev/federated-im-acceptance.mjs "${flags[@]}"
