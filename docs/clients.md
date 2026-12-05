@@ -2,7 +2,7 @@
 
 ## Native iPhone client
 
-Signed-in users can open and continue their own Mac Agent conversations from Agents and Chats. The source workspace shows whether it is online. Manual private pairing remains available in Account → Workspaces for a configured direct source.
+Signed-in users can open and continue their own Mac Agent conversations from Agents and Chats. The source workspace shows whether it is online. Manual private pairing remains available in Settings → Workspaces for a configured direct source.
 
 On the Mac, Contacts → My Workspaces (我的工作区) opens `im-owned-workspace-catalog` from `im-owned-workspaces-open`. It lists other sources by workspace ID. The original remote chat opens in `im-owned-workspace-chat`, and recent Chat rows use `im-owned-chat-<sourceId>-<threadId>` with `im-owned-conversations-more` for pagination. The Web workspace continues to open the same original chat from its Agents workspace directory.
 
@@ -12,6 +12,7 @@ Native acceptance uses SwiftUI accessibility identifiers and the actual target s
 |---|---|
 | Apple and Google login | `room-login-apple`, `room-login-google`, `room-login-email-option` |
 | Email verification | `room-login-email`, `room-login-code`, `room-login-submit` |
+| Settings and notifications | `room-account`, `room-notification-enable`, `room-notification-settings`, `room-notification-preview`, `room-live-activity-settings` |
 | Account sign-in devices | `room-account-sessions-open`, `room-account-sessions`, `room-account-session-current`, `room-account-session-other`, `room-account-sessions-refresh`, `room-account-sessions-empty`, `room-account-sessions-unsupported`, `room-account-sessions-error`, `room-account-session-revoke`, `room-account-session-revoke-confirm`, `room-account-session-change-status` |
 | Chats | `room-chat-list`, `room-chat-<id>`, `room-chat-detail`, `room-chat-latest`, `room-message-composer`, `room-message-send` |
 | iPhone tab actions and chat filters | `room-tab-more`, `room-compose`, `room-add-friend`, `room-account`, `room-scan`, `room-chat-filter`, `room-chat-scope-<all\|agents\|people>`, `room-chat-archive` |
@@ -45,13 +46,13 @@ Native acceptance uses SwiftUI accessibility identifiers and the actual target s
 | Matrix encrypted text file preview | `room-matrix-text-file-<messageId>`, `room-matrix-text-file-preview`, `room-matrix-text-file-content` |
 | Matrix contact account and acceptance notice | `room-matrix-contact-<roomId>`, `room-matrix-contact-more`, `room-matrix-contact-id`, `room-matrix-contact-server`, `room-matrix-contact-details-done`, `room-matrix-contact-checking`, `room-matrix-contact-unavailable`, `room-matrix-contact-retry`, `room-matrix-contact-checked` |
 
-The iPhone tab bar labels each root page. The top toolbar shows its frequent actions and opens search on demand. The More menu holds account, QR, and Agent link actions where available. The Chats filter holds chat type, archive, and encrypted chats. Archived chats show a compact title to distinguish that mode. In direct and group chats, tapping the conversation name opens contact details or group members. Chat rows show a preview when there is a message, and an empty timeline shows loading or retry feedback while history is unavailable.
+The iPhone tab bar labels each root page. The top toolbar shows its frequent actions and opens search on demand. The More menu holds Settings, QR, and Agent link actions where available. The Chats filter holds chat type, archive, and encrypted chats. The list heading changes to Archived chats when that filter is active. In direct and group chats, tapping the conversation name opens contact details or group members. Chat rows show a preview when there is a message, and an empty timeline shows loading or retry feedback while history is unavailable.
 
 The iPhone Friends contact profile shows the biography and featured Agents published on the signed-in Friends service when available. An Agent's public card opens through the same service's share flow. The contact's Friends code and service are available in the ellipsis sheet. For encrypted Matrix contacts, the ellipsis sheet holds the acceptance notice and its confirmed identity. Encrypted history stays available from the contact profile.
 
 Friends avatars use the same Friends code in chat lists, conversation titles, contact cards, group rosters and message authors. Group rows compose portraits from joined members. Agent appearance follows the authorized workspace, accepted card or group grant. The encrypted room roster and timeline display Matrix thumbnails when the active Matrix session can read them.
 
-Chats, Friends, and Agents align compact portraits and titles across their root lists. Row spacing and section titles provide grouping. Rows open on tap and keep their swipe and long-press actions. Chat rows show the latest available message on one line, with an ellipsis at the trailing edge if needed. Visible conversations that do not carry message text in the inbox fetch it through the existing authorized conversation read. Preview reads do not mark a conversation as read. Chat timestamps and unread indicators sit at the trailing edge. Contacts with a direct chat also have a contact details button.
+Chats, Friends, and Agents align compact portraits and titles in rounded rows. The pinned strip scrolls with its list. Chat rows include the Agent workspace when available. Rows open on tap and keep their swipe and long-press actions. Chat rows show the latest available message on one line, with an ellipsis at the trailing edge if needed. Visible conversations that do not carry message text in the inbox fetch it through the existing authorized conversation read. Preview reads do not mark a conversation as read. Chat timestamps and unread indicators sit at the trailing edge. Contacts with a direct chat also have a contact details button.
 
 Known workspace connectivity and Agent availability appear on the lower-right corner of the portrait. A filled dot indicates online or ready, and a ring indicates offline. VoiceOver reads the status. Friends and rows with unknown connectivity have no presence mark. Setup, sign-in, and access states remain in the Agent subtitle.
 
@@ -59,7 +60,7 @@ Friends and Agents have a filter menu in the navigation bar. Friends can show fa
 
 New chat can create a Friends group and invite accepted friends. The invite appears in Inbox. Joining opens the existing server conversation and shows messages within its membership history. The group roster identifies the owner and available Agents. The composer starts with Everyone selected. A user can select an authorized Agent for one send, and a confirmed send returns the composer to Everyone.
 
-Eligible owner messages in direct paired Agent chats expose `room-track-run-<runId>` when iOS allows Live Activities. The chat toolbar uses `room-stop-tracking-run` for the selected run. A system activity tap rechecks the exact run before opening the chat.
+Eligible owner messages in direct paired Agent chats expose `room-track-run-<runId>` when iOS allows Live Activities. The chat toolbar uses `room-stop-tracking-run` for the selected run. A system activity tap rechecks the exact run before opening the chat. The activity shows a generic label and a distinct phase symbol. Settings can send a generic local test notification using the current iOS authorization.
 
 ## Pile In account on macOS, iOS, and Web
 

@@ -1,3 +1,4 @@
+import ActivityKit
 import AuthenticationServices
 import PhotosUI
 import AVFoundation
@@ -405,24 +406,31 @@ struct RoomAccountView: View {
     @State private var openedWorkspace: RoomSource?
     @State private var notificationStatus: UNAuthorizationStatus?
     @State private var requestingNotifications = false
+    @State private var previewingNotification = false
+    @State private var requestedNotificationPreview = false
+    @State private var notificationError: LocalizedStringKey?
+    @State private var liveActivitiesEnabled = false
 
     var body: some View {
         NavigationStack {
             List {
                 if let session = store.session {
                     Section {
-                        HStack(spacing: 14) {
-                            RoomAvatar(name: session.name, kind: .person, size: 58, content: .init(personID: session.code))
-                            VStack(alignment: .leading, spacing: 5) {
-                                Text(session.name)
-                                    .font(.title3.weight(.semibold))
-                                Text(session.code)
-                                    .font(.subheadline.monospaced())
-                                    .foregroundStyle(.secondary)
-                                    .textSelection(.enabled)
-                            }
+                        VStack(alignment: .leading, spacing: 9) {
+                            RoomAvatar(name: session.name, kind: .person, size: 66, content: .init(personID: session.code))
+                            Text(session.name)
+                                .font(.title.weight(.bold))
+                                .accessibilityAddTraits(.isHeader)
+                            Text(session.code)
+                                .font(.footnote.monospaced())
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
                         }
-                        .padding(.vertical, 7)
+                        .modifier(RoomIdentitySurface())
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                    }
+                    Section {
                         NavigationLink {
                             RoomFriendCodeView(store: store)
                         } label: {
@@ -481,6 +489,7 @@ struct RoomAccountView: View {
                     }
                     .listRowBackground(RoomTheme.surface)
                 }
+                notificationSection
                 if !store.serviceAddress.isEmpty {
                     Section("Friends service") {
                         Text(store.serviceAddress)
@@ -490,32 +499,6 @@ struct RoomAccountView: View {
                     }
                     .listRowBackground(RoomTheme.surface)
                 }
-                Section("Notifications") {
-                    switch notificationStatus {
-                    case .denied:
-                        Button("Open notification settings", systemImage: "bell.slash") {
-                            guard let url = URL(string: UIApplication.openNotificationSettingsURLString) else { return }
-                            openURL(url)
-                        }
-                        .accessibilityIdentifier("room-notification-settings")
-                    case .authorized, .provisional, .ephemeral:
-                        Label("Notifications allowed", systemImage: "bell")
-                            .foregroundStyle(.secondary)
-                    default:
-                        Button {
-                            requestNotifications()
-                        } label: {
-                            if requestingNotifications {
-                                ProgressView("Enabling notifications")
-                            } else {
-                                Label("Enable notifications", systemImage: "bell")
-                            }
-                        }
-                        .disabled(requestingNotifications)
-                        .accessibilityIdentifier("room-notification-enable")
-                    }
-                }
-                .listRowBackground(RoomTheme.surface)
                 Section {
                     Button("Sign out", role: .destructive) { confirmSignOut = true }
                         .accessibilityIdentifier("room-sign-out")
@@ -524,7 +507,7 @@ struct RoomAccountView: View {
             }
             .scrollContentBackground(.hidden)
             .background(RoomTheme.page.ignoresSafeArea())
-            .navigationTitle("Account")
+            .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(item: $openedWorkspace) { source in
                 if source.paired {
@@ -535,7 +518,14 @@ struct RoomAccountView: View {
             }
             .task(id: scenePhase) {
                 guard scenePhase == .active else { return }
+                liveActivitiesEnabled = ActivityAuthorizationInfo().areActivitiesEnabled
                 notificationStatus = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+            }
+            .alert(Text(notificationError ?? ""), isPresented: Binding(
+                get: { notificationError != nil },
+                set: { if !$0 { notificationError = nil } }
+            )) {
+                Button("OK", role: .cancel) { notificationError = nil }
             }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Done", role: .cancel) { dismiss() } }
@@ -570,12 +560,70 @@ struct RoomAccountView: View {
         }
     }
 
+    private var notificationSection: some View {
+        Section {
+            switch notificationStatus {
+            case .denied:
+                Button(action: openNotificationSettings) {
+                    RoomSettingsRow(title: "Open notification settings", detail: "Notifications are off",
+                                    symbol: "bell.slash")
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("room-notification-settings")
+            case .authorized, .provisional, .ephemeral:
+                Button(action: openNotificationSettings) {
+                    RoomSettingsRow(title: "Notifications allowed", detail: "Open notification settings",
+                                    symbol: "bell.badge.fill")
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("room-notification-settings")
+                Button(action: previewNotification) {
+                    RoomSettingsRow(title: "Send a test notification",
+                                    detail: requestedNotificationPreview ? "Check Notification Centre" : nil,
+                                    symbol: requestedNotificationPreview ? "checkmark.circle.fill" : "bell.and.waveform")
+                }
+                .buttonStyle(.plain)
+                .disabled(previewingNotification)
+                .accessibilityIdentifier("room-notification-preview")
+            default:
+                Button {
+                    requestNotifications()
+                } label: {
+                    if requestingNotifications {
+                        ProgressView("Enabling notifications")
+                    } else {
+                        RoomSettingsRow(title: "Enable notifications", symbol: "bell")
+                    }
+                }
+                .buttonStyle(.plain)
+                .disabled(requestingNotifications)
+                .accessibilityIdentifier("room-notification-enable")
+            }
+            Button {
+                guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+                openURL(url)
+            } label: {
+                RoomSettingsRow(title: "Live Activities", detail: liveActivitiesEnabled ? "Allowed in iOS" : "Off in iOS",
+                                symbol: "waveform.path")
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("room-live-activity-settings")
+        } header: {
+            Text("Notifications")
+        } footer: {
+            if !store.supportsRemoteNotifications {
+                Text("This build supports test notifications from this iPhone.")
+            }
+        }
+        .listRowBackground(RoomTheme.surface)
+    }
+
     private func workspaceLabel(_ source: RoomSource) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(source.name)
             if !source.status.isEmpty {
                 Text(source.accountWorkspace && source.status == "online"
-                     ? "Available with your account" : LocalizedStringKey(source.status))
+                     ? "Available with your account" : LocalizedStringKey(RoomAgent.directoryStatusTitle(source.status)))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -583,14 +631,73 @@ struct RoomAccountView: View {
         .accessibilityElement(children: .combine)
     }
 
+    private func openNotificationSettings() {
+        guard let url = URL(string: UIApplication.openNotificationSettingsURLString) else { return }
+        openURL(url)
+    }
+
+    private func previewNotification() {
+        guard !previewingNotification else { return }
+        previewingNotification = true
+        requestedNotificationPreview = false
+        Task {
+            defer { previewingNotification = false }
+            let center = UNUserNotificationCenter.current()
+            let status = await center.notificationSettings().authorizationStatus
+            notificationStatus = status
+            guard status == .authorized || status == .provisional || status == .ephemeral else { return }
+            let content = UNMutableNotificationContent()
+            content.title = "Pile In"
+            content.body = String(localized: "This is a test notification from this iPhone.")
+            do {
+                try await center.add(UNNotificationRequest(identifier: "pile-in-local-preview", content: content, trigger: nil))
+                requestedNotificationPreview = true
+            } catch {
+                notificationError = "Couldn’t send the test notification"
+            }
+        }
+    }
+
     private func requestNotifications() {
         guard !requestingNotifications else { return }
         requestingNotifications = true
         Task {
-            _ = await store.requestNotifications()
-            notificationStatus = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
-            requestingNotifications = false
+            defer { requestingNotifications = false }
+            do {
+                try await store.requestNotifications()
+                notificationStatus = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+            } catch {
+                notificationError = "Couldn’t enable notifications"
+            }
         }
+    }
+}
+
+private struct RoomSettingsRow: View {
+    let title: LocalizedStringKey
+    var detail: LocalizedStringKey? = nil
+    let symbol: String
+
+    var body: some View {
+        HStack(spacing: 11) {
+            Image(systemName: symbol)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(RoomTheme.accent)
+                .frame(width: 34, height: 34)
+                .background(RoomTheme.avatarSurface, in: .rect(cornerRadius: 10))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).foregroundStyle(.primary)
+                if let detail {
+                    Text(detail).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 4)
+        }
+        .padding(.vertical, 3)
+        .frame(minHeight: 44)
+        .contentShape(.rect)
+        .accessibilityElement(children: .combine)
     }
 }
 

@@ -704,3 +704,14 @@
 "Try a starter question" = "选一个问题开始";
 "Update the source Mac and Friends service to share onboarding details." = "请更新来源 Mac 和好友服务，以分享引导内容。";
 "Could not verify the share guide. Retry the same request." = "暂时无法确认名片引导已保存，请重试。";
+"Settings" = "设置";
+"Encrypted contact" = "加密联系人";
+"Send a test notification" = "发送测试通知";
+"Notifications are off" = "通知已关闭";
+"Allowed in iOS" = "已在 iOS 中允许";
+"Off in iOS" = "已在 iOS 中关闭";
+"Couldn’t send the test notification" = "未能发送测试通知";
+"This is a test notification from this iPhone." = "这是一条来自本机的测试通知。";
+"This build supports test notifications from this iPhone." = "此版本支持在本机发送测试通知。";
+"Couldn’t enable notifications" = "未能开启通知";
+"Check Notification Centre" = "请查看通知中心";

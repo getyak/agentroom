@@ -263,13 +263,19 @@ struct RoomMatrixContactView: View {
                 let preference = store.matrixContactPreference(room, owner: owner, matrix: matrix)
                 let alias = preference?.alias ?? ""
                 Section {
-                    HStack(spacing: 13) {
-                        RoomMatrixAvatarView(matrix: matrix, owner: owner, room: room, size: 56)
-                        Text(verbatim: alias.isEmpty ? room.contactDisplayName : alias).font(.title2.weight(.semibold))
+                    VStack(alignment: .leading, spacing: 10) {
+                        RoomMatrixAvatarView(matrix: matrix, owner: owner, room: room, size: 72)
+                        Text(verbatim: alias.isEmpty ? room.contactDisplayName : alias).font(.largeTitle.weight(.bold))
+                        Label("Encrypted contact", systemImage: "lock.fill")
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(RoomTheme.accent)
                     }
                     .accessibilityElement(children: .combine)
                     .accessibilityAddTraits(.isHeader)
+                    .modifier(RoomIdentitySurface())
+                    .listRowInsets(EdgeInsets())
                 }
+                .listRowBackground(Color.clear)
                 if room.peer != nil {
                     NavigationLink {
                         RoomMatrixContactHistoryView(matrix: matrix, owner: owner, room: room)
@@ -291,6 +297,8 @@ struct RoomMatrixContactView: View {
                 ContentUnavailableView("Contact unavailable", systemImage: "person.crop.circle")
             }
         }
+        .scrollContentBackground(.hidden)
+        .background(RoomTheme.page.ignoresSafeArea())
         .navigationTitle("Matrix contact")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
