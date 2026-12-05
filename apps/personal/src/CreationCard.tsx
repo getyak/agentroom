@@ -4,18 +4,26 @@ import { OwnerPermissionReview, OwnerWorkReview } from './ArtifactOwnerReview';
 import { api, key } from './api';
 import type { CreationProposal, CreationState, Contact } from './types';
 
-export const creationLabel = (state: string) => ({ draft: '正在汇集想法', ready: '等你决定', needs_input: '需要调整分工', approved: '方案已同意', rejected: '暂不制作', queued: '等待执行', running: '正在共创', verifying: '正在检查', completed: '本轮已完成', blocked: '需要处理', unknown: '执行结果待核查', cancelled: '已停止', waiting_dependency: '等待伙伴', waiting_local_changes: '版本已保存，本地修改待协调', waiting_permission: '等待权限决定', waiting_preview: '文件已保存，预览待检查' }[state] || state);
+export const creationLabel = (state: string) => ({ draft: '正在准备方案', ready: '等你决定', needs_input: '需要调整方案', approved: '方案已同意', rejected: '暂不制作', queued: '等待执行', running: '正在执行', verifying: '正在检查', completed: '本轮已完成', blocked: '需要处理', unknown: '执行结果待核查', cancelled: '已停止', waiting_dependency: '等待伙伴', waiting_local_changes: '版本已保存，本地修改待协调', waiting_permission: '等待权限决定', waiting_preview: '文件已保存，预览待检查' }[state] || state);
+
+export function proposalLabel(proposal: CreationProposal) {
+  const count = proposal.contributors.length;
+  if (count > 1) return '共创方案';
+  if (count === 1) return '执行方案';
+  return '作品方案';
+}
 
 export function ProposalCard({ proposal, contacts, refresh, onError, onResolved }: { proposal: CreationProposal; contacts: Contact[]; refresh: () => Promise<unknown>; onError: (text: string) => void; onResolved?: (message: string) => void }) {
   const [busy, setBusy] = useState(false), [editing, setEditing] = useState(false), [goal, setGoal] = useState(proposal.goal);
   const [tasks, setTasks] = useState<Record<string, string>>({});
   const [paths, setPaths] = useState<Record<string, string>>({}), [dependencies, setDependencies] = useState<Record<string, string[]>>({});
   const name = (id: string) => proposal.participants.find(p => p.contactId === id)?.contactSnapshot.name || contacts.find(c => c.id === id)?.name || id;
+  const soloExecutor = proposal.contributors.length === 1 ? proposal.contributors[0] : undefined;
   const act = async (choice: string) => {
     setBusy(true);
     try { await api(`/creation-proposals/${proposal.id}/decision`, { choice, version: proposal.version, clientId: key() }); }
     catch (error) { onError((error as Error).message); setBusy(false); await refresh().catch(() => {}); return; }
-    onResolved?.(choice === 'approve' ? '已同意共创方案' : '已拒绝共创方案');
+    onResolved?.(`${choice === 'approve' ? '已同意' : '已拒绝'}${proposalLabel(proposal)}`);
     try { await refresh(); }
     catch (error) { onError(`决定已保存，刷新失败。 ${(error as Error).message}`); }
     finally { setBusy(false); }
@@ -23,7 +31,10 @@ export function ProposalCard({ proposal, contacts, refresh, onError, onResolved 
   return <article className="creation-card creation-proposal" data-testid="creation-card" data-proposal-id={proposal.id}>
     <header>
       <FileText size={16} aria-hidden="true" />
-      <div><h3>{proposal.title}</h3><small>{creationLabel(proposal.state)}</small></div>
+      <div>
+        <h3>{proposal.title}</h3>
+        <small>{soloExecutor && `由 ${name(soloExecutor.contactId)} 执行 · `}{creationLabel(proposal.state)}</small>
+      </div>
     </header>
     <p className="creation-goal creation-goal-preview">{proposal.goal}</p>
     {proposal.error && <p className="im-error">{proposal.error}</p>}

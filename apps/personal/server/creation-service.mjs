@@ -288,7 +288,7 @@ export class CreationService {
   decide(proposalId, body) {
     const result = this.store.idempotent(`creation:${proposalId}`, body.clientId, body, () => {
       const proposal = this.store.require('creation_proposal', proposalId);
-      if (body.version !== proposal.version) fail(409, 'version_conflict', '共同方案已更新，请重新审核');
+      if (body.version !== proposal.version) fail(409, 'version_conflict', '方案已更新，请重新审核');
       const allowedStates = body.choice === 'reject' ? ['ready', 'needs_input'] : ['ready'];
       if (!allowedStates.includes(proposal.state) || !['approve', 'reject'].includes(body.choice)) fail(409, 'inactive_proposal', '这个方案当前不能执行该决定');
       if (body.choice === 'reject') { proposal.state = 'rejected'; proposal.version++; proposal.decidedAt = now(); this.store.put('creation_proposal', proposal); return { proposal, collaboration: null }; }
@@ -614,10 +614,10 @@ export class CreationService {
     return { proposals: this.store.listForThread('creation_proposal', threadId).map(proposal => this.#proposalCard(thread, proposal)),
       collaborations: this.store.listForThread('collaboration', threadId).map(work => {
         const visible = work.status === 'completed' && this.canRead({ mode: 'conversation', threadId, audienceIds: thread.memberIds }, work.artifactId, work.finalRevisionId);
-        return { id: work.id, threadId, title: visible ? this.store.require('workspace_artifact', work.artifactId).title : '共同作品', artifactId: visible ? work.artifactId : null,
+        return { id: work.id, threadId, title: visible ? this.store.require('workspace_artifact', work.artifactId).title : '作品', artifactId: visible ? work.artifactId : null,
           status: work.status, error: work.status === 'blocked' ? collaborationHaltMessage(work.haltReason) : undefined,
           finalRevisionId: visible ? work.finalRevisionId : undefined,
-          steps: work.steps.map(step => ({ id: step.id, contactId: step.contactId, status: step.status, submittedRevisionId: step.submittedRevisionId ? 'saved' : undefined, task: '共创步骤' })),
+          steps: work.steps.map(step => ({ id: step.id, contactId: step.contactId, status: step.status, submittedRevisionId: step.submittedRevisionId ? 'saved' : undefined, task: '执行步骤' })),
           finalChecks: work.finalChecks ? { passed: work.finalChecks.passed, errors: [], scope: work.finalChecks.scope } : undefined,
           previewChecks: work.previewChecks ? { passed: work.previewChecks.passed, errors: [] } : undefined };
       }),

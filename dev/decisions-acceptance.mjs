@@ -217,7 +217,7 @@ try {
   await expect(page.getByTestId('matrix-agent-approval-history')).toHaveCount(0);
   await page.getByTestId('im-approval-pending').click();
   await expect(page.getByTestId('im-approval-relationship-groups')).toHaveCount(1);
-  await expect(page.getByTestId('im-filter-toggle')).toHaveAttribute('aria-label', /群聊与共创/);
+  await expect(page.getByTestId('im-filter-toggle')).toHaveAttribute('aria-label', /群聊与作品/);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: join(output, 'approval-inbox-narrow.png') });
   await page.getByTestId('im-approval-relationship-groups').click();
