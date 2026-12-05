@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -632,4 +632,62 @@ test('mobile history resumes from an authorized message in insertion order', asy
   assert.deepEqual(groupPage.messages.map(message => message.id), [after.id]);
   assert.equal(typeof groupPage.historyScope, 'string');
   assert.equal((await reader.act()).rooms.find(value => value.id === room.id).historyScope, groupPage.historyScope);
+});
+
+test('media commits to the exact conversation and survives receipt loss for humans and Agent replies', async t => {
+  const login = await fixture(t);
+  const owner = await login('media-owner'), peer = await login('media-peer', true), stranger = await login('media-stranger');
+  await befriend(owner, peer);
+  async function upload(target, name) {
+    const id = randomUUID(), bytes = Buffer.from(name);
+    const fields = { ...target, actorCode: owner.code, id, name, bytes: bytes.length, mime: 'text/plain',
+      sha256: createHash('sha256').update(bytes).digest('hex') };
+    assert.deepEqual(await owner.act('media-start', fields), { id, offset: 0 });
+    const part = { actorCode: owner.code, id, offset: 0, base64: bytes.toString('base64') };
+    assert.deepEqual(await owner.act('media-append', part), { id, offset: bytes.length });
+    assert.deepEqual(await owner.act('media-append', part), { id, offset: bytes.length });
+    return { type: 'media', id };
+  }
+  const directTarget = { code: peer.code };
+  const first = await upload(directTarget, 'first.txt');
+  const second = await upload(directTarget, 'second.txt');
+  const send = { ...directTarget, actorCode: owner.code, clientId: randomUUID(), receiptVersion: 1,
+    content: { version: 1, parts: [first, { type: 'text', text: 'Files for review' }, second] } };
+  const sent = await owner.act('send', send);
+  assert.deepEqual(await owner.act('send', send), sent);
+  assert.equal((await owner.call('send', { ...send, content: { version: 1, parts: [second, first] } })).status, 409);
+  const directID = sent.message.id;
+  const delivered = (await peer.act('messages', { code: owner.code })).messages[0];
+  assert.deepEqual(delivered.content.parts.map(part => part.id ?? part.text), [first.id, 'Files for review', second.id]);
+  assert.equal(delivered.receipt, undefined);
+  const read = { code: owner.code, actorCode: peer.code, messageId: directID, id: first.id, offset: 0 };
+  assert.equal(Buffer.from((await peer.act('media-read', read)).base64, 'base64').toString(), 'first.txt');
+  assert.equal((await stranger.call('media-read', { ...read, actorCode: stranger.code })).status, 404);
+
+  const { room } = await owner.act('group-create', { title: 'Media test', people: [peer.code], clientId: randomUUID() });
+  await peer.act('group-answer', { groupId: room.id, decision: 'join' });
+  const groupTarget = { groupId: room.id };
+  const groupFields = { ...groupTarget, actorCode: owner.code, clientId: randomUUID(), receiptVersion: 1 };
+  assert.equal((await owner.call('group-send', { ...groupFields, content: { version: 1, parts: [first] } })).status, 403);
+  const humanMedia = await upload(groupTarget, 'human.txt');
+  const human = await owner.act('group-send', { ...groupFields, content: { version: 1, parts: [humanMedia] } });
+  assert.equal((await peer.act('group-view', groupTarget)).messages[0].content.parts[0].id, humanMedia.id);
+  assert.equal(human.receipt.messageId, human.message.id);
+
+  const agent = randomUUID();
+  await owner.act('group-agent-add', { ...groupTarget, agentId: agent, name: 'File Agent' });
+  await peer.act('group-send', { ...groupTarget, text: 'Please share the result', targetAgentId: agent, clientId: randomUUID() });
+  const jobId = (await owner.act('group-work')).jobs[0].id;
+  const claim = randomBytes(32).toString('base64url');
+  await owner.act('group-claim', { jobId, claim });
+  const agentFile = await upload(groupTarget, 'agent.txt');
+  const answer = { jobId, claim, receiptVersion: 1, failed: false, content: { version: 1, parts: [agentFile] } };
+  const posted = await owner.act('group-finish', answer);
+  assert.deepEqual(await owner.act('group-finish', answer), posted);
+  const reply = (await peer.act('group-view', groupTarget)).messages.find(message => message.id === posted.replyId);
+  assert.equal(reply.agentId, agent);
+  const agentRead = { ...groupTarget, actorCode: peer.code, messageId: reply.id, id: agentFile.id };
+  assert.equal(Buffer.from((await peer.act('media-read', agentRead)).base64, 'base64').toString(), 'agent.txt');
+  await peer.act('group-answer', { ...groupTarget, decision: 'leave' });
+  assert.equal((await peer.call('media-read', agentRead)).status, 403);
 });

@@ -1,3 +1,5 @@
+import type { FriendMediaRef } from './friend-media';
+
 export type FriendSendReceipt = {
   version: 1;
   state: "committed";
@@ -16,6 +18,7 @@ export type ChatSend = {
   createdAt: string;
   replyTo?: string;
   image?: string;
+  media?: FriendMediaRef[];
   target?: string;
   attempted?: true;
   relationshipVersion?: number;
@@ -34,7 +37,9 @@ function isChatSend(value: unknown): value is ChatSend {
     (item.image === undefined || typeof item.image === "string") &&
     (item.attempted === undefined || item.attempted === true) &&
     (item.relationshipVersion === undefined || Number.isSafeInteger(item.relationshipVersion)) &&
-    Boolean(item.text.trim() || item.image);
+    (item.media === undefined || Array.isArray(item.media) && item.media.length <= 10 &&
+      item.media.every(file => file && typeof file.id === "string" && typeof file.name === "string")) &&
+    Boolean(item.text.trim() || item.image || item.media?.length);
 }
 
 export function readChatQueue(scope: string, storage?: SendStorage): ChatSend[] {

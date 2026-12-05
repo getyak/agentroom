@@ -245,6 +245,27 @@ try {
   await opened.waitForURL(target);
   await opened.close();
   console.log('PASS authenticated Agent committed one message and the recipient opened its exact card address');
+  const photo = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aS5kAAAAASUVORK5CYII=', 'base64');
+  await page.getByTestId('friends-media-input').setInputFiles([
+    { name: 'First photo.png', mimeType: 'image/png', buffer: photo },
+    { name: 'Review notes.txt', mimeType: 'text/plain', buffer: Buffer.from('Notes for review') },
+  ]);
+  await groupComposer.fill('');
+  await groupComposer.press('Enter');
+  const album = page.getByTestId('friends-group-message').filter({ has: page.getByTestId('friends-media-open').filter({ hasText: 'First photo.png' }) });
+  await expect(album.getByTestId('friends-media-open')).toHaveCount(2);
+  const deliveredMedia = (await peerView()).messages.at(-1);
+  assert.deepEqual(deliveredMedia.content.parts.map(part => part.name), ['First photo.png', 'Review notes.txt']);
+  await album.getByTestId('friends-media-open').first().click();
+  const previewFile = page.getByRole('dialog', { name: 'First photo.png' });
+  await expect(previewFile.getByRole('img', { name: 'First photo.png' })).toBeVisible();
+  await previewFile.getByRole('button', { name: '下一个附件' }).click();
+  const download = page.getByRole('dialog', { name: 'Review notes.txt' }).getByRole('link', { name: '保存原件' });
+  await expect(download).toBeVisible();
+  const [saved] = await Promise.all([page.waitForEvent('download'), download.click()]);
+  assert.equal(saved.suggestedFilename(), 'Review notes.txt');
+  await page.getByRole('button', { name: '关闭附件' }).click();
+  console.log('PASS Web composer sends ordered media without a caption and opens each original');
   assert.deepEqual(errors, []);
 } finally {
   await browser?.close();

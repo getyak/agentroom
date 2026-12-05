@@ -6,6 +6,7 @@ import { api, key, RequestError } from "./api";
 import { FriendMessageReactions, FriendRoom, FriendRooms, type FriendReaction, type FriendRoomSummary, type SourceAgent } from "./FriendsGroups";
 import { FriendReplyButton, FriendReplyPreview, FriendReplyQuote, jumpToFriendMessage, type FriendReplyTarget } from "./FriendReply";
 import { Avatar, friendPersonPortrait } from "./ContactAvatar";
+import { FriendMediaCards, FriendMediaDraftList, FriendMediaPicker, friendMediaParts, useFriendMediaDraft } from "./FriendMedia";
 import { ChatComposer } from "./ChatComposer";
 import { ChatSendButton } from "./ChatMessage";
 import { ComposerEmojiButton, submitComposerOnEnter } from "./ComposerEmojiButton";
@@ -81,6 +82,7 @@ export type FriendsState = {
   messageReactions?: boolean;
   messageReplies?: boolean;
   messageReceiptVersion?: number;
+  friendMediaVersion?: number;
   readPositions?: boolean;
   conversationReads?: ConversationRead[];
   conversationReadHeads?: ConversationReadHead[];
@@ -228,10 +230,10 @@ type FriendChatMedia = {
 
 type WorkspaceFriendChat = { toolbar: ReactNode; onBack: () => void; covered: boolean };
 
-function FriendChat({ profile, friend, friendshipAt, workspace, social, revision, refreshCount, accountRefreshes, messageReactions, messageReplies, messageReceiptVersion, readPositions, onBack, handoff, media, contact, onConversationReady }: {
+function FriendChat({ profile, friend, friendshipAt, workspace, social, revision, refreshCount, accountRefreshes, messageReactions, messageReplies, messageReceiptVersion, friendMediaVersion, readPositions, onBack, handoff, media, contact, onConversationReady }: {
   profile: Person; friend: Person; friendshipAt?: string; workspace?: WorkspaceFriendChat;
   social: boolean; revision?: number; refreshCount: number;
-  accountRefreshes?: boolean; messageReactions?: boolean; messageReplies?: boolean; messageReceiptVersion?: number; readPositions?: boolean; onBack: () => void; handoff?: FriendChatDraft;
+  accountRefreshes?: boolean; messageReactions?: boolean; messageReplies?: boolean; messageReceiptVersion?: number; friendMediaVersion?: number; readPositions?: boolean; onBack: () => void; handoff?: FriendChatDraft;
   media?: FriendChatMedia;
   onConversationReady?: (key: string) => void;
   contact?: { hidden: boolean; open: () => void; buttonRef: RefObject<HTMLButtonElement | null> };
@@ -244,6 +246,10 @@ function FriendChat({ profile, friend, friendshipAt, workspace, social, revision
   const [accessVerified, setAccessVerified] = useState(false);
   const [imageError, setImageError] = useState("");
   const [preparingImage, setPreparingImage] = useState(false);
+  const fileTarget = { code: friend.code };
+  const fileDraft = useFriendMediaDraft(profile.code, fileTarget);
+  const [stagingFiles, setStagingFiles] = useState(false);
+  const canAttachFiles = friendMediaVersion === 1 && Boolean(media) && !handoff;
   const actorCode = social || handoff || messageReplies ? profile.code : undefined;
   const tooLong = draft.trim().length > (image ? 3990 : 4000);
   const replyUnavailable = Boolean(replyTarget && !messageReplies);
@@ -334,7 +340,7 @@ function FriendChat({ profile, friend, friendshipAt, workspace, social, revision
   }, [contact?.hidden, last?.id, outgoing.at(-1)?.clientId]);
 
   const selectImage = async (file: File) => {
-    if (preparingImage || busy || !canSendImage || !media?.isCurrent()) return;
+    if (preparingImage || busy || fileDraft.files.length || !canSendImage || !media?.isCurrent()) return;
     setPreparingImage(true);
     setImageError("");
     try {
@@ -347,8 +353,9 @@ function FriendChat({ profile, friend, friendshipAt, workspace, social, revision
 
   const transmit = async (submission: ChatSend) => {
     if (!accessVerified || sending.current || pending.current[0]?.clientId !== submission.clientId || !active.current || (handoff && !handoff.canSend())) return;
-    const { clientId, text, replyTo, image } = submission;
-    if (replyTo && !messageReplies || image && (!canSendImage || !media?.isCurrent() || submission.relationshipVersion !== media.relationshipVersion)) {
+    const { clientId, text, replyTo, image, media: files } = submission;
+    if (files?.length && (!canAttachFiles || !media?.isCurrent() || submission.relationshipVersion !== media.relationshipVersion) ||
+        replyTo && !messageReplies || image && (!canSendImage || !media?.isCurrent() || submission.relationshipVersion !== media.relationshipVersion)) {
       setError("当前无法发送这条消息，请检查联系人权限。");
       return;
     }
@@ -370,7 +377,7 @@ function FriendChat({ profile, friend, friendshipAt, workspace, social, revision
         if (controller.signal.aborted || !media?.isCurrent()) return;
       } else {
         result = await act<typeof result>("send", {
-          ...target, ...friendTextPayload(text, messageReceiptVersion), ...(actorCode && { actorCode }),
+          ...target, ...friendTextPayload(text, messageReceiptVersion, files), ...(files?.length ? { actorCode: profile.code } : actorCode && { actorCode }),
           ...((handoff || desktopBridge()) && { expectedProfileCode: profile.code }),
         });
       }
@@ -395,10 +402,10 @@ function FriendChat({ profile, friend, friendshipAt, workspace, social, revision
     }
   };
 
-  const send = (event: FormEvent) => {
+  const send = async (event: FormEvent) => {
     event.preventDefault();
     const text = draft.trim();
-    if ((!text && !image) || tooLong || (handoff && pending.current.length > 0) || preparingImage || replyUnavailable || imageUnavailable) return;
+    if (stagingFiles || (!text && !image && !fileDraft.files.length) || tooLong || (handoff && pending.current.length > 0) || preparingImage || replyUnavailable || imageUnavailable) return;
     if (handoff && !handoff.canSend()) {
       setError("好友关系或账号已变化，请重新选择。");
       return;
@@ -409,16 +416,29 @@ function FriendChat({ profile, friend, friendshipAt, workspace, social, revision
       setError("请先核查这份草稿的发送回执。");
       return;
     }
-    const submission = { text, image, clientId: handoffId ?? key(), replyTo: messageReplies ? replyTarget?.id : undefined,
-      createdAt: new Date().toISOString(), ...(image && { relationshipVersion: media?.relationshipVersion }) };
+    const delivery = draftSync.captureDelivery();
+    const expectedVersion = media?.relationshipVersion;
+    let staged: Awaited<ReturnType<typeof fileDraft.stage>> | undefined;
+    if (fileDraft.files.length) {
+      if (!canAttachFiles || image || !media?.isCurrent()) return;
+      setStagingFiles(true);
+      try {
+        staged = await fileDraft.stage();
+        if (!active.current || !media.isCurrent()) return;
+      } catch { return; }
+      finally { if (active.current) setStagingFiles(false); }
+    }
+    const submission = { text, image, media: staged, clientId: handoffId ?? key(), replyTo: messageReplies ? replyTarget?.id : undefined,
+      createdAt: new Date().toISOString(), ...((image || staged?.length) && { relationshipVersion: expectedVersion }) };
     if (!outbox.enqueue(submission)) {
       setError("无法在此设备保存待发消息，草稿已保留。");
       return;
     }
     follow.current = true;
-    draftSync.clearSent(draftSync.captureDelivery());
+    draftSync.clearSent(delivery);
     setReplyTarget(null);
     setImage(undefined);
+    fileDraft.clear();
   };
   useEffect(() => {
     if (accessVerified && head && !head.attempted && !busy && pendingChatRow(messages, head, profile.code, requiresReceipt)) void transmit(head);
@@ -467,6 +487,8 @@ function FriendChat({ profile, friend, friendshipAt, workspace, social, revision
           <span data-friend-message-body>{message.image ? friendMessageDisplay(message, Boolean(media)) : <ChatWebLink text={friendMessageDisplay(message)}><GroupInvitationMessage text={message.text} ownMessage={message.from === profile.code} /></ChatWebLink>}</span>
           {message.image && media && <FriendMessageImage key={media.relationshipVersion} image={message.image} messageId={message.id} actorCode={profile.code}
             code={friend.code} isCurrent={media.isCurrent} verifyAccess={media.verifyAccess} />}
+          {friendMediaParts(message).length > 0 && <FriendMediaCards files={friendMediaParts(message)}
+            actorCode={profile.code} messageId={message.id} target={fileTarget} />}
           <time dateTime={message.createdAt}>{timestamp(message.createdAt)}</time>
           <div className="friends-message-tools">
             {messageReplies && <FriendReplyButton disabled={busy || lockedDraft} onReply={() => {
@@ -506,7 +528,9 @@ function FriendChat({ profile, friend, friendshipAt, workspace, social, revision
     {imageUnavailable && media && <p role="status" className="friends-muted">当前服务暂停了图片发送。可保留图片，或移除图片后发送文字。</p>}
     <AccountDraftConflict draft={draftSync} />
     <form className={workspace ? "im-composer-area" : undefined} ref={composerForm} onSubmit={send}>
+      <FriendMediaDraftList draft={fileDraft} disabled={stagingFiles} />
       <ChatComposer tools={<>
+        {canAttachFiles && <FriendMediaPicker draft={fileDraft} disabled={stagingFiles || Boolean(image)} />}
         {canSendImage && <label className="im-icon im-file-button" title="选择好友图片">
           <ImagePlus size={18} aria-hidden="true" />
           <input type="file" aria-label="选择好友图片" accept="image/jpeg,image/png" data-testid="friends-image-input" disabled={busy || preparingImage}
@@ -516,9 +540,9 @@ function FriendChat({ profile, friend, friendshipAt, workspace, social, revision
               if (file) void selectImage(file);
             }} />
         </label>}
-        <ComposerEmojiButton input={composerInput} onChange={setDraft} disabled={lockedDraft} />
-      </>} send={<ChatSendButton testId="friends-send" sending={busy}
-        disabled={Boolean(handoff && head) || preparingImage || tooLong || replyUnavailable || imageUnavailable || (!image && !draft.trim())} />}>
+        <ComposerEmojiButton input={composerInput} onChange={setDraft} disabled={stagingFiles || lockedDraft} />
+      </>} send={<ChatSendButton testId="friends-send" sending={busy || stagingFiles}
+        disabled={stagingFiles || Boolean(handoff && head) || preparingImage || tooLong || replyUnavailable || imageUnavailable || (!image && !draft.trim() && !fileDraft.files.length)} />}>
         <textarea ref={composerInput} aria-label="给好友的消息" onKeyDown={submitComposerOnEnter} data-testid="friends-message-input"
           placeholder="发送消息…" rows={1} maxLength={4000} value={lockedDraft && head ? "" : draft} onChange={event => setDraft(event.target.value)} readOnly={lockedDraft} />
       </ChatComposer>
@@ -1248,7 +1272,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
       friend={{ ...selectedFriend, name: contactName(selectedFriend) }} friendshipAt={imageRelationship?.updatedAt}
       workspace={workspaceChat} social={socialEnabled}
       revision={state.revision} refreshCount={refreshCount} accountRefreshes={watchInWorkspace}
-      messageReactions={state.messageReactions} messageReplies={state.messageReplies} messageReceiptVersion={state.messageReceiptVersion} readPositions={state.readPositions} onConversationReady={onConversationReady}
+      messageReactions={state.messageReactions} messageReplies={state.messageReplies} messageReceiptVersion={state.messageReceiptVersion} friendMediaVersion={state.friendMediaVersion} readPositions={state.readPositions} onConversationReady={onConversationReady}
       contact={{ hidden: profileOverChat, buttonRef: chatContactButton, open: () => {
         setViewedProfile(selectedFriend);
         setProfileFromChat(true);
@@ -1324,7 +1348,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
       <FriendRoom key={JSON.stringify([accountKey(state), room.groupId, room.agentId])} groupId={room.groupId} requestedAgent={room.agentId}
         revision={state.revision} refreshCount={refreshCount} profile={state.profile} browser={browser} sourceAgents={sourceAgents}
         listed={state.rooms?.some(candidate => candidate.id === room.groupId && candidate.membership === "joined")}
-        messageReactions={state.messageReactions} messageReplies={state.messageReplies} messageReceiptVersion={state.messageReceiptVersion} readPositions={state.readPositions} requestActors={state.requestActors}
+        messageReactions={state.messageReactions} messageReplies={state.messageReplies} messageReceiptVersion={state.messageReceiptVersion} friendMediaVersion={state.friendMediaVersion} readPositions={state.readPositions} requestActors={state.requestActors}
         origin={state.origin || (browser ? location.origin : undefined)} shareAgentId={shareAgentId}
         onConversationReady={onConversationReady}
         onSwitchAccount={state.auth?.signedIn && room.agentId ? () => void signOut() : undefined}

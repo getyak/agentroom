@@ -431,6 +431,7 @@ struct RoomMessage: Identifiable, Codable, Hashable, Sendable {
     var ownedAgentReplyID: String? = nil
     var sharedRequestWithdrawn = false
     var friendWebLink: URL? = nil
+    var friendMedia: [RoomFriendMediaFile]? = nil
 
     var timelineID: String { outgoingClientID.map { "outgoing/" + $0.lowercased() } ?? id }
 
@@ -967,6 +968,7 @@ struct FriendState: Decodable, Sendable {
     let managedMatrix: Bool?
     let messageReplies: Bool?
     let messageReceiptVersion: Int?
+    let friendMediaVersion: Int?
     let messageReactions: Bool?
     let outgoingMessageReceipts: Bool?
     let agentExcerptDrafts: Bool?
@@ -1079,25 +1081,69 @@ struct FriendMessageHistoryPage<Message: Decodable & Sendable>: Decodable, Senda
     let historyCursor: String?
 }
 
+struct RoomFriendMediaFile: Codable, Hashable, Sendable, Identifiable {
+    static let chunkBytes = 48 * 1024
+    static let maximumBytes = 16 * 1024 * 1024
+    let type: String
+    let id: String
+    let name: String
+    let mime: String
+    let bytes: Int
+    let sha256: String
+
+    var isSupported: Bool {
+        ["file", "image", "audio", "video"].contains(type) && UUID(uuidString: id) != nil &&
+            !name.isEmpty && name.utf16.count <= 180 && name != "." && name != ".." &&
+            !name.contains("/") && !name.contains("\\") &&
+            !name.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) &&
+            (1...Self.maximumBytes).contains(bytes) && sha256.wholeMatch(of: /[0-9a-f]{64}/) != nil
+    }
+
+    var icon: String {
+        switch type {
+        case "image": "photo"
+        case "video": "film"
+        case "audio": "waveform"
+        default: "doc"
+        }
+    }
+}
+
 struct RoomFriendMessageContent: Decodable, Sendable {
     private struct Part: Decodable {
-        let type: String
+        let type: String?
         let url: String?
+        let file: RoomFriendMediaFile?
+
+        private enum CodingKeys: String, CodingKey { case type, url }
+
+        init(from decoder: Decoder) throws {
+            let values = try? decoder.container(keyedBy: CodingKeys.self)
+            type = try? values?.decode(String.self, forKey: .type)
+            url = try? values?.decode(String.self, forKey: .url)
+            file = try? RoomFriendMediaFile(from: decoder)
+        }
     }
     let link: URL?
+    let files: [RoomFriendMediaFile]?
 
     init(from decoder: Decoder) throws {
         struct Envelope: Decodable {
             let version: Int
             let parts: [Part]
         }
-        guard let envelope = try? decoder.singleValueContainer().decode(Envelope.self),
-              envelope.version == 1, envelope.parts.count == 1, envelope.parts[0].type == "link",
-              let url = envelope.parts[0].url else {
+        guard let envelope = try? decoder.singleValueContainer().decode(Envelope.self), envelope.version == 1 else {
             link = nil
+            files = nil
             return
         }
-        link = Self.webURL(url)
+        if envelope.parts.count == 1, let part = envelope.parts.first, part.type == "link", let url = part.url {
+            link = Self.webURL(url)
+        } else {
+            link = nil
+        }
+        let supported = envelope.parts.compactMap(\.file).filter(\.isSupported)
+        files = supported.isEmpty ? nil : supported
     }
 
     private static func webURL(_ value: String) -> URL? {

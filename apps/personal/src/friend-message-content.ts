@@ -1,6 +1,7 @@
 import { matchesFriendReceipt, type FriendSendReceipt } from "./chat-outbox";
 import { chatWebLink } from "./chat-web-link";
 export type { FriendSendReceipt } from "./chat-outbox";
+import type { FriendMediaRef } from "./friend-media";
 
 export type FriendMessageContent = {
   version: 1;
@@ -28,8 +29,10 @@ export function confirmedFriendMessage<T extends FriendMessageBody>(
   return { ...message, outgoingClientId: clientId, ...(receipt && { receipt }) };
 }
 
-export function friendTextPayload(text: string, receiptVersion: number | undefined) {
-  return receiptVersion === 1 ? { content: { version: 1, parts: [{ type: "text", text }] } } : { text };
+export function friendTextPayload(text: string, receiptVersion: number | undefined, media?: FriendMediaRef[]) {
+  return receiptVersion === 1 ? { content: { version: 1,
+    parts: [...(text ? [{ type: "text", text }] : []), ...(media ?? []).map(file => ({ type: "media", id: file.id }))],
+  } } : { text };
 }
 
 export function friendMessageDisplay(message: FriendMessageBody, hasImage = false) {

@@ -9,6 +9,7 @@ export function FriendPendingMessage({ send, sending, reply, jump, retry, discar
   return <div className="friends-message mine" data-testid="friends-pending-message">
     {send.replyTo && <FriendReplyQuote target={reply} onJump={jump} />}
     {send.text && <span>{send.text}</span>}
+    {send.media?.map(file => <small key={file.id}>{file.name}</small>)}
     {send.image && <img data-testid="friends-pending-image" className="friends-image-preview" src={friendImagePreviewSource(send.image)} alt="待发送图片" />}
     <small role="status">{sending ? "发送中…" : send.attempted ? "发送尚未确认" : "等待发送"}</small>
     {!sending && <div className="friends-actions">
