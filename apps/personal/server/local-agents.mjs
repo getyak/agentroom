@@ -86,15 +86,43 @@ function options(deps) {
     cacheTtlMs: limit(deps.cacheTtlMs, 15_000, 60_000) };
 }
 
+const WINDOWS_PATHEXT = '.COM;.EXE;.BAT;.CMD';
+// Node refuses to start .cmd/.bat without a shell (EINVAL), so the controlled executor can only
+// start these extensions on Windows. Windows PATH search also never prefers an extensionless file.
+const WINDOWS_EXECUTABLE_EXTENSIONS = new Set(['.exe', '.com']);
+const platformOf = (deps) => deps.platform || process.platform;
+// Only Windows quotes PATH entries; POSIX entries keep their previous exact handling.
+const pathEntry = (value, windows) => {
+  const text = String(value);
+  const entry = windows ? text.trim().replace(/^"(.*)"$/, '$1') : text;
+  return entry && isAbsolute(entry) ? entry : null;
+};
+const windowsExtensions = (deps) => {
+  if (platformOf(deps) !== 'win32') return [];
+  const declared = String(deps.env.PATHEXT || WINDOWS_PATHEXT).split(';')
+    .map((value) => value.trim().toLowerCase()).filter((value) => /^\.[a-z0-9]+$/.test(value));
+  return [...new Set(declared.filter((value) => WINDOWS_EXECUTABLE_EXTENSIONS.has(value)))];
+};
+const windowsDirectories = (deps) => platformOf(deps) !== 'win32' ? [] :
+  [deps.env.APPDATA && join(deps.env.APPDATA, 'npm'), deps.env.LOCALAPPDATA && join(deps.env.LOCALAPPDATA, 'pnpm'), deps.env.NPM_CONFIG_PREFIX]
+    .filter((value) => typeof value === 'string' && isAbsolute(value));
+
 async function executableFor(agent, deps) {
   // An explicit server command override is authoritative, including a missing
   // test command: never fall back to the user's working CLI in that case.
+  // It is also exact: no extension expansion is applied to an explicit path.
   const command = Object.hasOwn(deps.commands || {}, agent.id) ? deps.commands[agent.id] : agent.id;
   if (typeof command !== 'string' || !command || command.includes('\0')) return null;
-  const directories = [...new Set([...(deps.env.PATH || '').split(delimiter).filter(isAbsolute),
+  const windows = platformOf(deps) === 'win32';
+  const explicit = command.includes('/') || command.includes('\\');
+  const directories = [...new Set([...(deps.env.PATH || '').split(delimiter).map((value) => pathEntry(value, windows)).filter(Boolean),
+    ...windowsDirectories(deps),
     join(deps.home, '.local/bin'), join(deps.home, 'bin'), join(deps.home, 'Library/pnpm'),
     '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin'])];
-  const candidates = command.includes('/') || command.includes('\\') ? [resolve(command)] : directories.map((directory) => join(directory, command));
+  const extensions = windowsExtensions(deps);
+  const candidates = explicit ? [resolve(command)]
+    : windows ? directories.flatMap((directory) => extensions.map((extension) => join(directory, command + extension)))
+      : directories.map((directory) => join(directory, command));
   for (const path of candidates) {
     try { await access(path, constants.X_OK); if ((await stat(path)).isFile()) return path; }
     catch { /* A missing/inaccessible candidate cannot supply an executable. */ }

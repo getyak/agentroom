@@ -589,3 +589,59 @@ test('Claude project execution retains user settings and excludes repository set
   assert.ok(call.args.includes('--strict-mcp-config'));
   assert.ok(call.args.includes('{"disableAllHooks":true}'));
 });
+
+// Windows resolves a bare command name through PATHEXT and its PATH entries may be quoted, but
+// Node cannot start a .cmd/.bat without a shell and Windows never prefers an extensionless file.
+// The platform is injected so every branch runs on every host.
+const SHIM_SCRIPT = '#!' + process.execPath + '\n' + FAKE;
+async function shimFixture(t, platform, files, { quoted = false, override } = {}) {
+  const directory = await mkdtemp(join(tmpdir(), 'agentstudio-local-agent-shim-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const bin = join(directory, 'tools');
+  await mkdir(bin);
+  for (const name of files) await writeFile(join(bin, name), SHIM_SCRIPT, { mode: 0o700 });
+  const env = { PATH: quoted ? '"' + bin + '"' : bin, PATHEXT: '.COM;.EXE;.BAT;.CMD',
+    LOCAL_AGENT_FIXTURE: JSON.stringify({ version: '0.163.0' }) };
+  const calls = [];
+  const deps = { home: directory, platform, env, ...(override ? { commands: { codex: join(bin, override) } } : {}),
+    spawn(command, args, options) {
+      calls.push(command);
+      return spawn(process.execPath, [command, ...args], { ...options, env: { ...options.env, LOCAL_AGENT_FIXTURE: env.LOCAL_AGENT_FIXTURE } });
+    } };
+  return { bin, calls, deps, detected: () => discoverLocalAgents({ force: true, deps }) };
+}
+const codexOf = (detected) => detected.agents.find(agent => agent.id === 'codex');
+
+test('Windows discovery selects the PATHEXT executable over an extensionless shim', async t => {
+  const f = await shimFixture(t, 'win32', ['codex', 'codex.exe', 'codex.ps1'], { quoted: true });
+  const codex = codexOf(await f.detected());
+  assert.equal(codex.installed, true);
+  assert.equal(codex.version, '0.163.0');
+  assert.ok(f.calls.length > 0);
+  assert.ok(f.calls.every(command => command === join(f.bin, 'codex.exe')), f.calls.join(', '));
+});
+
+test('Windows discovery ignores command shims the controlled executor cannot start', async t => {
+  const f = await shimFixture(t, 'win32', ['codex', 'codex.cmd', 'codex.ps1']);
+  assert.equal(codexOf(await f.detected()).installed, false);
+  assert.equal(f.calls.length, 0);
+});
+
+test('POSIX discovery keeps exact command names and ignores PATHEXT shims', async t => {
+  const f = await shimFixture(t, 'linux', ['codex.cmd']);
+  assert.equal(codexOf(await f.detected()).installed, false);
+});
+
+test('POSIX discovery still rejects a quoted PATH entry', async t => {
+  const f = await shimFixture(t, 'linux', ['codex'], { quoted: true });
+  assert.equal(codexOf(await f.detected()).installed, false);
+  assert.equal(f.calls.length, 0);
+});
+
+test('An explicit command override stays exact and is not expanded', async t => {
+  const f = await shimFixture(t, 'win32', ['codex', 'codex.exe'], { override: 'codex' });
+  const codex = codexOf(await f.detected());
+  assert.equal(codex.installed, true);
+  assert.ok(f.calls.length > 0);
+  assert.ok(f.calls.every(command => command === join(f.bin, 'codex')), f.calls.join(', '));
+});
