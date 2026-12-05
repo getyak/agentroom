@@ -18,9 +18,7 @@ struct RoomRootView: View {
     var body: some View {
         Group {
             if store.isRestoringAccount {
-                ProgressView("Restoring your session…")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(RoomTheme.page.ignoresSafeArea())
+                RoomRestoringView()
             } else if store.session == nil {
                 RoomLoginView(store: store)
                     .id(store.serviceAddress)
@@ -478,7 +476,7 @@ private struct RoomHeaderActions: ToolbarContent {
                 if let openAgentLink {
                     Button("Open an Agent link", systemImage: "link.badge.plus", action: openAgentLink)
                 }
-                Button("Account", systemImage: "person.crop.circle", action: account)
+                Button("Settings", systemImage: "gearshape", action: account)
                     .accessibilityIdentifier("room-account")
             }
             .accessibilityIdentifier("room-tab-more")
@@ -537,7 +535,8 @@ private struct RoomChatList: View {
         store.chats.filter { chat in
             showsArchived == (store.organization(of: chat)?.archived == true) &&
                 filter.includes(chat) && (search.isEmpty ||
-                chat.title.localizedStandardContains(search) || chat.summary.localizedStandardContains(search))
+                chat.title.localizedStandardContains(search) || chat.summary.localizedStandardContains(search) ||
+                store.directoryWorkspace(for: chat)?.localizedStandardContains(search) == true)
         }.sorted { first, second in
             let firstTime = first.time ?? .distantPast
             let secondTime = second.time ?? .distantPast
@@ -555,7 +554,9 @@ private struct RoomChatList: View {
             }
             : []
         let pinnedIDs = Set(pinned.map(\.id))
-        VStack(spacing: 0) {
+        List {
+            RoomDirectoryHeading(title: showsArchived ? "Archived chats" : "Chats")
+                .roomDirectoryHeadingRow()
             if !pinned.isEmpty {
                 RoomPinnedStrip {
                     ForEach(pinned) { chat in
@@ -572,8 +573,9 @@ private struct RoomChatList: View {
                     }
                 }
                 .accessibilityIdentifier("room-chat-pinned")
+                .roomPinnedListRow()
             }
-            List {
+            Group {
                 if chats.isEmpty {
                     empty
                         .listRowSeparator(.hidden)
@@ -598,11 +600,9 @@ private struct RoomChatList: View {
                     .accessibilityIdentifier("room-shared-chats-more")
                 }
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
         }
-        .background(RoomTheme.page.ignoresSafeArea())
-        .navigationTitle(LocalizedStringKey(showsArchived ? "Archived chats" : ""))
+        .roomList()
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $search, placement: .toolbar, prompt: "Search chats")
         .searchToolbarBehavior(.minimize)
@@ -750,6 +750,7 @@ private struct RoomChatRow: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
+        let workspace = store.directoryWorkspace(for: chat)
         let preview = chat.listPreview
         let accessibilitySize = dynamicTypeSize.isAccessibilitySize
         let layout = accessibilitySize
@@ -766,12 +767,17 @@ private struct RoomChatRow: View {
                         .font(.body.weight(chat.isUnread ? .bold : .semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(accessibilitySize ? nil : 1)
+                    if let workspace, !workspace.isEmpty, workspace != preview {
+                        Text(workspace)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(RoomTheme.accent)
+                            .lineLimit(accessibilitySize ? 2 : 1)
+                    }
                     if !preview.isEmpty {
                         Text(preview)
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
+                            .lineLimit(accessibilitySize ? 2 : 1)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -787,7 +793,9 @@ private struct RoomChatRow: View {
     private var metadata: some View {
         VStack(alignment: dynamicTypeSize.isAccessibilitySize ? .leading : .trailing, spacing: 3) {
             if let time = chat.time {
-                Text(time.formatted(.relative(presentation: .named, unitsStyle: .abbreviated)))
+                Text(Calendar.current.isDateInToday(time)
+                    ? time.formatted(date: .omitted, time: .shortened)
+                    : time.formatted(date: .abbreviated, time: .omitted))
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
@@ -833,7 +841,7 @@ private struct RoomAgentList: View {
     private var statuses: [String] {
         let available = store.agents.map(\.status).filter { !$0.isEmpty }
         return Set(available + [filter.status].compactMap { $0 }).sorted {
-            statusTitle($0).localizedStandardCompare(statusTitle($1)) == .orderedAscending
+            RoomAgent.directoryStatusTitle($0).localizedStandardCompare(RoomAgent.directoryStatusTitle($1)) == .orderedAscending
         }
     }
 
@@ -851,7 +859,9 @@ private struct RoomAgentList: View {
         let listed = results.filter { !pinnedIDs.contains($0.id) }
         let mine = listed.filter { !$0.isShared }
         let shared = listed.filter(\.isShared)
-        VStack(spacing: 0) {
+        List {
+            RoomDirectoryHeading(title: "Agents")
+                .roomDirectoryHeadingRow()
             if !pinned.isEmpty {
                 RoomPinnedStrip {
                     ForEach(pinned) { agent in
@@ -868,8 +878,9 @@ private struct RoomAgentList: View {
                     }
                 }
                 .accessibilityIdentifier("room-agent-pinned")
+                .roomPinnedListRow()
             }
-            List {
+            Group {
                 if results.isEmpty {
                     if store.busy && store.agents.isEmpty {
                         RoomLoadingView(title: "Loading Agents")
@@ -898,22 +909,20 @@ private struct RoomAgentList: View {
                     }
                 } else {
                     if !mine.isEmpty {
-                        if shared.isEmpty { agentRows(mine, matching: query) }
+                        if shared.isEmpty { agentRows(mine) }
                         else {
-                            Section("My agents") { agentRows(mine, matching: query) }
+                            Section("My agents") { agentRows(mine) }
                                 .listSectionSeparator(.hidden)
                         }
                     }
                     if !shared.isEmpty {
-                        Section("Shared with me") { agentRows(shared, matching: query) }
+                        Section("Shared with me") { agentRows(shared) }
                             .listSectionSeparator(.hidden)
                     }
                 }
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
         }
-        .background(RoomTheme.page.ignoresSafeArea())
+        .roomList()
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $search, placement: .toolbar, prompt: "Search Agents")
         .searchToolbarBehavior(.minimize)
@@ -959,7 +968,7 @@ private struct RoomAgentList: View {
                 Picker("Status", selection: $filter.status) {
                     Text("Any status").tag(nil as String?)
                     ForEach(statuses, id: \.self) { status in
-                        Text(statusTitle(status)).tag(Optional(status))
+                        Text(RoomAgent.directoryStatusTitle(status)).tag(Optional(status))
                             .accessibilityIdentifier("room-agent-status-\(status)")
                     }
                 }
@@ -988,42 +997,44 @@ private struct RoomAgentList: View {
         case .archived: String(localized: "Archived Agents")
         case .removed: String(localized: "Removed Agents")
         }
-        return [scope, filter.status.map(statusTitle)].compactMap { $0 }.formatted(.list(type: .and))
+        return [scope, filter.status.map(RoomAgent.directoryStatusTitle)].compactMap { $0 }.formatted(.list(type: .and))
     }
 
-    private func statusTitle(_ status: String) -> String {
-        switch status {
-        case "ready": String(localized: "Ready")
-        case "unavailable": String(localized: "Unavailable")
-        case "unknown": String(localized: "Unknown")
-        case "online": String(localized: "Online")
-        case "offline": String(localized: "Offline")
-        case "login_required": String(localized: "Sign-in required")
-        case "not_installed": String(localized: "Not installed")
-        case "unsupported": String(localized: "Unsupported")
-        case "configuration_required": String(localized: "Setup required")
-        case "disconnected": String(localized: "Disconnected")
-        case "pairing required": String(localized: "Pairing required")
-        case "setup required on Mac": String(localized: "Mac setup needed")
-        case "shared": String(localized: "Shared")
-        case "allowed": String(localized: "Access granted")
-        case "pending": String(localized: "Pending")
-        case "denied": String(localized: "Access denied")
-        case "expired": String(localized: "Access expired")
-        default: status
-        }
-    }
-
-    private func agentRows(_ agents: [RoomAgent], matching query: String) -> some View {
+    private func agentRows(_ agents: [RoomAgent]) -> some View {
         ForEach(agents) { agent in
             let presence = RoomDirectoryPresence(rawValue: agent.status)
             NavigationLink {
                 RoomAgentDetailView(store: store, agent: agent, openChat: openChat)
             } label: {
-                RoomDirectoryRow(name: agent.name, detail: agent.directoryDetail(matching: query),
-                                 status: presence == nil ? statusTitle(agent.status) : "",
-                                 pinned: organization(agent).pinned, presence: presence) {
+                RoomDirectoryRowLayout(presence: presence) {
                     avatar(agent, size: RoomDirectoryMetrics.portraitSize)
+                } details: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            Text(agent.name).font(.headline).foregroundStyle(.primary)
+                            if organization(agent).pinned {
+                                Image(systemName: "pin.fill")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .accessibilityLabel("Pinned")
+                            }
+                        }
+                        if !agent.summary.isEmpty, agent.summary != agent.source {
+                            Text(agent.summary).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                        }
+                        if !agent.source.isEmpty {
+                            Text(agent.source)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                        }
+                        if presence == nil, !agent.status.isEmpty {
+                            Text(RoomAgent.directoryStatusTitle(agent.status))
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(RoomTheme.accent)
+                                .lineLimit(2)
+                        }
+                    }
                 }
             }
             .roomDirectoryListRow()
@@ -1443,7 +1454,9 @@ private struct RoomFriendsList: View {
         let setupOwner = store.matrixOwner.flatMap { owner in
             matrix.owner == owner && matrix.account == nil && !matrix.isBusy ? owner : nil
         }
-        VStack(spacing: 0) {
+        List {
+            RoomDirectoryHeading(title: "Friends")
+                .roomDirectoryHeadingRow()
             if !pins.isEmpty || !encryptedPins.isEmpty {
                 RoomPinnedStrip {
                     ForEach(pins) { contact in
@@ -1472,8 +1485,9 @@ private struct RoomFriendsList: View {
                     }
                 }
                 .accessibilityIdentifier("room-contact-pinned")
+                .roomPinnedListRow()
             }
-            List {
+            Group {
                 if visible.isEmpty && encryptedContacts.isEmpty && !(filter.scope == .encrypted && setupOwner != nil) {
                     if allContacts.isEmpty && (store.busy || store.receivedAgentInvitationLoad != nil) && filter.scope != .encrypted {
                         RoomLoadingView(title: "Loading friends")
@@ -1549,10 +1563,8 @@ private struct RoomFriendsList: View {
                 }
                 RoomReceivedAgentListControls(store: store, separatorVisibility: .hidden)
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
         }
-        .background(RoomTheme.page.ignoresSafeArea())
+        .roomList()
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $search, placement: .toolbar, prompt: "Search contacts or Agents")
         .searchToolbarBehavior(.minimize)
@@ -1686,13 +1698,16 @@ private struct RoomFriendsList: View {
                 Button { openContact(route) } label: {
                     Image(systemName: "info.circle")
                         .font(.body)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(RoomTheme.accent)
+                        .frame(width: 32, height: 32)
+                        .background(RoomTheme.secondarySurface, in: .circle)
                         .frame(width: 44, height: 44)
                         .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Contact details for \(contact.displayName)")
                 .accessibilityIdentifier("room-agent-owner-\(contact.id)")
+                .padding(.trailing, 4)
             }
         }
     }
@@ -2039,12 +2054,11 @@ struct RoomPrimaryButton: View {
 
     var body: some View {
         Button(action: action) {
-            Group {
+            HStack(spacing: 7) {
                 if let systemImage {
-                    Label(title, systemImage: systemImage)
-                } else {
-                    Text(title)
+                    Image(systemName: systemImage).accessibilityHidden(true)
                 }
+                Text(title)
             }
             .font(.headline)
             .frame(minHeight: 34)
@@ -2055,17 +2069,19 @@ struct RoomPrimaryButton: View {
 }
 
 enum RoomTheme {
-    static let page = adaptive(light: 0xF7F5EB, dark: 0x161620)
-    static let surface = adaptive(light: 0xFFFFFF, dark: 0x212130)
-    static let secondarySurface = adaptive(light: 0xEEECF6, dark: 0x2B2B42)
-    static let avatarSurface = adaptive(light: 0xE9E7FF, dark: 0x343350)
-    static let accent = adaptive(light: 0x3B44EC, dark: 0xB9B9FF)
-    static let primaryButtonTint = adaptive(light: 0x3B44EC, dark: 0x595BC7)
-    static let actionFill = adaptive(light: 0x3B44EC, dark: 0xB9B9FF)
-    static let onAccent = adaptive(light: 0xFFFFFF, dark: 0x191935)
-    static let outgoing = adaptive(light: 0xE9E7FF, dark: 0x383868)
-    static let outgoingOutline = adaptive(light: 0xD2D0F8, dark: 0x565489)
-    static let incomingOutline = adaptive(light: 0xE3DDD1, dark: 0x424050)
+    static let page = adaptive(light: 0xF2F3F8, dark: 0x11131E)
+    static let surface = adaptive(light: 0xFFFFFF, dark: 0x1B1E2C)
+    static let secondarySurface = adaptive(light: 0xEAECF5, dark: 0x292D40)
+    static let avatarSurface = adaptive(light: 0xE8E9FF, dark: 0x343756)
+    static let accent = adaptive(light: 0x433BC4, dark: 0xB8B4FF)
+    static let primaryButtonTint = adaptive(light: 0x433BC4, dark: 0x5350B3)
+    static let actionFill = adaptive(light: 0x433BC4, dark: 0xB8B4FF)
+    static let onAccent = adaptive(light: 0xFFFFFF, dark: 0x1B1938)
+    static let outgoing = adaptive(light: 0xE2E4FF, dark: 0x32375D)
+    static let outgoingOutline = adaptive(light: 0xCFD2F0, dark: 0x4C527B)
+    static let incomingOutline = adaptive(light: 0xE1E4EE, dark: 0x34384A)
+    static let profileTint = adaptive(light: 0xDFE4FF, dark: 0x272A4F)
+    static let online = adaptive(light: 0x147858, dark: 0x73DDB6)
 
     private static func adaptive(light: UInt32, dark: UInt32) -> Color {
         Color(uiColor: UIColor { traits in
@@ -2114,5 +2130,37 @@ extension RoomChat {
     var isRoomAgent: Bool {
         if case .agent = kind { return true }
         return false
+    }
+}
+
+extension RoomStore {
+    func directoryWorkspace(for chat: RoomChat) -> String? {
+        guard let agentID = chat.agentID else { return nil }
+        return agents.first(where: { $0.id == agentID })?.source
+    }
+}
+
+extension RoomAgent {
+    static func directoryStatusTitle(_ status: String) -> String {
+        switch status {
+        case "ready": String(localized: "Ready")
+        case "unavailable": String(localized: "Unavailable")
+        case "unknown": String(localized: "Unknown")
+        case "online": String(localized: "Online")
+        case "offline": String(localized: "Offline")
+        case "login_required": String(localized: "Sign-in required")
+        case "not_installed": String(localized: "Not installed")
+        case "unsupported": String(localized: "Unsupported")
+        case "configuration_required": String(localized: "Setup required")
+        case "disconnected": String(localized: "Disconnected")
+        case "pairing required": String(localized: "Pairing required")
+        case "setup required on Mac": String(localized: "Mac setup needed")
+        case "shared": String(localized: "Shared")
+        case "allowed": String(localized: "Access granted")
+        case "pending": String(localized: "Pending")
+        case "denied": String(localized: "Access denied")
+        case "expired": String(localized: "Access expired")
+        default: status
+        }
     }
 }

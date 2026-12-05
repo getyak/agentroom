@@ -4414,18 +4414,13 @@ final class RoomStore {
         }
     }
 
-    func requestNotifications() async -> Bool {
-        guard Self.pushConfigured else {
-            errorMessage = "Notifications are unavailable in this build."
-            return false
-        }
-        do {
-            let granted = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
-            if granted { UIApplication.shared.registerForRemoteNotifications() }
-            return granted
-        } catch {
-            errorMessage = error.localizedDescription
-            return false
+    var supportsRemoteNotifications: Bool { Self.pushConfigured }
+
+    func requestNotifications() async throws {
+        let options: UNAuthorizationOptions = Self.pushConfigured ? [.alert, .sound, .badge] : [.alert, .sound]
+        let granted = try await UNUserNotificationCenter.current().requestAuthorization(options: options)
+        if granted, Self.pushConfigured, account != nil {
+            UIApplication.shared.registerForRemoteNotifications()
         }
     }
 

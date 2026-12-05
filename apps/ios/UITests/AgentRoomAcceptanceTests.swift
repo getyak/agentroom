@@ -1041,7 +1041,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         XCTAssertEqual(agentChat.value as? String, "Online")
         XCTAssertFalse((personChat.value as? String ?? "").contains("Online"))
         XCTAssertGreaterThanOrEqual(agentChat.frame.height, 56)
-        XCTAssertLessThan(agentChat.frame.height, 64)
+        XCTAssertLessThanOrEqual(agentChat.frame.height, 80)
         capture("Chats with a compact toolbar", in: app)
         tap(personChat)
         wait(identified("room-chat-detail", in: app))

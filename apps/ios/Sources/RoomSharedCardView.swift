@@ -16,29 +16,36 @@ struct RoomAgentCardIdentityView: View {
     var shareAvatarEffect: String? = nil
 
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             RoomAvatar(name: name, kind: .agent, size: size,
                        content: avatar ?? .init(profile: profile), store: store)
                 .modifier(RoomShareMotionEffect(value: shareAvatarEffect))
             Text(name)
-                .font(.title2.weight(.semibold))
+                .font(.largeTitle.weight(.bold))
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("room-agent-card-name")
             if !description.isEmpty {
-                Text(description).foregroundStyle(.secondary)
+                Text(description).font(.body).foregroundStyle(.secondary)
                     .accessibilityIdentifier("room-agent-card-description")
             }
-            if let harness = profile?.harness {
-                Text(harness == "codex" ? "Codex" : harness == "pi" ? "Pi" : harness)
-                    .font(.subheadline).foregroundStyle(.secondary)
-            }
             if let model = profile?.model {
-                Text([model.name, model.provider, model.thinking].compactMap { $0 }.joined(separator: " · "))
-                    .font(.subheadline).foregroundStyle(.secondary)
-                    .accessibilityIdentifier("room-agent-card-model")
+                Label {
+                    Text([model.name, model.provider, model.thinking].compactMap { $0 }.joined(separator: " · "))
+                } icon: {
+                    Image(systemName: "cpu")
+                }
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(RoomTheme.accent)
+                .accessibilityIdentifier("room-agent-card-model")
+            }
+            if let harness = profile?.harness, harness.caseInsensitiveCompare(name) != .orderedSame {
+                Text(harness == "codex" ? "Codex" : harness == "pi" ? "Pi" : harness)
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(.secondary)
             }
         }
-        .multilineTextAlignment(.center)
+        .multilineTextAlignment(.leading)
+        .modifier(RoomIdentitySurface())
     }
 
 }
@@ -287,8 +294,11 @@ struct RoomContactAgentsView: View {
             if let profile {
                 Section {
                     identity(profile, bio: content?.bio)
+                        .modifier(RoomIdentitySurface())
+                        .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 10, trailing: 16))
                 }
-                .listRowBackground(RoomTheme.surface)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
                 if let content, !content.agents.isEmpty {
                     Section {
                         featuredAgentCards(content.agents)
@@ -390,13 +400,13 @@ struct RoomContactAgentsView: View {
 
     private func identity(_ profile: RoomContactProfile, bio: String?) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 13) {
-                RoomAvatar(name: profile.person.name, kind: .person, size: 56, content: .init(personID: profile.person.code))
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(verbatim: profile.person.name).font(.title2.weight(.semibold))
-                    if !profile.relationship.canMessage, let relationship = profile.relationship.title {
-                        Text(relationship).font(.caption).foregroundStyle(.secondary)
-                    }
+            VStack(alignment: .leading, spacing: 9) {
+                RoomAvatar(name: profile.person.name, kind: .person, size: 72, content: .init(personID: profile.person.code))
+                Text(verbatim: profile.person.name).font(.largeTitle.weight(.bold))
+                if let relationship = profile.relationship.title {
+                    Text(relationship)
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(RoomTheme.accent)
                 }
             }
             .accessibilityElement(children: .combine)
@@ -410,7 +420,7 @@ struct RoomContactAgentsView: View {
                     .accessibilityIdentifier("room-contact-bio")
             }
             if profile.relationship.canMessage {
-                RoomPrimaryButton(title: "Message", systemImage: "bubble.left") {
+                RoomPrimaryButton(title: "Message", systemImage: "bubble.left.fill") {
                     Task {
                         if let chat = await store.openContactMessage(route) { openChat(chat) }
                     }
@@ -498,24 +508,30 @@ struct RoomContactAgentsView: View {
         Section("Private contact details") {
             if let preference {
                 if !preference.alias.isEmpty {
-                    field("Private alias", preference.alias).accessibilityIdentifier("room-contact-private-alias")
+                    field("Private alias", preference.alias)
+                        .roomDirectoryListRow()
+                        .accessibilityIdentifier("room-contact-private-alias")
                 }
                 if !preference.note.isEmpty {
-                    field("Private note", preference.note).accessibilityIdentifier("room-contact-private-note")
+                    field("Private note", preference.note)
+                        .roomDirectoryListRow()
+                        .accessibilityIdentifier("room-contact-private-note")
                 }
                 if !preference.labels.isEmpty {
                     field("Contact tags", preference.labels.joined(separator: " · "))
+                        .roomDirectoryListRow()
                 }
             }
             Button {
                 guard store.contactProfile(for: route) != nil, let preferences = store.contactPreferences else { return }
                 sheet = .edit(preferences[route.code] ?? .init(code: route.code))
             } label: {
-                Label("Edit contact", systemImage: "person.crop.circle.badge.checkmark").frame(minHeight: 44)
+                RoomDirectoryActionLabel(title: "Edit contact", symbol: "person.crop.circle.badge.checkmark")
             }
+            .roomDirectoryListRow()
             .accessibilityIdentifier("room-edit-contact")
         }
-        .listRowBackground(RoomTheme.surface)
+        .listSectionSeparator(.hidden)
     }
 
     private func field(_ title: LocalizedStringKey, _ value: String) -> some View {
@@ -523,6 +539,8 @@ struct RoomContactAgentsView: View {
             Text(title).font(.caption).foregroundStyle(.secondary)
             Text(verbatim: value).font(.subheadline)
         }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 9)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
     }
