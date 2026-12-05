@@ -3,6 +3,7 @@ import { matrixAgentCardBody, matrixContactCardBody, matrixMediaLimit, matrixRea
 import type { MatrixAgentAuthority } from "./matrix-agent-authority";
 import { identityPath, readAgentIdentityProposal, type AgentDeviceAck, type AgentDeviceIncoming, type AgentDeviceReceipt, type AgentDeviceSend } from "./matrix-agent-device";
 import type { AgentTemplateImport, FederatedAgentSelection, FederatedInvitationSelection } from "../../../personal/src/federated-agent-contract";
+import type { OfficialWelcomeRoom } from "./official-welcome";
 
 export function sameMatrixOwnAgentScope(a: MatrixOwnAgentScope, b: MatrixOwnAgentScope) {
   return a.roomId === b.roomId && a.ownerMxid === b.ownerMxid && a.peerMxid === b.peerMxid &&
@@ -51,8 +52,8 @@ export const isManagedMatrixAccountKey = (value: unknown): value is string => ty
 
 export type MatrixRuntimeCommand =
   | Exclude<MatrixCommand, MatrixAgentCommand | { action: "login" | "register" | "connect-managed" | "keys-import" | "group-agent-view" | "own-agent-ask" | "profile-agent-set" | "owner-agent-activity" }>
-  | (Extract<MatrixCommand, { action: "login" | "register" }> & { storagePassword: string })
-  | { action: "restore"; session: MatrixSessionRecord; previousCrypto?: MatrixCryptoSession }
+  | (Extract<MatrixCommand, { action: "login" | "register" }> & { storagePassword: string; welcomeRoom?: OfficialWelcomeRoom })
+  | { action: "restore"; session: MatrixSessionRecord; previousCrypto?: MatrixCryptoSession; welcomeRoom?: OfficialWelcomeRoom }
   | { action: "keys-import"; passphrase: string; encryptedKeys: string }
   | { action: "own-agent-context"; roomId: string }
   | { action: "own-agent-confirm"; scope: MatrixOwnAgentScope; transactionId: string; humanTextHash: string }
@@ -219,6 +220,10 @@ export function readMatrixCommand(value: unknown): MatrixCommand {
     case "logout":
       checkKeys();
       return { action };
+    case "welcome-join":
+      checkKeys("retry");
+      if (raw.retry !== undefined && raw.retry !== true) throw new Error("无效的迎新请求");
+      return { action, ...(raw.retry && { retry: true }) };
     case "owner-agent-activity": {
       checkKeys("conversationId", "beforeId");
       const { conversationId, beforeId } = raw;

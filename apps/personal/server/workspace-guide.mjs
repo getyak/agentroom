@@ -104,17 +104,19 @@ export class WorkspaceGuide {
       : '还没有找到可用的本机聊天助手。先连接并登录 Codex、Claude Code、Gemini CLI 或 Pi；你现在也可以查看环境和添加联系人。';
     if (!state) {
       // Save the onboarding flag so a restart does not mistake Kit for an old workspace.
-      if (!this.store.get('setting', 'workspace-onboarding')) this.store.put('setting', { id: 'workspace-onboarding', completed: false });
+      const newWorkspace = !this.store.get('setting', 'workspace-onboarding');
+      if (newWorkspace) this.store.put('setting', { id: 'workspace-onboarding', completed: false });
       const thread = this.messenger.createChat({ kind: 'direct', memberIds: [contact.id] });
       if (!thread.messages.length) {
         thread.messages.push({ id: id('msg'), role: 'assistant', contactId: contact.id,
           contactSnapshot: { id: contact.id, kind: 'agent', systemRole: 'guide', name: contact.name, color: contact.color, avatar: contact.avatar },
-          text: `嗨，我是${contact.name}。你想先找到这台电脑上的助手，还是已经有个点子想拉个群？我可以帮你把人和 AI 叫到一起。`,
+          text: `嗨，我是${contact.name}。你来得正好，我先带你认认门。想认识这台电脑上的助手，还是已经有个点子想找人一起玩？`,
           attachments: [], createdAt: now(), recipientIds: ['self', contact.id] });
         thread.summary = '认识环境，找到你的第一位伙伴';
         this.store.put('thread', thread);
       }
-      state = { id: 'workspace-guide', contactId: contact.id, threadId: thread.id, createdAt: now() };
+      state = { id: 'workspace-guide', contactId: contact.id, threadId: thread.id, createdAt: now(),
+        ...(newWorkspace && { communityWelcome: true }) };
     }
     const next = { ...state, agentId, providerName, reason, executionVerified: false };
     if (JSON.stringify(state) !== JSON.stringify(next)) this.store.put('setting', next);

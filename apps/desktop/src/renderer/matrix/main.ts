@@ -18,6 +18,8 @@ import { acknowledgedMatrixText, matrixDisplayName, matrixOwnAgentReceipt, readE
 import { readMatrixMedia } from "./media-crypto";
 import { downloadMatrixMedia, matrixMediaEvent, MatrixMediaError, sendMatrixMedia } from "./media";
 import { decryptMatrixKeyFile, encryptMatrixKeyFile } from "../../shared/matrix-key-file";
+import { enrollOfficialWelcome, MATRIX_WELCOME_ACCOUNT_DATA, welcomeContactCaption, welcomeMembershipQuery, type OfficialWelcomeRoom, type WelcomeMembership } from "../../shared/official-welcome";
+import { mergeWelcomeContacts, officialWelcomeCard } from "./welcome-contact";
 import {
   compatibilityNotice, isExactEncryptedContactEvent, matchesCompatibilityRoomState,
   matrixContactRecipientField, MATRIX_CONTACT_COMPAT_ACCOUNT_DATA, publishCompatibilityAttempt, sameContactMembership, type ContactCompatibility,
@@ -63,6 +65,8 @@ let client: MatrixClient | undefined;
 let verification: MatrixVerification | undefined;
 let account: MatrixSnapshot["account"];
 let state: MatrixSnapshot["state"] = "signed-out";
+let officialWelcomeRoom: OfficialWelcomeRoom | undefined;
+let welcomeRoomLeft = false;
 const receiptLookups = new Map<string, { id: string; retryAfter: number }>();
 const receipts = new Map<string, MatrixEvent>();
 const agentPreviews = new Map<string, { receiptId: string; requestedAt: number; loading: boolean; events: MatrixEvent[] }>();
@@ -905,7 +909,19 @@ function snapshot(roomId?: string, messages = false): MatrixSnapshot {
   }).sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
   const organized = organizeMatrixContactRooms(rooms);
   const presenceIsLive = lastPresenceSyncAt > 0 && Date.now() - lastPresenceSyncAt < presenceSyncLifetimeMs;
+  const entrance = officialWelcomeRoom && client?.getRoom(officialWelcomeRoom.roomId);
+  const joined = Boolean(entrance && isOfficialWelcomeGroup(entrance));
+  const ownJoin = joined && account && entrance?.getMember(account.mxid)?.events.member;
+  const welcome = officialWelcomeRoom && account && {
+    roomId: officialWelcomeRoom.roomId,
+    joined,
+    cardSent: Boolean(ownJoin && officialWelcomeCard(ownJoin, officialWelcomeRoom.roomId) ||
+      joined && entrance?.getLiveTimeline().getEvents().some(event => event.getSender() === account?.mxid &&
+        officialWelcomeCard(event, officialWelcomeRoom!.roomId))),
+    ...(welcomeRoomLeft && { left: true as const }),
+  };
   return { state, account, rooms: presenceIsLive && friendPresence ? friendPresence.project(organized) : organized,
+    ...(welcome && { officialWelcomeRoom: welcome }),
     ...(roomId ? { activeRoomId: roomId } : {}),
     ...(roomId && messages ? { messages: timeline(roomId) } : {}) };
 }
@@ -915,8 +931,11 @@ function timeline(roomId: string): MatrixMessage[] {
   if (!room || !roomSummary(room)?.encrypted || myMembership(room) !== KnownMembership.Join) return [];
   const creation = room.currentState.getStateEvents(EventType.RoomCreate, "");
   const standardRoom = creation && !creation.isRedacted() && creation.getOriginalContent().type === undefined;
-  return readEncryptedMatrixMessages(room.getLiveTimeline().getEvents(), sender => memberName(room, sender), account?.mxid,
+  const events = room.getLiveTimeline().getEvents();
+  const messages = readEncryptedMatrixMessages(events, sender => memberName(room, sender), account?.mxid,
     undefined, standardRoom ? roomId : undefined);
+  return isOfficialWelcomeGroup(room) ? mergeWelcomeContacts(events, messages, roomId,
+    account && room.getMember(account.mxid)?.events.member) : messages;
 }
 
 function memberName(room: Room, sender: string) {
@@ -1155,6 +1174,75 @@ function waitForJoined(active: MatrixClient, roomId: string): Promise<Room> {
   });
 }
 
+function isOfficialWelcomeGroup(room: Room) {
+  if (room.roomId !== officialWelcomeRoom?.roomId) return false;
+  const roomState = room.currentState;
+  const creation = roomState.getStateEvents(EventType.RoomCreate, "");
+  return Boolean(myMembership(room) === KnownMembership.Join &&
+    creation && !creation.isRedacted() && creation.getOriginalContent().type === undefined &&
+    roomState.getStateEvents(EventType.RoomEncryption, "")?.getContent().algorithm === "m.megolm.v1.aes-sha2" &&
+    roomState.getStateEvents(EventType.RoomHistoryVisibility, "")?.getContent().history_visibility === HistoryVisibility.Joined &&
+    roomState.getStateEvents(EventType.RoomGuestAccess, "")?.getContent().guest_access === GuestAccess.Forbidden);
+}
+
+async function joinOfficialWelcome(active: MatrixClient, signal: AbortSignal, retry?: true) {
+  const config = officialWelcomeRoom, owner = account, deviceId = active.getDeviceId();
+  if (!config || !owner || !deviceId || state !== "ready") throw new MatrixActionError("迎新群还在连接，请稍后再试");
+  const { roomId, via } = config;
+  const { mxid } = owner;
+  const attemptKey = encodeURIComponent(`${MATRIX_WELCOME_ACCOUNT_DATA}.${roomId}`);
+  const path = `/user/${encodeURIComponent(mxid)}/account_data/${attemptKey}`;
+  const assertCurrent = () => {
+    signal.throwIfAborted();
+    if (active !== client || account?.mxid !== mxid || active.getUserId() !== mxid || active.getDeviceId() !== deviceId) {
+      throw new MatrixActionError("Matrix 账号已变化，请重试");
+    }
+  };
+  const result = await enrollOfficialWelcome({
+    assertCurrent,
+    readMembership: async (): Promise<WelcomeMembership> => {
+      const status = await active.http.authedRequest<{ next_batch?: string; rooms?: Partial<Record<"join" | "leave" | "invite", object>> }>(
+        Method.Get, "/sync", welcomeMembershipQuery(roomId), undefined, { abortSignal: signal },
+      );
+      if (!status.next_batch) throw new MatrixActionError("暂时无法确认迎新群的成员状态");
+      if (status.rooms?.leave && Object.hasOwn(status.rooms.leave, roomId)) return "left";
+      if (status.rooms?.join && Object.hasOwn(status.rooms.join, roomId)) return "join";
+      if (status.rooms?.invite && Object.hasOwn(status.rooms.invite, roomId)) return "invite";
+      return "none";
+    },
+    hasAttempted: async () => {
+      try {
+        await active.http.authedRequest(Method.Get, path, undefined, undefined, { abortSignal: signal });
+        return true;
+      } catch (error) {
+        if (error instanceof MatrixError && error.errcode === "M_NOT_FOUND") return false;
+        throw error;
+      }
+    },
+    markAttempted: async () => {
+      assertCurrent();
+      await active.http.authedRequest(Method.Put, path, undefined, { version: 1 }, { abortSignal: signal });
+    },
+    join: async () => {
+      assertCurrent();
+      const accepted = await active.http.authedRequest<{ room_id?: string }>(
+        Method.Post, `/join/${encodeURIComponent(roomId)}`, { via, server_name: via },
+        { reason: welcomeContactCaption }, { abortSignal: signal },
+      );
+      if (accepted.room_id !== roomId) throw new MatrixActionError("迎新群与官方房间不一致");
+    },
+    waitForMember: async () => {
+      const room = await waitForJoined(active, roomId);
+      assertCurrent();
+      if (!isOfficialWelcomeGroup(room)) throw new MatrixActionError("迎新群的成员或加密设置不符合要求");
+    },
+  }, retry);
+  assertCurrent();
+  if (result === "retry") throw new MatrixActionError("上一次连接尚未确认，请重试");
+  welcomeRoomLeft = result === "left";
+  return { snapshot: snapshot() };
+}
+
 async function registerMatrixAccount(auth: MatrixClient, username: string, password: string) {
   const input = { username, password, initial_device_display_name: "Pile In" };
   try { return await auth.registerRequest(input); }
@@ -1209,6 +1297,7 @@ async function execute(command: MatrixRuntimeCommand, signal: AbortSignal): Prom
     return { snapshot: { state, account, rooms: [] } };
   }
   if (command.action === "restore") {
+    officialWelcomeRoom = command.welcomeRoom;
     if (!client) await restore(command.session, signal, command.previousCrypto);
     return { snapshot: snapshot() };
   }
@@ -1228,6 +1317,7 @@ async function execute(command: MatrixRuntimeCommand, signal: AbortSignal): Prom
     const session = { homeserver: command.homeserver, userId: login.user_id, deviceId: login.device_id,
       accessToken: login.access_token, storagePassword: command.storagePassword };
     if (command.username.startsWith("@") && session.userId !== command.username) throw new MatrixActionError("服务端返回了不同的 Matrix 账号");
+    officialWelcomeRoom = command.welcomeRoom;
     await restore(session, signal);
     return { snapshot: snapshot(), session };
   }
@@ -1238,6 +1328,7 @@ async function execute(command: MatrixRuntimeCommand, signal: AbortSignal): Prom
     catch { notice = "已退出本机，服务器注销尚未确认"; }
     client?.stopClient();
     client = undefined; account = undefined; verification = undefined; state = "signed-out";
+    officialWelcomeRoom = undefined; welcomeRoomLeft = false;
     friendPresence?.clear();
     friendPresence = undefined;
     presencePreferenceKey = undefined;
@@ -1252,6 +1343,8 @@ async function execute(command: MatrixRuntimeCommand, signal: AbortSignal): Prom
   }
   if (!client || !account) throw new MatrixActionError("请先登录 Matrix");
   switch (command.action) {
+    case "welcome-join":
+      return joinOfficialWelcome(client, signal, command.retry);
     case "profile-name-set": {
       const active = client;
       await active.setDisplayName(command.name);

@@ -284,7 +284,7 @@ export type Approval = Decision & {
 };
 export type Bootstrap = {
   friendsAccountReady?: boolean;
-  workspace?: { onboardingCompleted: boolean; displayName: string; guideContactId?: string; guide?: { contactId: string; threadId: string; agentId: LocalAgentId | null; providerName: string | null; reason: string; executionVerified: false } | null };
+  workspace?: { onboardingCompleted: boolean; displayName: string; guideContactId?: string; guide?: { contactId: string; threadId: string; agentId: LocalAgentId | null; providerName: string | null; reason: string; executionVerified: false; communityWelcome?: true } | null };
   threads: ThreadSummary[];
   connections: Connection[];
   memories: Memory[];

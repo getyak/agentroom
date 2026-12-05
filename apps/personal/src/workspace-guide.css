@@ -7,6 +7,20 @@
   background: var(--im-paper);
 }
 
+.roo-welcome-room {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 10px;
+  border: 1px solid var(--im-line);
+  border-radius: 12px;
+  background: var(--im-paper);
+}
+.roo-welcome-room strong { flex: 1; }
+.roo-welcome-room small { flex-basis: 100%; color: var(--im-muted); }
+
 .kit-guide-hero {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

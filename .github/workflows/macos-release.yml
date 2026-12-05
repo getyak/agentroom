@@ -124,6 +124,9 @@ jobs:
       - run: pnpm install --frozen-lockfile --filter '@agentstudio/desktop...'
       - run: pnpm --filter @agentstudio/core build
       - run: pnpm --filter @agentstudio/desktop build
+        env:
+          AGENTROOM_WELCOME_ROOM_ID: ${{ vars.AGENTROOM_WELCOME_ROOM_ID }}
+          AGENTROOM_WELCOME_ROOM_VIA: ${{ vars.AGENTROOM_WELCOME_ROOM_VIA }}
       - name: Sign and notarize Pile In
         env:
           AGENTSTUDIO_MAC_OUTPUT: ${{ runner.temp }}/agentroom-mac

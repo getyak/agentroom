@@ -29,6 +29,8 @@ export default defineConfig({
       __APP_REVISION__: JSON.stringify(sourceRevision),
       __AGENTROOM_FRIENDS_URL__: JSON.stringify(process.env.AGENTROOM_FRIENDS_URL?.trim() || ""),
       __AGENTROOM_MATRIX_DISCOVERY_ORIGIN__: JSON.stringify(process.env.AGENTROOM_MATRIX_DISCOVERY_ORIGIN?.trim() || ""),
+      __AGENTROOM_WELCOME_ROOM_ID__: JSON.stringify(process.env.AGENTROOM_WELCOME_ROOM_ID || ""),
+      __AGENTROOM_WELCOME_ROOM_VIA__: JSON.stringify(process.env.AGENTROOM_WELCOME_ROOM_VIA || ""),
     },
     plugins: [{
       name: "agentstudio-personal-runtime",

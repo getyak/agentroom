@@ -846,7 +846,7 @@ export function MatrixChat({ roomId, room, mxid, deviceId, ownName, ownAgents, s
           const previous = messages[index - 1];
           const day = new Date(message.sentAt);
           const startsDay = !isGroup && Number.isFinite(day.getTime()) && day.toDateString() !== new Date(previous?.sentAt ?? NaN).toDateString();
-          const canReact = canSend && mxid && message.text !== null && message.id.startsWith("$");
+          const canReact = canSend && mxid && !message.welcomeContact && message.text !== null && message.id.startsWith("$");
           const publicationId = contactCardRoom && peer === message.sender ? message.agentCard?.publicationId : undefined;
           const card = message.contactCard;
           const contactMxid = card?.mxid;

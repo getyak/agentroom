@@ -1,5 +1,13 @@
 # Matrix conventions and custom events
 
+## Official welcome room
+
+On Mac, a newly seeded Roo workspace with an authenticated Matrix session automatically joins the configured official room. Roo confirms joined state before offering to open it. The app uses the immutable room ID and federation routing hints from desktop release configuration. The room must be a standard Matrix room with Megolm, `joined` history visibility, and guests forbidden. Configure it to admit signed-in users across the participating homeservers.
+
+An automatic join supplies the fixed Matrix membership reason `刚到「来都来了」，来打个招呼 👋`. Inside the configured room only, Pile In displays the confirmed self-join membership event as that member’s contact card. It uses the display name and full Matrix ID from the event, which participating servers already receive as membership state. Ordinary Matrix clients see the membership event. Chat messages still use Megolm. The desktop card list merges repeated welcomes for the same sender and ignores ordinary profile changes, redactions, and joins without the welcome reason.
+
+An account-scoped attempt marker and a fresh room-scoped membership check prevent reopening or forgetting a room from silently enrolling the account again. Roo offers an explicit retry for an unresolved first attempt. The two release variables `AGENTROOM_WELCOME_ROOM_ID` and `AGENTROOM_WELCOME_ROOM_VIA` take the full room ID and up to three comma-separated Matrix server names. With either unset the feature stays off. Bundled room configuration is ignored in test and automation profiles unless these values are explicitly supplied at runtime for a fixture. [Matrix join endpoint](https://spec.matrix.org/latest/client-server-api/#post_matrixclientv3joinroomidoralias)
+
 ## 个人模式的联邦会话
 
 桌面从「联系人 → 好友」发起加密好友申请和群聊，旧版好友、邀请及历史继续通过同一入口使用原 Friends 服务。配置托管 Matrix 后，登录 AgentRoom 邮箱账号会在后台连接同一托管 Matrix 身份。此前已经连接的 Matrix 账号继续使用原服务器。自建服务器与已有 Matrix 账号通过「设置 → 账号 → 高级 · Matrix 服务器」连接。Matrix 登录凭据通过系统安全存储加密保存，持久加密数据库按 homeserver、账号及设备分开。

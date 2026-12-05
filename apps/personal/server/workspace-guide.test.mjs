@@ -39,6 +39,7 @@ test('fresh workspace has one real guide conversation without executing a model'
   await s.restart();
   const again = await s.get('/bootstrap');
   assert.equal(again.workspace.guide.threadId, thread.id);
+  assert.equal(again.workspace.guide.communityWelcome, true);
   assert.equal((await s.get(`/threads/${thread.id}`)).messages.length, 1);
   assert.equal(again.workspace.onboardingCompleted, false);
 });
@@ -68,7 +69,9 @@ test('populated workspace keeps its normal entry; reopening deliberately creates
   await s.restart();
   assert.equal((await s.get('/bootstrap')).workspace.guide, null);
   s.app.store.put('setting', { id: 'workspace-onboarding', completed: false });
-  assert.equal((await s.get('/bootstrap')).workspace.guide.agentId, 'codex');
+  const { guide } = (await s.get('/bootstrap')).workspace;
+  assert.equal(guide.agentId, 'codex');
+  assert.equal(guide.communityWelcome, undefined);
   assert.equal(s.app.store.get('memory', 'private').text, 'private secret fixture');
 });
 
