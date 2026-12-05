@@ -1311,8 +1311,8 @@ function Messenger() {
     }
   };
   const matchingMatrixContacts = filter !== "agent" ? matrixContacts.filter(room => {
-    const target = matrixLabelTarget(matrixAccount?.mxid, room.peerMxid);
     const syncedLabels = room.contactPreferences?.labels;
+    const target = syncedLabels === undefined ? matrixLabelTarget(matrixAccount?.mxid, room.peerMxid) : undefined;
     return withinLabels(target, syncedLabels) &&
       matches(`${matrixRoomName(room)} ${matrixSearch(room)} ${syncedLabels?.join(" ") ?? targetLabels(target)}`);
   }).sort((a, b) => Number(Boolean(b.contactPreferences?.pinned)) - Number(Boolean(a.contactPreferences?.pinned))) : [];

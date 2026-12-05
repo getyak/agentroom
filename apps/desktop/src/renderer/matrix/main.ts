@@ -1541,8 +1541,13 @@ async function execute(command: MatrixRuntimeCommand, signal: AbortSignal): Prom
         preview.roomId = existing.id;
         preview.relationship = existing.accepted ? "accepted" : existing.membership === "invite" ? "incoming" : "outgoing";
       } else {
-        try { preview.name = matrixProfileName((await active.getProfileInfo(command.mxid, "displayname")).displayname); }
-        catch { /* A remote profile can be private or temporarily unreachable. The exact address remains available. */ }
+        try {
+          const profile = await active.http.authedRequest<{ displayname?: string }>(
+            Method.Get, `/profile/${encodeURIComponent(command.mxid)}/displayname`, undefined, undefined,
+            { abortSignal: signal, localTimeoutMs: 5_000 },
+          );
+          preview.name = matrixProfileName(profile.displayname);
+        } catch { /* The exact address remains available if the remote profile is private or unreachable. */ }
       }
       signal.throwIfAborted();
       if (client !== active) throw new MatrixActionError("Matrix 账号已变化，请重试");

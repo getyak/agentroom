@@ -27,7 +27,7 @@ enum RoomMatrixFriendAddress {
               parts.host?.lowercased() == "matrix.to", parts.port == nil || parts.port == 443,
               parts.user == nil, parts.password == nil, parts.percentEncodedPath == "/", parts.query == nil,
               let fragment = parts.percentEncodedFragment, fragment.hasPrefix("/"),
-              let path = fragment.dropFirst().split(separator: "?", maxSplits: 1).first,
+              let path = fragment.dropFirst().split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).first,
               let peer = path.removingPercentEncoding, isExact(peer) else { return nil }
         return peer
     }
