@@ -9,7 +9,7 @@ import { executeACP } from './acp-client.mjs';
 import { StringDecoder } from 'node:string_decoder';
 import { piThinkingLevels, readAgentProfile, resolveExecution, withCodexModelCatalog } from './agent-profiles.mjs';
 import { codexQuota, codexUsageDays } from './agent-info.mjs';
-import { spawn as nativeSpawn } from 'node:child_process';
+import { spawn as nativeSpawn, execFile } from 'node:child_process';
 import { access, stat, readFile, realpath } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { homedir } from 'node:os';
@@ -45,6 +45,7 @@ const MESSAGES = Object.freeze({
   timeout: '本机助手超过运行时限，结果未确认；没有切换模型或提供商。',
   output_limit: '本机助手输出超过上限，结果未确认。',
   spawn_failed: '本机助手无法启动，请检查本机安装与执行权限。',
+  windows_shell_argument_unsupported: 'Windows 的 .cmd / .bat 启动脚本无法安全接收包含 % 或控制字符的参数。请改用原生 .exe，或在 WSL 2 中运行助手。',
   stop_unconfirmed: '本机助手停止尚未确认，请核查本次本机进程；未保存成功结果。',
   provider_limit: '当前助手的提供商额度或速率限制阻止了执行；没有切换提供商。',
   provider_authentication_failed: '模型服务拒绝了认证，请在运行助手的设备上检查登录或 API Key。',
@@ -87,9 +88,9 @@ function options(deps) {
 }
 
 const WINDOWS_PATHEXT = '.COM;.EXE;.BAT;.CMD';
-// Node refuses to start .cmd/.bat without a shell (EINVAL), so the controlled executor can only
-// start these extensions on Windows. Windows PATH search also never prefers an extensionless file.
-const WINDOWS_EXECUTABLE_EXTENSIONS = new Set(['.exe', '.com']);
+// Windows PATH search never prefers an extensionless file, and npm's cmd-shim writes one next to
+// .cmd, so the bare name is not probed. .bat/.cmd are started through cmd.exe (see windowsShellSpawn).
+const WINDOWS_EXECUTABLE_EXTENSIONS = new Set(['.exe', '.com', '.bat', '.cmd']);
 const platformOf = (deps) => deps.platform || process.platform;
 // Only Windows quotes PATH entries; POSIX entries keep their previous exact handling.
 const pathEntry = (value, windows) => {
@@ -106,6 +107,22 @@ const windowsExtensions = (deps) => {
 const windowsDirectories = (deps) => platformOf(deps) !== 'win32' ? [] :
   [deps.env.APPDATA && join(deps.env.APPDATA, 'npm'), deps.env.LOCALAPPDATA && join(deps.env.LOCALAPPDATA, 'pnpm'), deps.env.NPM_CONFIG_PREFIX]
     .filter((value) => typeof value === 'string' && isAbsolute(value));
+
+// Node refuses to start a .cmd/.bat with shell:false (EINVAL), so they must go through cmd.exe,
+// which rewrites the command line: %NAME% is expanded across arguments, and CR/LF are dropped or
+// truncate the line. Neither can be escaped reliably, so such arguments are refused outright.
+const windowsShellScript = (command, platform) => platform === 'win32' && /\.(cmd|bat)$/i.test(command);
+const windowsShellArgument = (value) => typeof value === 'string' && !/[%\u0000-\u001f]/.test(value);
+const quoteWindowsArgument = (value) => '"' + value.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, '$1$1') + '"';
+const windowsShellCommandLine = (command, args) => '"' + [command, ...args].map(quoteWindowsArgument).join(' ') + '"';
+const windowsShellSpawn = (command, args, env = process.env) => ({
+  command: env.ComSpec || 'cmd.exe',
+  args: ['/d', '/s', '/c', windowsShellCommandLine(command, args)],
+  options: { windowsVerbatimArguments: true },
+});
+// cmd.exe owns the child process tree, so terminating it cannot be confirmed to stop the assistant.
+const windowsTreeKill = (pid) => { execFile('taskkill', ['/pid', String(pid), '/t', '/f'], { windowsHide: true }, () => {}); };
+export { windowsShellScript, windowsShellArgument, quoteWindowsArgument, windowsShellCommandLine, windowsShellSpawn };
 
 async function executableFor(agent, deps) {
   // An explicit server command override is authoritative, including a missing
@@ -135,6 +152,7 @@ function run(command, args, deps, { cwd, input = '', signal, probe = false, onLi
   if (signal?.aborted) return Promise.reject(new LocalAgentError('cancelled'));
   return new Promise((resolveRun, reject) => {
     let child, deadline, escalation, reaping, closed = false, failure = null;
+    const wrapper = windowsShellScript(command, process.platform);
     let stdoutBytes = 0, stderrBytes = 0;
     const decoder = new StringDecoder('utf8'); let framed = '';
     const stdout = [], stderr = [], cap = probe ? deps.maxProbeBytes : deps.maxOutputBytes;
@@ -197,10 +215,13 @@ function run(command, args, deps, { cwd, input = '', signal, probe = false, onLi
         if (child.pid && process.platform !== 'win32') (deps.kill || process.kill)(-child.pid, kind);
         else child.kill(kind);
       } catch { try { child.kill(kind); } catch { /* Only this owned child may be signaled. */ } }
+      if (wrapper && child.pid) { try { (deps.treeKill || windowsTreeKill)(child.pid); } catch { /* The tree cannot be confirmed. */ } }
     };
     const stop = (reason) => {
       if (closed || failure) return;
-      failure = reason;
+      // A .cmd/.bat runs under cmd.exe: its process tree cannot be confirmed as stopped, so the run
+      // reports stop_unconfirmed instead of claiming a clean stop.
+      failure = wrapper ? 'stop_unconfirmed' : reason;
       kill('SIGTERM');
       if (closed) return;
       escalation = setTimeout(() => {
@@ -209,9 +230,12 @@ function run(command, args, deps, { cwd, input = '', signal, probe = false, onLi
       }, deps.killGraceMs);
     };
     const abort = () => stop('cancelled');
+    if (wrapper && ![command, ...args].every(windowsShellArgument)) { failure = 'windows_shell_argument_unsupported'; finish(null); return; }
+    const shell = wrapper ? windowsShellSpawn(command, args, deps.env) : null;
     try {
-      child = deps.spawn(command, args, { cwd, env: deps.env, shell: false, detached: process.platform !== 'win32',
-        stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+      child = deps.spawn(shell ? shell.command : command, shell ? shell.args : args,
+        { cwd, env: deps.env, shell: false, detached: process.platform !== 'win32',
+          stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, ...(shell ? shell.options : {}) });
     } catch { failure = 'spawn_failed'; finish(null); return; }
     child.once('error', () => { failure ||= 'spawn_failed'; });
     child.once('close', finish);
