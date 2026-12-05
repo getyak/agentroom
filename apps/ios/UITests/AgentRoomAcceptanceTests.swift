@@ -540,10 +540,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         tap(identified("room-friend-" + fixture.peerCode, in: app))
         wait(message("Hello from the desktop account.", in: app))
         tap(identified("room-chat-contact", in: app))
-        let friendCode = identified("room-contact-friend-code", in: app)
-        wait(friendCode)
-        XCTAssertTrue(friendCode.label.contains(fixture.peerCode))
-        wait(identified("room-contact-service", in: app))
+        checkContactDetails(code: fixture.peerCode, in: app)
         tap(identified("room-agent-owner-message", in: app))
         wait(message("Hello from the desktop account.", in: app))
         send("Hello from the iPhone account.", in: app)
@@ -1632,15 +1629,30 @@ final class AgentRoomAcceptanceTests: XCTestCase {
     }
 
     @MainActor
+    private func checkContactDetails(code: String, in app: XCUIApplication) {
+        let more = identified("room-contact-more", in: app)
+        let friendCode = identified("room-contact-friend-code", in: app)
+        let service = identified("room-contact-service", in: app)
+        wait(more)
+        XCTAssertFalse(friendCode.exists)
+        XCTAssertFalse(service.exists)
+        tap(more)
+        wait(friendCode)
+        XCTAssertTrue(friendCode.label.contains(code))
+        wait(service)
+        tap(identified("room-contact-details-done", in: app))
+        XCTAssertTrue(friendCode.waitForNonExistence(timeout: 8))
+        XCTAssertFalse(service.exists)
+    }
+
+    @MainActor
     private func runReceivedAgentsJourney(_ received: ReceivedAgents, inference: InferenceContract.Turn?,
                                           at endpoint: URL, in app: XCUIApplication) async throws -> String {
         tap(tab("Inbox", in: app))
         tap(identified("room-received-agent-inbox", in: app))
         tap(identified("room-agent-owner-" + received.ownerCode, in: app))
         wait(identified("room-contact-identity", in: app))
-        let ownerCode = identified("room-contact-friend-code", in: app)
-        wait(ownerCode)
-        XCTAssertTrue(ownerCode.label.contains(received.ownerCode))
+        checkContactDetails(code: received.ownerCode, in: app)
         reveal(identified("room-received-agent-accept-" + received.accepted, in: app), in: app)
         let researchCards = app.descendants(matching: .any).matching(NSPredicate(
             format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "room-received-agent-card-", "Research Agent"
@@ -1898,7 +1910,23 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         if let legacyContactRoomId = matrix.legacyContactRoomId {
             tap(tab("Friends", in: app))
             tap(identified("room-friend-matrix-" + legacyContactRoomId, in: app))
-            tap(identified("room-matrix-contact-history", in: app))
+            let history = identified("room-matrix-contact-history", in: app)
+            let more = identified("room-matrix-contact-more", in: app)
+            let peer = identified("room-matrix-contact-id", in: app)
+            let server = identified("room-matrix-contact-server", in: app)
+            let unavailable = identified("room-matrix-contact-unavailable", in: app)
+            wait(history)
+            XCTAssertFalse(peer.exists)
+            XCTAssertFalse(server.exists)
+            XCTAssertFalse(unavailable.exists)
+            tap(more)
+            wait(unavailable)
+            wait(identified("room-matrix-contact-retry", in: app))
+            XCTAssertFalse(peer.exists)
+            XCTAssertFalse(server.exists)
+            tap(identified("room-matrix-contact-details-done", in: app))
+            XCTAssertTrue(unavailable.waitForNonExistence(timeout: 8))
+            tap(history)
             wait(app.staticTexts["Recovered text from the existing encrypted contact."])
             back(in: app)
             back(in: app)

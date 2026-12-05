@@ -198,58 +198,96 @@ private struct LocalAgentPortrait: UIViewRepresentable {
     func updateUIView(_ uiView: WKWebView, context: Context) {}
 }
 
-private struct RoomReceivedAgentIdentity: View {
-    let store: RoomStore
-    let invitation: RoomReceivedAgentInvitation
+private struct RoomContactAgentIdentity: View {
+    let name: String
+    let detail: String
+    let avatar: RoomAvatarContent
+    var store: RoomStore? = nil
+
     var body: some View {
-        let agent = invitation.agent
-        RoomAgentCardIdentityView(name: agent.name, description: agent.description, profile: agent.profile,
-                                  size: 48, avatar: store.invitationAvatar(invitation), store: store)
+        HStack(alignment: .top, spacing: 12) {
+            RoomAvatar(name: name, kind: .agent, size: 42, content: avatar, store: store)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: name).font(.headline)
+                if !detail.isEmpty {
+                    Text(verbatim: detail).font(.subheadline).foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+struct RoomContactTechnicalField: View {
+    let title: LocalizedStringKey
+    let value: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.caption).foregroundStyle(.secondary)
+            Text(verbatim: value).font(.subheadline).textSelection(.enabled)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 }
 
 struct RoomContactAgentsView: View {
     let store: RoomStore
     let route: RoomContactRoute
+    let isActive: Bool
     let openChat: (RoomChat) -> Void
+    let openFeaturedAgent: @MainActor (URL) async -> Void
 
-    private struct Editor: Identifiable {
-        let id = UUID()
-        let preference: RoomContactPreference
+    private enum Sheet: Identifiable {
+        case technicalDetails
+        case edit(RoomContactPreference)
+
+        var id: String {
+            switch self {
+            case .technicalDetails: "technicalDetails"
+            case .edit: "edit"
+            }
+        }
     }
 
-    @State private var editor: Editor?
+    private struct ProfileRead: Equatable {
+        let route: RoomContactRoute
+        let relationship: RoomContactProfile.Relationship
+        let refresh: UUID
+    }
+
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var sheet: Sheet?
+    @State private var refresh = UUID()
+    @State private var loadedProfile: (read: ProfileRead, content: RoomContactProfileContent)?
+    @State private var selectedAgentURL: URL?
+
+    private var profileRead: ProfileRead? {
+        guard isActive, scenePhase == .active, let profile = store.contactProfile(for: route) else { return nil }
+        return ProfileRead(route: route, relationship: profile.relationship, refresh: refresh)
+    }
 
     var body: some View {
         let profile = store.contactProfile(for: route)
+        let content = loadedProfile.flatMap { $0.read == profileRead ? $0.content : nil }
         let preference = store.contactPreferences?[route.code]
         List {
             if let profile {
                 Section {
-                    RoomIdentityRow(name: profile.person.name, detail: "", kind: .person,
-                                    status: String(localized: profile.relationship.title), avatar: .init(personID: profile.person.code))
-                        .accessibilityIdentifier("room-contact-identity")
-                    field("Friends code", profile.person.code, selectable: true)
-                        .accessibilityIdentifier("room-contact-friend-code")
-                    if let hostname = profile.serviceHostname {
-                        field("Friends service", hostname, selectable: true)
-                            .accessibilityIdentifier("room-contact-service")
-                    }
-                    if profile.relationship.canMessage {
-                        Button {
-                            Task {
-                                if let chat = await store.openContactMessage(route) { openChat(chat) }
-                            }
-                        } label: {
-                            Label("Message", systemImage: "bubble.left").frame(minHeight: 44)
-                        }
-                        .accessibilityIdentifier("room-agent-owner-message")
-                    }
+                    identity(profile, bio: content?.bio)
                 }
                 .listRowBackground(RoomTheme.surface)
+                if let content, !content.agents.isEmpty {
+                    Section {
+                        featuredAgentCards(content.agents)
+                    }
+                    .listRowBackground(Color.clear)
+                }
                 let invitations = store.receivedAgentInvitations.filter { $0.owner.code == route.code }
                 if !invitations.isEmpty {
-                    Section("Shared Agents") {
+                    Section {
                         sharedAgentCards(invitations)
                     }
                 }
@@ -267,14 +305,145 @@ struct RoomContactAgentsView: View {
         .roomList()
         .navigationTitle("Contact")
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await store.refreshContact(route) }
-        .sheet(item: $editor) { draft in
-            RoomContactPreferencesEditor(store: store, preference: draft.preference,
-                                         accountSessionID: route.sessionID)
+        .toolbar {
+            if profile != nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { sheet = .technicalDetails } label: {
+                        Label("Contact details", systemImage: "ellipsis").labelStyle(.iconOnly)
+                    }
+                    .accessibilityIdentifier("room-contact-more")
+                }
+            }
         }
-        .onChange(of: profile?.relationship) { _, _ in editor = nil }
-        .onChange(of: store.accountSessionID) { _, _ in editor = nil }
+        .refreshable { await refreshProfile() }
+        .task(id: profileRead) {
+            guard let read = profileRead else {
+                loadedProfile = nil
+                return
+            }
+            let content = await store.loadContactProfileContent(for: read.route, relationship: read.relationship)
+            guard !Task.isCancelled, read == profileRead else { return }
+            loadedProfile = content.map { (read, $0) }
+        }
+        .task(id: selectedAgentURL) {
+            guard let url = selectedAgentURL, profileRead != nil, sheet == nil else { return }
+            await openFeaturedAgent(url)
+            if !Task.isCancelled { selectedAgentURL = nil }
+        }
+        .sheet(item: $sheet) { destination in
+            switch destination {
+            case .technicalDetails:
+                if let profile = store.contactProfile(for: route) {
+                    technicalDetails(profile)
+                }
+            case .edit(let preference):
+                if store.contactProfile(for: route) != nil {
+                    RoomContactPreferencesEditor(store: store, preference: preference,
+                                                 accountSessionID: route.sessionID)
+                }
+            }
+        }
+        .onChange(of: sheet?.id) { _, sheetID in
+            if sheetID != nil { selectedAgentURL = nil }
+        }
+        .onChange(of: profile?.relationship) { _, _ in
+            sheet = nil
+            selectedAgentURL = nil
+        }
+        .onChange(of: isActive) { _, active in
+            if !active {
+                sheet = nil
+                selectedAgentURL = nil
+            }
+        }
         .accessibilityIdentifier("room-agent-owner-detail")
+    }
+
+    private func refreshProfile() async {
+        await store.refreshContact(route)
+        if !Task.isCancelled { refresh = UUID() }
+    }
+
+    private func identity(_ profile: RoomContactProfile, bio: String?) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 13) {
+                RoomAvatar(name: profile.person.name, kind: .person, size: 56, content: .init(personID: profile.person.code))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: profile.person.name).font(.title2.weight(.semibold))
+                    if !profile.relationship.canMessage, let relationship = profile.relationship.title {
+                        Text(relationship).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("room-contact-identity")
+            if let bio, !bio.isEmpty {
+                Text(verbatim: bio)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("room-contact-bio")
+            }
+            if profile.relationship.canMessage {
+                RoomPrimaryButton(title: "Message", systemImage: "bubble.left") {
+                    Task {
+                        if let chat = await store.openContactMessage(route) { openChat(chat) }
+                    }
+                }
+                .accessibilityIdentifier("room-agent-owner-message")
+            }
+        }
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func technicalDetails(_ profile: RoomContactProfile) -> some View {
+        NavigationStack {
+            Form {
+                RoomContactTechnicalField(title: "Friends code", value: profile.person.code)
+                    .accessibilityIdentifier("room-contact-friend-code")
+                if let hostname = profile.serviceHostname {
+                    RoomContactTechnicalField(title: "Friends service", value: hostname)
+                        .accessibilityIdentifier("room-contact-service")
+                }
+            }
+            .navigationTitle("Contact details")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { sheet = nil }
+                        .accessibilityIdentifier("room-contact-details-done")
+                }
+            }
+        }
+    }
+
+    private func featuredAgentCards(_ agents: [RoomContactProfileContent.Agent]) -> some View {
+        ForEach(Array(agents.prefix(3).enumerated()), id: \.offset) { index, agent in
+            VStack(alignment: .leading, spacing: 8) {
+                RoomContactAgentIdentity(name: agent.name, detail: agent.description,
+                                         avatar: .init(profile: agent.portrait?.metadata))
+                if !agent.sample.isEmpty {
+                    DisclosureGroup("Sample work") {
+                        Text(verbatim: agent.sample).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    .font(.subheadline)
+                }
+                if let url = store.contactFeaturedAgentURL(agent, for: route) {
+                    Button { selectedAgentURL = url } label: {
+                        Label("Open Agent card", systemImage: "arrow.up.right.square")
+                            .frame(minHeight: 44)
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(selectedAgentURL != nil)
+                    .accessibilityLabel("Open Agent card for \(agent.name)")
+                    .accessibilityIdentifier("room-contact-featured-agent-open-\(index)")
+                }
+            }
+            .padding(.vertical, 4)
+            .accessibilityIdentifier("room-contact-featured-agent-\(index)")
+        }
     }
 
     private func sharedAgentCards(_ invitations: [RoomReceivedAgentInvitation]) -> some View {
@@ -286,7 +455,8 @@ struct RoomContactAgentsView: View {
             if let shares = grants[key],
                let latest = shares.max(by: { ($0.createdAt ?? .distantPast) < ($1.createdAt ?? .distantPast) }) {
                 let shareNumbers = RoomReceivedAgentInvitation.matchingLabelNumbers(in: shares)
-                RoomReceivedAgentIdentity(store: store, invitation: latest)
+                RoomContactAgentIdentity(name: latest.agent.name, detail: latest.agent.description,
+                                         avatar: store.invitationAvatar(latest), store: store)
                     .frame(maxWidth: .infinity)
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden, edges: .bottom)
@@ -315,7 +485,7 @@ struct RoomContactAgentsView: View {
             }
             Button {
                 guard store.contactProfile(for: route) != nil, let preferences = store.contactPreferences else { return }
-                editor = Editor(preference: preferences[route.code] ?? .init(code: route.code))
+                sheet = .edit(preferences[route.code] ?? .init(code: route.code))
             } label: {
                 Label("Edit contact", systemImage: "person.crop.circle.badge.checkmark").frame(minHeight: 44)
             }
@@ -324,14 +494,10 @@ struct RoomContactAgentsView: View {
         .listRowBackground(RoomTheme.surface)
     }
 
-    private func field(_ title: LocalizedStringKey, _ value: String, selectable: Bool = false) -> some View {
+    private func field(_ title: LocalizedStringKey, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title).font(.caption).foregroundStyle(.secondary)
-            if selectable {
-                Text(verbatim: value).font(.subheadline).textSelection(.enabled)
-            } else {
-                Text(verbatim: value).font(.subheadline)
-            }
+            Text(verbatim: value).font(.subheadline)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
@@ -339,13 +505,11 @@ struct RoomContactAgentsView: View {
 }
 
 private extension RoomContactProfile.Relationship {
-    var title: LocalizedStringResource {
+    var title: LocalizedStringResource? {
         switch self {
-        case .acceptedFriend: "Friend"
-        case .mutualContact: "Mutual follows"
         case .following: "Following"
         case .follower: "Follows you"
-        case .shareOnly: "Agent invitations only"
+        case .acceptedFriend, .mutualContact, .shareOnly: nil
         }
     }
 }
@@ -614,8 +778,12 @@ private struct RoomReceivedAgentRow: View {
             }
         } else if invitation.canOpenChat, status != .declined {
             let mayChat = status == .accepted
-            let title: LocalizedStringKey = mayChat ? "Open Agent conversation" : "View access"
-            let actionLabel: LocalizedStringKey = mayChat ? "Open Agent conversation for \(grantContext)" : "View access for \(grantContext)"
+            let title: LocalizedStringKey = mayChat
+                ? (invitation.waitsForFirstApproval ? "Open Agent conversation" : "Continue conversation")
+                : "View access"
+            let actionLabel: LocalizedStringKey = mayChat
+                ? (invitation.waitsForFirstApproval ? "Open Agent conversation for \(grantContext)" : "Continue conversation for \(grantContext)")
+                : "View access for \(grantContext)"
             Button {
                 Task {
                     if let chat = await store.openReceivedAgent(invitation.id, from: route) { openChat(chat) }

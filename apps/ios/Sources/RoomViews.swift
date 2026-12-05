@@ -261,11 +261,21 @@ struct RoomRootView: View {
                 ContentUnavailableView("Chat unavailable", systemImage: "bubble.left")
             }
         case .contact(let route):
-            RoomContactAgentsView(store: store, route: route) { chat in
+            RoomContactAgentsView(store: store, route: route, isActive: isActive) { chat in
                 guard tab == owner, path.wrappedValue.last == destination,
                       store.contactProfile(for: route) != nil else { return }
                 openedChats[chat.id] = chat
                 follow(.chat(.init(chat, store: store)), in: path)
+            } openFeaturedAgent: { url in
+                func isCurrent() -> Bool {
+                    !Task.isCancelled && tab == owner && path.wrappedValue.last == destination && sheet == nil &&
+                        scenePhase == .active && store.contactProfile(for: route) != nil
+                }
+                guard isCurrent() else { return }
+                let preview = await store.previewSharedCard(url.absoluteString, reportError: { message in
+                    if isCurrent() { store.errorMessage = message }
+                })
+                if let preview, preview.isPublic, isCurrent() { sheet = .sharedCard(preview) }
             }
         case .encryptedChats(let owner):
             if store.matrixOwner == owner, matrix.owner == owner, matrix.account != nil {

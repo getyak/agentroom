@@ -203,11 +203,12 @@ struct RoomMatrixContactView: View {
     let room: RoomMatrixRoom
 
     @Environment(\.scenePhase) private var scenePhase
+    @State private var showDetails = false
     @State private var check = UUID()
 
     private var inspection: RoomMatrixContactInspection.State {
-        guard scenePhase == .active, isAvailable,
-              let inspection = matrix.contactInspection, inspection.roomID == room.id else { return .unavailable }
+        guard inspectionRequest != nil else { return .unavailable }
+        guard let inspection = matrix.contactInspection, inspection.roomID == room.id else { return .checking }
         return inspection.state
     }
 
@@ -215,62 +216,100 @@ struct RoomMatrixContactView: View {
         matrix.owner == owner && matrix.rooms.contains(where: { $0.id == room.id && $0.kind == .contact })
     }
 
+    private var inspectionRequest: UUID? {
+        showDetails && isAvailable && scenePhase == .active ? check : nil
+    }
+
     var body: some View {
         Form {
             if isAvailable {
                 Section {
-                    HStack {
-                        RoomMatrixAvatarView(matrix: matrix, owner: owner, room: room, size: 44)
-                        Text(room.title).font(.headline)
+                    HStack(spacing: 13) {
+                        RoomMatrixAvatarView(matrix: matrix, owner: owner, room: room, size: 56)
+                        Text(verbatim: room.title).font(.title2.weight(.semibold))
                     }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isHeader)
                 }
-            }
-            if isAvailable, room.peer != nil {
-                NavigationLink {
-                    RoomMatrixContactHistoryView(matrix: matrix, owner: owner, room: room)
-                } label: {
-                    Label("Encrypted history", systemImage: "bubble.left.and.bubble.right")
-                }
-                .accessibilityIdentifier("room-matrix-contact-history")
-            }
-
-            switch inspection {
-            case .checking:
-                ProgressView("Checking acceptance notice")
-                    .accessibilityIdentifier("room-matrix-contact-checking")
-            case .unavailable:
-                Section {
-                    Label("Acceptance notice unavailable", systemImage: "person.crop.circle.badge.questionmark")
-                        .accessibilityIdentifier("room-matrix-contact-unavailable")
-                    if isAvailable {
-                        Button("Check acceptance notice") { check = UUID() }
-                            .accessibilityIdentifier("room-matrix-contact-retry")
-                    }
-                } footer: {
-                    Text("The original encrypted notice and its referenced receipt are required.")
-                }
-            case .checked(let peer):
-                Section("Acceptance notice checked") {
-                    LabeledContent {
-                        Text(verbatim: peer).textSelection(.enabled)
+                if room.peer != nil {
+                    NavigationLink {
+                        RoomMatrixContactHistoryView(matrix: matrix, owner: owner, room: room)
                     } label: {
-                        Text("Matrix ID")
+                        Label("Encrypted history", systemImage: "bubble.left.and.bubble.right")
                     }
-                    .accessibilityIdentifier("room-matrix-contact-checked")
+                    .accessibilityIdentifier("room-matrix-contact-history")
                 }
+            } else {
+                ContentUnavailableView("Contact unavailable", systemImage: "person.crop.circle")
             }
         }
         .navigationTitle("Matrix contact")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if isAvailable {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { showDetails = true } label: {
+                        Label("Contact details", systemImage: "ellipsis").labelStyle(.iconOnly)
+                    }
+                    .accessibilityIdentifier("room-matrix-contact-more")
+                }
+            }
+        }
         .toolbarVisibility(.hidden, for: .tabBar)
-        .task(id: scenePhase == .active ? check : nil) {
-            guard scenePhase == .active else { return }
+        .sheet(isPresented: $showDetails) { technicalDetails }
+        .task(id: inspectionRequest) {
+            guard inspectionRequest != nil else { return }
             await matrix.inspectContact(roomID: room.id, owner: owner)
         }
-        .onChange(of: scenePhase) { _, phase in
-            if phase != .active { matrix.closeContact(roomID: room.id, owner: owner) }
+        .onChange(of: inspectionRequest) { _, request in
+            if request == nil { matrix.closeContact(roomID: room.id, owner: owner) }
+        }
+        .onChange(of: isAvailable) { _, available in
+            if !available { showDetails = false }
         }
         .onDisappear { matrix.closeContact(roomID: room.id, owner: owner) }
+    }
+
+    private var technicalDetails: some View {
+        NavigationStack {
+            Form {
+                switch inspection {
+                case .checking:
+                    ProgressView("Checking acceptance notice")
+                        .accessibilityIdentifier("room-matrix-contact-checking")
+                case .unavailable:
+                    Section {
+                        Label("Acceptance notice unavailable", systemImage: "person.crop.circle.badge.questionmark")
+                            .accessibilityIdentifier("room-matrix-contact-unavailable")
+                        if isAvailable {
+                            Button("Check acceptance notice") { check = UUID() }
+                                .accessibilityIdentifier("room-matrix-contact-retry")
+                        }
+                    } footer: {
+                        Text("The original encrypted notice and its referenced receipt are required.")
+                    }
+                case .checked(let peer):
+                    Section {
+                        Label("Acceptance notice checked", systemImage: "checkmark.shield")
+                            .accessibilityIdentifier("room-matrix-contact-checked")
+                        RoomContactTechnicalField(title: "Matrix ID", value: peer)
+                            .accessibilityIdentifier("room-matrix-contact-id")
+                        if let server = peer.split(separator: ":", maxSplits: 1).dropFirst().first {
+                            RoomContactTechnicalField(title: "Matrix server", value: String(server))
+                                .accessibilityIdentifier("room-matrix-contact-server")
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Contact details")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { showDetails = false }
+                        .accessibilityIdentifier("room-matrix-contact-details-done")
+                }
+            }
+        }
     }
 }
 

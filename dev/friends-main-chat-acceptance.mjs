@@ -115,7 +115,8 @@ try {
   await page.screenshot({ path: join(evidence, 'friends-main-chat.png') });
 
   await chat.getByTestId('friends-chat-contact').click();
-  await expect(main.getByTestId('friends-peer-identity')).toBeVisible();
+  await expect(main.getByTestId('friends-peer-more')).toBeVisible();
+  await expect(main.getByTestId('friends-peer-identity')).toBeHidden();
   await main.getByTestId('friend-contact-preferences-edit').click();
   await main.getByTestId('friend-contact-alias').fill('林同学');
   await main.getByTestId('friend-contact-preferences-save').click();

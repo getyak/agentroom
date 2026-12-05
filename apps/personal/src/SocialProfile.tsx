@@ -43,14 +43,15 @@ export function ProfileStats({ counts }: { counts: SocialProfile["counts"] }) {
 }
 
 export function ProfileActions({ profile, busy, showFollow = true, onFollow, onMessage }: {
-  profile: SocialContact; busy?: boolean; showFollow?: boolean; onFollow: (following: boolean) => void; onMessage: () => void;
+  profile: Pick<SocialContact, "canMessage" | "following" | "followsYou">; busy?: boolean; showFollow?: boolean;
+  onFollow: (following: boolean) => void; onMessage: () => void;
 }) {
   if (!showFollow && !profile.canMessage) return null;
   return <div className="friends-actions">
     {profile.canMessage && <button type="button" className="friends-button primary" data-testid="friends-social-message" onClick={onMessage}>
       <MessageCircle size={15} aria-hidden="true" />发消息
     </button>}
-    {showFollow && <button type="button" className={`friends-button${profile.following || profile.canMessage ? "" : " primary"}`}
+    {showFollow && <button type="button" className={`friends-button social-follow${profile.following || profile.canMessage ? "" : " primary"}`}
       data-testid="friends-follow" disabled={busy} onClick={() => onFollow(!profile.following)}>
       {!profile.following && <UserPlus size={15} aria-hidden="true" />}
       {profile.following ? "取消关注" : profile.followsYou ? "回关" : "关注"}
@@ -58,14 +59,20 @@ export function ProfileActions({ profile, busy, showFollow = true, onFollow, onM
   </div>;
 }
 
-export function SocialProfileCard({ profile, origin, actions, labels, identity, preview = false }: {
-  profile: SocialProfile; origin: string; actions?: ReactNode; labels?: ReactNode; identity?: ReactNode; preview?: boolean;
+type SocialProfileCardSource = { profile: SocialProfile; peer?: never } | {
+  profile?: SocialProfile;
+  peer: { person: Person; agentNames?: string[] };
+};
+
+export function SocialProfileCard({ profile, origin, actions, labels, peer, preview = false }: SocialProfileCardSource & {
+  origin: string; actions?: ReactNode; labels?: ReactNode; preview?: boolean;
 }) {
-  const { person, counts, bio, presence, agents } = profile;
+  const person = peer ? profile?.person ?? peer.person : profile.person;
+  const { bio, presence, agents } = profile ?? {};
   const badge = contactPresenceBadge(presence === "busy" ? "online" : presence);
   const [expiredProfile, setExpiredProfile] = useState<SocialProfile>();
   useEffect(() => {
-    if (!profile.presence) return;
+    if (!profile?.presence) return;
     const remaining = Math.min(45_000, profile.presenceExpiresInMs ?? 45_000);
     const expiresAt = performance.now() + remaining;
     const expire = () => setExpiredProfile(profile);
@@ -74,38 +81,49 @@ export function SocialProfileCard({ profile, origin, actions, labels, identity, 
     document.addEventListener("visibilitychange", recheck);
     return () => { window.clearTimeout(timer); document.removeEventListener("visibilitychange", recheck); };
   }, [profile]);
-  return <article className="social-profile profile-card-surface" data-testid="friends-social-profile">
-    <header className="social-profile-header profile-card-header">
+  const presenceIndicator = badge && profile !== expiredProfile &&
+    <small className="social-presence" data-presence={badge.state} data-testid="friends-profile-presence">{badge.label}</small>;
+  const actionGroup = actions && <div className="social-profile-actions">{actions}</div>;
+  const AgentTitle = peer ? "h3" : "h4";
+  return <article className={`social-profile profile-card-surface${peer ? " social-profile-peer" : ""}`} data-testid="friends-social-profile">
+    <header className={`social-profile-header${peer ? "" : " profile-card-header"}`}>
       <span className="social-person-avatar" aria-hidden="true"><Avatar contact={friendPersonPortrait(person.code, person.name)} size="large" /></span>
       <div className="social-person-copy">
         <h2>{person.name}</h2>
-        {identity}
         {bio && <p>{bio}</p>}
-        {badge && profile !== expiredProfile && <small className="social-presence" data-presence={badge.state} data-testid="friends-profile-presence">
-          {badge.label}
-        </small>}
-        <ProfileStats counts={counts} />
+        {presenceIndicator}
+        {!peer && profile && <ProfileStats counts={profile.counts} />}
         {labels}
       </div>
+      {peer && actionGroup}
     </header>
-    {actions && <div className="social-profile-actions">{actions}</div>}
-    {!!agents.length && <section className="social-showcase" aria-label="代表 Agent">
-      <h3>代表 Agent</h3>
-      {agents.map((agent, index) => {
+    {!peer && actionGroup}
+    {(!!agents?.length || !!peer?.agentNames?.length) && <section className="social-showcase" aria-label={peer ? "Agent" : "代表 Agent"}>
+      {!peer && <h3>代表 Agent</h3>}
+      {agents?.map((agent, index) => {
         const url = agent.cardToken && friendShareUrl(origin, { kind: "card", token: agent.cardToken });
-        return <article className={`social-agent${index === 0 ? " social-agent-featured" : ""}`} key={index} data-testid="friends-profile-featured-agent">
+        return <article className={`social-agent${!peer && index === 0 ? " social-agent-featured" : ""}`} key={agent.id ?? index} data-testid="friends-profile-featured-agent">
           <div className="social-agent-body">
-            {agent.portrait ? <Avatar size="large" contact={sharedAgentPortrait({
+            {agent.portrait ? <Avatar size={peer ? "small" : "large"} contact={sharedAgentPortrait({
               name: agent.name, profile: agent.portrait,
-            })} /> : <span aria-hidden="true" className="social-agent-avatar"><Bot size={24} strokeWidth={1.55} /></span>}
-            <div><h4>{agent.name}</h4>{agent.description && <p>{agent.description}</p>}</div>
+            })} /> : <span aria-hidden="true" className="social-agent-avatar"><Bot size={peer ? 18 : 24} strokeWidth={1.55} /></span>}
+            <div><AgentTitle>{agent.name}</AgentTitle>{agent.description && <p>{agent.description}</p>}</div>
           </div>
-          {agent.sample && <figure className="social-agent-sample"><figcaption>作品示例</figcaption><blockquote>{agent.sample}</blockquote></figure>}
-          {url && (preview ? <button type="button" className="friends-button" disabled>申请对话</button> : <a className="friends-button" href={url} target="_blank" rel="noopener noreferrer" data-testid="friends-profile-agent-link">
+          {agent.sample && (peer ? <details className="social-agent-sample-disclosure">
+            <summary>作品示例</summary><blockquote>{agent.sample}</blockquote>
+          </details> : <figure className="social-agent-sample"><figcaption>作品示例</figcaption><blockquote>{agent.sample}</blockquote></figure>)}
+          {url && (preview ? <button type="button" className="friends-button" disabled>申请对话</button> : <a className="friends-button" href={url} target="_blank" rel="noopener noreferrer"
+            aria-label={peer ? `申请与 ${agent.name} 对话` : undefined} data-testid="friends-profile-agent-link">
             申请对话<ArrowUpRight size={15} aria-hidden="true" />
           </a>)}
         </article>;
       })}
+      {peer?.agentNames?.map((name, index) => <article className="social-agent" key={`${name}-${index}`} data-testid="friends-peer-profile-agent">
+        <div className="social-agent-body">
+          <span aria-hidden="true" className="social-agent-avatar"><Bot size={18} strokeWidth={1.55} /></span>
+          <h3>{name}</h3>
+        </div>
+      </article>)}
     </section>}
   </article>;
 }
