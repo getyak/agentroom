@@ -14,6 +14,14 @@ const sourceWork = 'friend_source_work';
 const invalid = () => new APIError(400, 'invalid_group_agent', '请选择来源设备已添加的 Agent');
 const revoked = () => new APIError(403, 'group_agent_revoked', '此群的 Agent 共享授权已撤销');
 const outputText = result => typeof result?.markdown === 'string' ? result.markdown.trim().slice(0, 12000) : '';
+function safeReply(store, answer) {
+  const sanitized = store.vault.redact(answer);
+  if (JSON.stringify(answer.replyFiles) === JSON.stringify(sanitized.replyFiles)) return sanitized;
+  const notice = '附件内容包含来源设备的私有凭据，未发送附件。';
+  const text = sanitized.text?.slice(0, 12000 - notice.length - 2);
+  return { text: text ? text + '\n\n' + notice : notice, failed: false };
+}
+
 const flags = { add: ['groupId', 'contactId', 'recipients'], remove: ['groupId', 'agentId'], list: ['groupId'] };
 const same = (left, right) => JSON.stringify(left) === JSON.stringify(right);
 const account = /^AR-(?:[0-9A-F]{4}-){2}[0-9A-F]{4}$/;
@@ -530,31 +538,6 @@ export class FriendsAgentHost {
     return !grant || !this.store.get(sourceWork, grant.jobId) || Boolean(this.sourceJobs.get(grant.jobId)?.verify);
   }
 
-  async stageReplyFiles(job, files, sessionRef, signal) {
-    const references = [];
-    for (const file of files) {
-      signal.throwIfAborted();
-      this.authorize(job.groupId, job.agentId);
-      const session = this.friends.session;
-      if (!session?.profileCode || session.credentialRef !== sessionRef) throw revoked();
-      const bytes = Buffer.from(file.text, 'utf8');
-      const start = await this.friends.call({ action: 'media-start', actorCode: session.profileCode, groupId: job.groupId,
-        id: file.id, name: file.name, mime: 'text/plain', bytes: bytes.length, sha256: digest(bytes) }, signal);
-      if (start.id !== file.id || ![0, bytes.length].includes(start.offset)) {
-        throw new APIError(502, 'group_media_unconfirmed', '群聊附件尚未确认');
-      }
-      if (start.offset === 0) {
-        const stored = await this.friends.call({ action: 'media-append', actorCode: session.profileCode, id: file.id,
-          offset: 0, base64: bytes.toString('base64') }, signal);
-        if (stored.id !== file.id || stored.offset !== bytes.length) {
-          throw new APIError(502, 'group_media_unconfirmed', '群聊附件尚未确认');
-        }
-      }
-      references.push({ type: 'media', id: file.id });
-    }
-    return references;
-  }
-
   async executeJob(job, { sessionRef, controller, messageReceiptVersion, friendMediaVersion }) {
     const scoped = job.access === 'source';
     const work = scoped && (this.store.get(sourceWork, job.id) || this.store.put(sourceWork, {
@@ -564,6 +547,7 @@ export class FriendsAgentHost {
     const claim = scoped ? Buffer.from(this.store.vault.fingerprint(job.id, sourceWork, work.origin), 'hex').toString('base64url') : randomBytes(32).toString('base64url');
     const signal = AbortSignal.any([this.stop.signal, controller.signal]);
     let answer = work?.answer;
+    let finishPayload = work?.finishPayload;
     if (!answer) {
       let context;
       try { ({ context } = await this.friends.call({ action: 'group-claim', jobId: job.id, claim }, signal)); }
@@ -588,30 +572,38 @@ export class FriendsAgentHost {
           });
           text = outputText(result);
           if (friendMediaVersion === 1 && messageReceiptVersion === 1) {
-            replyFiles = (result?.replyFiles ?? []).map(file => ({ ...file, id: randomUUID() }));
+            replyFiles = result?.replyFiles ?? [];
           }
         }
       } catch { /* Failed work is recorded without leaking CLI errors into the room. */ }
       if (signal.aborted) return;
       answer ??= { text, failed: !text && !replyFiles.length, ...(replyFiles.length && { replyFiles }) };
-      if (scoped) this.store.put(sourceWork, { ...this.store.require(sourceWork, job.id), answer });
+      answer = safeReply(this.store, answer);
+      if (scoped) ({ answer } = this.store.put(sourceWork, { ...this.store.require(sourceWork, job.id), answer }));
     }
     if (!signal.aborted && this.friends.session?.credentialRef === sessionRef) {
-      let files;
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
           if (scoped) {
             if (!this.owns(this.store.get(sourceWork, job.id))) throw revoked();
             this.authorize(job.groupId, job.agentId, { requireReady: false });
           }
-          const wantsReceipt = messageReceiptVersion === 1 && !answer.catalogSearch && !answer.failed;
-          files ??= answer.replyFiles ? await this.stageReplyFiles(job, answer.replyFiles, sessionRef, signal) : [];
-          const payload = wantsReceipt
-            ? { content: { version: 1, parts: [...(answer.text ? [{ type: 'text', text: answer.text }] : []), ...files] },
-                failed: false, receiptVersion: 1 }
-            : answer;
+          if (!finishPayload && !answer.catalogSearch) {
+            answer = safeReply(this.store, answer);
+            const generatedFiles = answer.replyFiles?.map(file => ({
+              name: file.name, base64: Buffer.from(file.text, 'utf8').toString('base64'),
+            }));
+            finishPayload = messageReceiptVersion === 1 && !answer.failed
+              ? { ...(answer.text && { content: { version: 1, parts: [{ type: 'text', text: answer.text }] } }),
+                  ...(generatedFiles?.length && { generatedFiles }), failed: false, receiptVersion: 1 }
+              : { text: answer.text, failed: answer.failed };
+            if (scoped) ({ finishPayload } = this.store.put(sourceWork, {
+              ...this.store.require(sourceWork, job.id), answer, finishPayload,
+            }));
+          }
           const result = await this.friends.call(answer.catalogSearch ? { action: 'group-dining-search', jobId: job.id, claim } :
-            { action: 'group-finish', jobId: job.id, claim, ...payload }, signal);
+            { action: 'group-finish', jobId: job.id, claim, ...finishPayload }, signal);
+          const wantsReceipt = finishPayload?.receiptVersion === 1;
           if (wantsReceipt && (result?.state !== 'finished' || !result.replyId || result.receipt?.version !== 1 ||
               result.receipt.state !== 'committed' || result.receipt.clientId !== job.id || result.receipt.messageId !== result.replyId)) {
             throw new APIError(502, 'group_reply_unconfirmed', '群聊服务尚未确认 Agent 回复');

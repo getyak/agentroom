@@ -1,5 +1,5 @@
-import { createHash } from 'node:crypto';
-import { APIError } from './store.mjs';
+import { createHash, randomUUID } from 'node:crypto';
+import { APIError, digest } from './store.mjs';
 
 const identifier = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 const sha256 = /^[0-9a-f]{64}$/;
@@ -36,6 +36,27 @@ function partsDescriptor(row) {
   const type = row.mime.startsWith('image/') ? 'image' : row.mime.startsWith('video/') ? 'video'
     : row.mime.startsWith('audio/') ? 'audio' : 'file';
   return { type, id: row.id, name: row.name, mime: row.mime, bytes: row.bytes, sha256: row.sha256 };
+}
+
+export const maximumGeneratedReplyBytes = 80 * 1024;
+
+export function generatedReplyFiles(input) {
+  if (input === undefined) return [];
+  if (!Array.isArray(input) || input.length < 1 || input.length > 3) throw invalid();
+  const names = new Set();
+  const files = input.map(file => {
+    if (typeof file?.name !== 'string' || file.name.length > 120 ||
+        !/^[^\\/\p{Cc}\p{Bidi_Control}]+\.(?:md|txt|csv|json)$/iu.test(file.name) || names.has(file.name) ||
+        typeof file.base64 !== 'string' || file.base64.length > Math.ceil(chunkBytes / 3) * 4 ||
+        Object.keys(file).length !== 2) throw invalid();
+    const data = Buffer.from(file.base64, 'base64');
+    if (!data.length || data.toString('base64') !== file.base64 || !Buffer.from(data.toString()).equals(data) ||
+        data.includes(0)) throw invalid();
+    names.add(file.name);
+    return { name: file.name, data, sha256: digest(data) };
+  });
+  if (files.reduce((total, file) => total + file.data.length, 0) > maximumGeneratedReplyBytes) throw invalid();
+  return files;
 }
 
 export class FriendMessageMedia {
@@ -86,18 +107,38 @@ export class FriendMessageMedia {
             old.sha256 !== hash || old.mime !== mime || old.name !== name || old.bytes !== bytes) throw conflict();
         return { id, offset: old.received };
       }
-      const own = this.db.prepare('SELECT COALESCE(SUM(bytes),0) AS bytes FROM friend_message_media WHERE owner=?').get(owner).bytes;
-      const total = this.db.prepare('SELECT COALESCE(SUM(bytes),0) AS bytes FROM friend_message_media').get().bytes;
-      const drafts = this.db.prepare('SELECT COUNT(*) AS count FROM friend_message_media WHERE owner=? AND message_id IS NULL').get(owner).count;
-      if (own + bytes > accountLimit || total + bytes > serviceLimit || drafts >= 20) {
-        throw new APIError(409, 'friend_media_quota', '附件存储空间不足');
-      }
+      this.requireCapacity(owner, bytes, true);
       this.db.prepare(`
         INSERT INTO friend_message_media(id,owner,destination,audience,name,mime,bytes,sha256,expires)
         VALUES (?,?,?,?,?,?,?,?,?)
       `).run(id, owner, destination.key, destination.audience, name, mime, bytes, hash, now + draftLifetime);
       return { id, offset: 0 };
     });
+  }
+
+  requireCapacity(owner, bytes, draft) {
+    const own = this.db.prepare('SELECT COALESCE(SUM(bytes),0) AS bytes FROM friend_message_media WHERE owner=?').get(owner).bytes;
+    const total = this.db.prepare('SELECT COALESCE(SUM(bytes),0) AS bytes FROM friend_message_media').get().bytes;
+    const pending = draft && this.db.prepare('SELECT COUNT(*) AS count FROM friend_message_media WHERE owner=? AND message_id IS NULL').get(owner).count;
+    if (own + bytes > accountLimit || total + bytes > serviceLimit || pending >= 20) {
+      throw new APIError(409, 'friend_media_quota', '附件存储空间不足');
+    }
+  }
+
+  commitGeneratedReply(owner, destination, messageId, caption, files) {
+    this.requireCapacity(owner, files.reduce((sum, file) => sum + file.data.length, 0), false);
+    const parts = caption ? [{ type: 'text', text: caption }] : [];
+    for (const file of files) {
+      const media = { id: randomUUID(), name: file.name, mime: 'text/plain', bytes: file.data.length, sha256: file.sha256 };
+      this.db.prepare(`
+        INSERT INTO friend_message_media(id,owner,destination,audience,name,mime,bytes,sha256,received,expires,message_id)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?)
+      `).run(media.id, owner, destination.key, destination.audience, media.name, media.mime, media.bytes,
+        media.sha256, media.bytes, this.directory.clock(), messageId);
+      this.db.prepare('INSERT INTO friend_message_media_chunks VALUES (?,?,?)').run(media.id, 0, file.data);
+      parts.push(partsDescriptor(media));
+    }
+    this.db.prepare('INSERT INTO friend_message_parts VALUES (?,?)').run(messageId, JSON.stringify(parts));
   }
 
   append(owner, { id, offset, base64 }) {

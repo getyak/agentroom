@@ -52,22 +52,8 @@ test('a Friends Agent publishes the same verified reply attachment when its comp
   const account = 'AR-AAAA-BBBB-CCCC', groupId = 'group', agentId = 'published-agent', jobId = 'job';
   const origin = 'https://friends.test', credentialRef = 'session-fixture';
   const attempts = [];
-  let received = 0, appends = 0, starts = 0;
   const friends = { origin, session: { profileCode: account, credentialRef }, async call(input) {
     if (input.action === 'group-claim') return { context: { request: 'Please send notes' } };
-    if (input.action === 'media-start') {
-      starts++;
-      assert.equal(input.groupId, groupId);
-      assert.equal(input.actorCode, account);
-      return { id: input.id, offset: received };
-    }
-    if (input.action === 'media-append') {
-      appends++;
-      const bytes = Buffer.from(input.base64, 'base64');
-      received = bytes.length;
-      assert.equal(bytes.toString(), '# Generated notes');
-      return { id: input.id, offset: received };
-    }
     if (input.action === 'group-finish') {
       attempts.push(input);
       if (attempts.length === 1) throw new APIError(503, 'unconfirmed', 'The response disappeared');
@@ -86,9 +72,23 @@ test('a Friends Agent publishes the same verified reply attachment when its comp
   await host.executeJob({ groupId, agentId, id: jobId }, {
     sessionRef: credentialRef, controller: new AbortController(), messageReceiptVersion: 1, friendMediaVersion: 1,
   });
-  assert.equal(starts, 1);
-  assert.equal(appends, 1);
   assert.equal(attempts.length, 2);
   assert.deepEqual(attempts[0], attempts[1]);
-  assert.equal(attempts[0].content.parts[1].type, 'media');
+  assert.deepEqual(attempts[0].generatedFiles, [{ name: 'Notes.md', base64: Buffer.from('# Generated notes').toString('base64') }]);
+
+  attempts.length = 0;
+  const newlyKnown = 'SYNTHETIC_VAULT_VALUE_DISCOVERED_AFTER_GENERATION';
+  host.executor.execute = async () => {
+    const replyFiles = [{ name: 'Private.md', text: newlyKnown }];
+    store.vault.secrets.add(newlyKnown);
+    return { markdown: 'Attachment requested', replyFiles };
+  };
+  await host.executeJob({ groupId, agentId, id: jobId }, {
+    sessionRef: credentialRef, controller: new AbortController(), messageReceiptVersion: 1, friendMediaVersion: 1,
+  });
+  assert.equal(attempts.length, 2);
+  assert.deepEqual(attempts[0], attempts[1]);
+  assert.equal(attempts[0].generatedFiles, undefined);
+  assert.match(attempts[0].content.parts[0].text, /未发送附件/);
+  assert.equal(JSON.stringify(attempts).includes(newlyKnown), false);
 });

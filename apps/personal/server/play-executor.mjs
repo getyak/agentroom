@@ -9,6 +9,7 @@ import { WORKSPACE_READ_TOOL } from './agent-workspaces.mjs';
 import { editableWorkspaceDocument, workspaceEditTool } from './federated-workspace-edits.mjs';
 import { MCP_AGENT_TOOLS } from './mcp-access.mjs';
 import { APIError } from './store.mjs';
+import { maximumGeneratedReplyBytes } from './friends-message-media.mjs';
 export { guestCodexSession } from './codex-isolation.mjs';
 
 const tools = [{ name: 'room_read', description: 'Read the published context of this invitation room. No other files, conversations or accounts are available.', inputSchema: { type: 'object', properties: {}, additionalProperties: false } }];
@@ -25,9 +26,11 @@ export function addGroupReplyFile(store, files, args) {
   const { name, text } = args;
   if (files.length >= 3 || typeof name !== 'string' || name.length > 120 || !/^[^\\/\p{Cc}\p{Bidi_Control}]+\.(?:md|txt|csv|json)$/iu.test(name) ||
       typeof text !== 'string' || !text.isWellFormed() || text.includes('\0') ||
-      Buffer.byteLength(text) < 1 || Buffer.byteLength(text) > 48 * 1024 || store.vault.redact(name) !== name ||
+      Buffer.byteLength(text) < 1 || Buffer.byteLength(text) > 48 * 1024 ||
+      files.reduce((total, file) => total + Buffer.byteLength(file.text), Buffer.byteLength(text)) > maximumGeneratedReplyBytes ||
+      store.vault.redact(name) !== name ||
       store.vault.redact(text) !== text || files.some(file => file.name === name)) {
-    throw new APIError(400, 'invalid_group_reply_file', '请选择未重复使用的文件名，并提供不超过 48 KiB 的 UTF-8 内容');
+    throw new APIError(400, 'invalid_group_reply_file', '请选择未重复使用的文件名，每个文件最多 48 KiB，本条回复合计最多 80 KiB');
   }
   files.push({ name, text });
   return { staged: true, name };

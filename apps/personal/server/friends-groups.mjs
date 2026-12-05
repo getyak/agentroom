@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { APIError, digest } from './store.mjs';
 import { readSharedAppearance } from './peer-avatars.mjs';
 import { FriendsDining } from './friends-dining.mjs';
+import { generatedReplyFiles } from './friends-message-media.mjs';
 import { committedReceipt, messageContent, messageInput, wantsSendReceipt } from './friends-message-content.mjs';
 
 export const friendGroupActions = {
@@ -17,7 +18,7 @@ export const friendGroupActions = {
   'group-agent-remove': ['groupId', 'agentId', 'mobileSource'],
   'group-work': [],
   'group-claim': ['jobId', 'claim'],
-  'group-finish': ['jobId', 'claim', 'text', 'content', 'failed', 'receiptVersion'],
+  'group-finish': ['jobId', 'claim', 'text', 'content', 'generatedFiles', 'failed', 'receiptVersion'],
   'group-dining-search': ['jobId', 'claim'],
 };
 export const friendGroupID = /^fg_[0-9a-f-]{36}$/;
@@ -592,10 +593,16 @@ export class FriendGroups {
       replyId, state,
       ...(requestedReceipt && replyId && { receipt: committedReceipt(input.jobId, replyId) }),
     });
+    const files = generatedReplyFiles(input.generatedFiles);
+    if (files.length && (input.failed || diningSearch)) throw invalid();
     const payload = input.failed || diningSearch ? null : messageInput(input, 12000);
-    const text = payload ? clean(payload.text, 12000) : null;
+    if (files.length && payload.parts) throw invalid();
+    const caption = payload && (payload.text !== undefined ? clean(payload.text, 12000) : null);
+    const text = caption ?? (files.length ? '[附件]' : null);
+    if (payload && text === null) throw invalid();
     const completion = digest(JSON.stringify({ text, failed: input.failed, ...(diningSearch && { diningSearch }),
-      ...(payload?.parts && { parts: payload.parts }) }));
+      ...(payload?.parts && { parts: payload.parts }),
+      ...(files.length && { files: files.map(({ name, sha256 }) => ({ name, sha256 })) }) }));
     return this.directory.transaction(() => {
       const job = this.job(code, device, input);
       this.joined(code, job.group_id);
@@ -620,6 +627,9 @@ export class FriendGroups {
       `).run(replyId, job.group_id, code, job.agent_id, replyText, this.directory.clock(), job.context_after + 1);
       if (replyId && payload?.parts) {
         this.directory.media.attach(code, this.directory.media.destination(code, { groupId: job.group_id }), replyId, payload.parts);
+      }
+      if (replyId && files.length) {
+        this.directory.media.commitGeneratedReply(code, this.directory.media.destination(code, { groupId: job.group_id }), replyId, caption, files);
       }
       this.db.prepare('UPDATE friend_group_jobs SET state=?,reply_id=?,completion_hash=? WHERE id=?')
         .run(state, replyId, completion, job.id);

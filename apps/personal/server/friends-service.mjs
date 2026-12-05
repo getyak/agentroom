@@ -1790,7 +1790,8 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       const emailDiscoveryAction = input.action === 'lookup-email' || input.action === 'set-email-discovery';
       const sessionAction = input.action === 'auth-sessions' || input.action === 'auth-revoke-session';
       const mediaAction = Object.hasOwn(friendMediaActions, input.action);
-      const mediaSend = Array.isArray(input.content?.parts) && input.content.parts.some(part => part?.type === 'media');
+      const mediaSend = input.generatedFiles !== undefined ||
+        Array.isArray(input.content?.parts) && input.content.parts.some(part => part?.type === 'media');
       if ((mediaAction || mediaSend) && !session) throw mustLogin();
       const accountAction = emailDiscoveryAction || sessionAction || mediaAction || Object.hasOwn(diningActions, input.action) ||
         ['contact-preferences-set', 'read-position', 'conversation-read', 'message-history', 'conversation-preferences-set',

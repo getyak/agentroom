@@ -4,6 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
 import { openFriendsService } from './friends-service.mjs';
 
 async function fixture(t, verified = true) {
@@ -48,6 +49,11 @@ async function fixture(t, verified = true) {
       code, call, act,
       read: fields => act('read-position', { actorCode: code, ...fields }),
       revision: async () => (await act()).revision,
+      mediaCount: () => {
+        const db = new DatabaseSync(join(dataDir, 'friends.sqlite'), { readOnly: true });
+        try { return db.prepare('SELECT COUNT(*) AS count FROM friend_message_media').get().count; }
+        finally { db.close(); }
+      },
     };
   };
 }
@@ -714,4 +720,24 @@ test('media commits to the exact conversation and survives receipt loss for huma
   assert.equal((await stranger.call('media-read', { ...agentRead, actorCode: stranger.code })).status, 403);
   await peer.act('group-answer', { ...groupTarget, decision: 'leave' });
   assert.equal((await peer.call('media-read', agentRead)).status, 403);
+});
+
+test('a revoked source task cannot persist generated attachment bytes', async t => {
+  const login = await fixture(t);
+  const owner = await login('source-media-owner'), peer = await login('source-media-peer'), newcomer = await login('source-media-newcomer');
+  await befriend(owner, peer);
+  await befriend(owner, newcomer);
+  const { room } = await owner.act('group-create', { title: 'Revoked upload test', people: [peer.code, newcomer.code], clientId: randomUUID() });
+  const groupId = room.id, agentId = randomUUID();
+  await peer.act('group-answer', { groupId, decision: 'join' });
+  await owner.act('group-agent-add', { groupId, agentId, name: 'Source Agent', access: 'source', recipients: [peer.code] });
+  await peer.act('group-send', { groupId, text: 'Prepare notes', targetAgentId: agentId, clientId: randomUUID() });
+  const jobId = (await owner.act('group-work')).jobs[0].id, claim = randomBytes(32).toString('base64url');
+  await owner.act('group-claim', { jobId, claim });
+  await newcomer.act('group-answer', { groupId, decision: 'join' });
+  const generatedFiles = [{ name: 'Private source document.md', base64: Buffer.from('Unpublished generated contents').toString('base64') }];
+  const rejected = await owner.call('group-finish', { jobId, claim, receiptVersion: 1, failed: false, generatedFiles });
+  assert.equal(rejected.status, 409);
+  assert.equal(owner.mediaCount(), 0);
+  assert.equal((await peer.act('group-view', { groupId })).messages.filter(message => message.agentId).length, 0);
 });
