@@ -17,7 +17,7 @@ import { DecisionView, Modal, Preferences, Reader } from "./ConversationPanels";
 import { WorkspaceWelcome } from "./WorkspaceTools";
 import guidePortrait from "@agentstudio/brand/assets/agentstudio.png";
 import { GUIDE_NAME } from "../server/guide-name.mjs";
-import { WorkspaceGuide } from "./WorkspaceGuide";
+import { OfficialWelcomeInvitation, useOfficialWelcome, WorkspaceGuide } from "./WorkspaceGuide";
 import { RoomieChat } from "./RoomieChat";
 import { LocalAgentPicker, type AgentPickerTab } from "./LocalAgentPicker";
 import { AgentCard } from "./AgentCard";
@@ -157,6 +157,7 @@ function Messenger() {
   const [serviceImages, setServiceImages] = useState<Record<string, string>>({});
   const [serviceOpeners, setServiceOpeners] = useState<Record<string, string>>({});
   const [connected, setConnected] = useState(false), [loading, setLoading] = useState(true);
+  const officialWelcome = useOfficialWelcome(connected && data?.workspace?.guide?.communityWelcome === true, matrix.snapshot, matrix.act);
   const [contactsObserved, setContactsObserved] = useState(false);
   const contacts = useMemo(() => contactRecords.map(raw => {
     const name = contactDisplayName(raw);
@@ -1671,6 +1672,8 @@ function Messenger() {
               setError("");
             }}>移除待发送消息</button>}
           </ChatBubble>}
+          {directContact?.systemRole === "guide" && selected === data?.workspace?.guide?.threadId &&
+            <OfficialWelcomeInvitation welcome={officialWelcome} onOpen={openMatrixRoom} />}
           {directContact?.systemRole === "guide" && selected===rooThreadId && data && <WorkspaceGuide data={data} onDiscover={() => setDiscoveryOpen(true)} onLocal={() => setLocalPicker("local")} onConnect={() => setPreferences(true)} onRoles={() => setOnboardingOpen(true)} onSetup={() => void openRoo()} onRefresh={refresh} />}
           {directContact?.systemRole === "guide" && selected===rooThreadId && <details className="roo-inline-settings" open={roomieOpen} onToggle={event=>setRoomieOpen(event.currentTarget.open)} data-testid="roo-settings"><summary>项目、伙伴与对话配置</summary><RoomieChat onOpenThread={openThread} onConnect={()=>setPreferences(true)} onChanged={refresh}/></details>}
           {directContact?.systemRole === "guide" && rooThreadId && selected!==rooThreadId && <button className="im-secondary" data-testid="roo-open-canonical" onClick={()=>void openRoo()}>回到{guideName}的对话与配置<ChevronRight size={16}/></button>}

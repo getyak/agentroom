@@ -137,6 +137,7 @@ function matrixCardBody(label: string, name: string, caption: string) {
 export type MatrixCommand = (MatrixAgentCommand
   | { action: "connect-managed" }
   | { action: "status" | "logout" }
+  | { action: "welcome-join"; retry?: true }
   | { action: "owner-agent-activity"; conversationId?: string; beforeId?: string }
   | { action: "profile-agent-set"; agentId: string; visible: boolean }
   | { action: "profile-name-set"; name: string }
@@ -222,6 +223,7 @@ export interface MatrixMessage {
   agent?: MatrixOwnAgentPresentation;
   agentCard?: MatrixAgentCard;
   contactCard?: MatrixContactCard;
+  welcomeContact?: true;
   text: string | null;
   media?: MatrixMedia;
   unsupportedAttachment?: true;
@@ -234,6 +236,7 @@ export interface MatrixSnapshot {
   account?: { mxid: string; homeserver: string; deviceId?: string; managed?: boolean; displayName?: string; identityReady?: boolean; sharePresence?: boolean };
   profileAgents?: { id: string; name: string }[];
   rooms: MatrixRoomSummary[];
+  officialWelcomeRoom?: { roomId: string; joined: boolean; cardSent: boolean; left?: true };
   activeRoomId?: string;
   messages?: MatrixMessage[];
   ownAgentFailures?: { requestId: string; name: string }[];

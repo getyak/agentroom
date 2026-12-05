@@ -1,9 +1,66 @@
-import { useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowRight, Check, Search, Settings2, Sparkles, UserPlus, Users } from "lucide-react";
 import guidePortrait from "@agentstudio/brand/assets/agentstudio.png";
 import { api, key } from "./api";
 import type { Bootstrap } from "./types";
+import type { MatrixAction } from "./MatrixConversations";
+import type { MatrixSnapshot } from "./matrix-contract";
+import { ChatBubble } from "./ChatMessage";
 import "./workspace-guide.css";
+
+export function useOfficialWelcome(eligible: boolean, snapshot: MatrixSnapshot | undefined, act: MatrixAction) {
+  const room = eligible ? snapshot?.officialWelcomeRoom : undefined;
+  const mxid = snapshot?.account?.mxid, deviceId = snapshot?.account?.deviceId;
+  const roomId = room?.roomId;
+  const scope = roomId && mxid && deviceId ? JSON.stringify([roomId, mxid, deviceId]) : undefined;
+  const attempted = useRef<string | undefined>(undefined);
+  const inFlight = useRef(new Set<string>());
+  const [request, setRequest] = useState<{ scope: string; phase: "joining" | "failed" }>();
+  const join = useCallback(async (retry = false) => {
+    if (!scope || !mxid || !deviceId || inFlight.current.has(scope)) return;
+    inFlight.current.add(scope);
+    setRequest({ scope, phase: "joining" });
+    try {
+      await act({ action: "welcome-join", ...(retry && { retry: true as const }), expectedAccount: mxid, expectedDeviceId: deviceId });
+      setRequest(current => current?.scope === scope ? undefined : current);
+    } catch {
+      setRequest(current => current?.scope === scope ? { scope, phase: "failed" } : current);
+    } finally { inFlight.current.delete(scope); }
+  }, [scope, mxid, deviceId, act]);
+  const ready = snapshot?.state === "ready";
+  useEffect(() => {
+    if (!scope || !ready || room?.left || room?.cardSent || inFlight.current.has(scope)) return;
+    const attempt = JSON.stringify([scope, room?.joined]);
+    if (attempted.current === attempt) return;
+    attempted.current = attempt;
+    void join();
+  }, [scope, ready, room?.left, room?.cardSent, room?.joined, request, join]);
+  const phase = request?.scope === scope ? request?.phase : undefined;
+  return room && !room.left ? { room, phase, retry: () => join(true) } : undefined;
+}
+
+export function OfficialWelcomeInvitation({ welcome, onOpen }: {
+  welcome: ReturnType<typeof useOfficialWelcome>; onOpen(roomId: string): void;
+}) {
+  if (!welcome || !welcome.room.joined && welcome.phase !== "failed") return null;
+  const { room, phase, retry } = welcome;
+  return <ChatBubble incoming label="阿屋 Roo" testId="workspace-official-welcome">
+    <p>{room.joined
+      ? room.cardSent ? "我把你加进官方群「来都来了」啦。靠窗位给你留着呢 👋" : "你已经在「来都来了」里啦。来看看大家在聊什么 👋"
+      : "我想带你去「来都来了」，群聊暂时没连上。"}</p>
+    {room.joined && <div className="roo-welcome-room">
+      <Users size={20} aria-hidden="true" />
+      <strong>来都来了</strong>
+      <button type="button" className="im-secondary" data-testid="workspace-official-welcome-open" onClick={() => onOpen(room.roomId)}>
+        进群看看 <ArrowRight size={15} aria-hidden="true" />
+      </button>
+      {room.cardSent && <small>你的名片已经递过去了。</small>}
+    </div>}
+    {phase === "failed" && <button type="button" className="im-secondary" data-testid="workspace-official-welcome-retry" onClick={() => void retry()}>
+      重试连接
+    </button>}
+  </ChatBubble>;
+}
 
 export function WorkspaceGuide({ data, onDiscover, onLocal, onConnect, onRoles, onSetup, onRefresh }: {
   data: Bootstrap; onDiscover: () => void; onLocal: () => void; onConnect: () => void; onRoles: () => void; onSetup: () => void; onRefresh: () => Promise<void>;

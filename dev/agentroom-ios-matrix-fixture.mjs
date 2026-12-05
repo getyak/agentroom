@@ -486,6 +486,36 @@ export async function openMatrixFixture(directory, python, allocatePort, {
         return { device: phone.client.getDeviceId(), token: phone.client.getAccessToken() };
       },
       ...(federationOutage && { verifyFederationOutage }),
+      async verifyWelcomeMembership(reason, queryForRoom) {
+        assert(federated, 'Welcome membership needs two independent homeservers.');
+        const { room_id: welcome } = await peer.createRoom({
+          name: 'Welcome membership fixture', room_version: '11', preset: 'public_chat', visibility: 'private',
+          initial_state: [
+            { type: EventType.RoomEncryption, state_key: '', content: { algorithm: 'm.megolm.v1.aes-sha2' } },
+            { type: EventType.RoomHistoryVisibility, state_key: '', content: { history_visibility: 'joined' } },
+            { type: EventType.RoomGuestAccess, state_key: '', content: { guest_access: 'forbidden' } },
+          ],
+        });
+        const path = '/join/' + encodeURIComponent(welcome);
+        const via = [peerHome.serverName];
+        const join = () => phone.client.http.authedRequest('POST', path, { via, server_name: via }, { reason });
+        assert.equal((await join()).room_id, welcome);
+        const member = await until(() => {
+          const event = peer.getRoom(welcome)?.getMember(phone.userId)?.events.member;
+          return event?.getContent().membership === 'join' ? event : undefined;
+        }, 'The room homeserver did not receive the federated welcome.');
+        assert.equal(member.getContent().reason, reason);
+        assert.equal(member.getSender(), phone.userId);
+        assert.equal(member.getStateKey(), phone.userId);
+        assert.equal(member.getRoomId(), welcome);
+        assert(peer.getRoom(welcome).getLiveTimeline().getEvents().some(event => event.getId() === member.getId()),
+          'The room-side timeline did not contain the welcome join.');
+        assert.equal((await join()).room_id, welcome);
+        const sync = () => phone.client.http.authedRequest('GET', '/sync', queryForRoom(welcome));
+        assert(Object.hasOwn((await sync()).rooms?.join ?? {}, welcome), 'Filtered sync did not report joined membership.');
+        await phone.client.leave(welcome);
+        assert(Object.hasOwn((await sync()).rooms?.leave ?? {}, welcome), 'Filtered sync did not report left membership.');
+      },
       ...(existingDeviceLogin && { existingPeerIdentity: () => ({
         mxid: desktop.userId, device: peer.getDeviceId(), token: peer.getAccessToken(),
       }) }),

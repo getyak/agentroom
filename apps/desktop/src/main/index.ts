@@ -54,6 +54,7 @@ import { artifactFileAction, readArtifactFileAction } from "./artifact-files";
 import { artifactPreviewResponse } from "./artifact-preview";
 import { MatrixHost } from "./matrix-host";
 import { MATRIX_IPC, readMxid } from "../shared/federated-matrix";
+import { readOfficialWelcomeRoom } from "../shared/official-welcome";
 import { DesktopUpdater } from "./desktop-updater";
 import { checkWritableBundle, fetchMacUpdate, saveMacUpdate, stageMacUpdate, supportsMacUpdate } from "./macos-update";
 import { findUpdate } from "./update-release";
@@ -62,6 +63,8 @@ declare const __APP_VERSION__: string;
 declare const __APP_REVISION__: string;
 declare const __AGENTROOM_FRIENDS_URL__: string;
 declare const __AGENTROOM_MATRIX_DISCOVERY_ORIGIN__: string;
+declare const __AGENTROOM_WELCOME_ROOM_ID__: string;
+declare const __AGENTROOM_WELCOME_ROOM_VIA__: string;
 
 protocol.registerSchemesAsPrivileged([
   { scheme: "agentroom-artifact", privileges: { standard: true, secure: true, supportFetchAPI: false, allowServiceWorkers: false } },
@@ -89,6 +92,10 @@ const friendsServiceUrl = process.env.AGENTROOM_FRIENDS_URL?.trim() ||
   __AGENTROOM_FRIENDS_URL__ || defaultFriendsOrigin;
 const matrixDiscoveryOrigin = process.env.AGENTROOM_MATRIX_DISCOVERY_ORIGIN?.trim() ||
   __AGENTROOM_MATRIX_DISCOVERY_ORIGIN__;
+const welcomeRoom = readOfficialWelcomeRoom(
+  process.env.AGENTROOM_WELCOME_ROOM_ID ?? (workspaceProfile.testMode || automation.enabled ? "" : __AGENTROOM_WELCOME_ROOM_ID__),
+  process.env.AGENTROOM_WELCOME_ROOM_VIA ?? __AGENTROOM_WELCOME_ROOM_VIA__,
+);
 const devServerUrl = !app.isPackaged ? process.env.ELECTRON_RENDERER_URL : undefined;
 const rendererHtml = join(__dirname, personalMode ? "../renderer/personal/index.html" : "../renderer/index.html");
 const rendererFileUrl = pathToFileURL(rendererHtml).href;
@@ -548,13 +555,21 @@ function registerPersonalIpc() {
   ipcMain.handle(MATRIX_IPC.action, async (event, input: unknown) => {
     if (!fromPersonal(event) || !matrixHost || switchingWorkspace) throw new Error("forbidden");
     const action = (input as { action?: unknown } | null)?.action;
+    const matrix = matrixHost;
     nativeOperations++;
     try {
+      if (action === "welcome-join") {
+        const host = personalHost;
+        const reply = await host?.request({ method: "GET", path: "/api/bootstrap?discover=0" });
+        const workspace = (reply?.body as { workspace?: { guide?: { communityWelcome?: boolean } } } | undefined)?.workspace;
+        if (reply?.status !== 200 || workspace?.guide?.communityWelcome !== true || host !== personalHost ||
+            matrix !== matrixHost || switchingWorkspace || quitting || !fromPersonal(event)) throw new Error("当前工作区没有迎新资格");
+      }
       const parent = action === "connect-managed" || action === "keys-import" || action === "keys-export" || action === "media-save" || action === "agent-project-save"
         ? BrowserWindow.fromWebContents(event.sender) : null;
       const isTrustedParent = action === "connect-managed" || action === "agent-project-save"
         ? () => Boolean(parent && !parent.isDestroyed() && !switchingWorkspace && !quitting && fromPersonal(event)) : undefined;
-      return await matrixHost.request(input, parent ?? undefined, isTrustedParent);
+      return await matrix.request(input, parent ?? undefined, isTrustedParent);
     }
     finally { nativeOperations--; }
   });
@@ -991,7 +1006,7 @@ if (!gotLock) {
           if (!personalHost || switchingWorkspace || quitting) throw new Error("本机 Pile In 账号不可用");
           return personalHost.managedMatrix(deviceId);
         },
-      });
+      }, welcomeRoom);
       personalServices = new PersonalServices({ userData: dir, env: connectorsEnvFromProcess(),
         onAvatarsChanged: () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(PERSONAL_IPC.changed, {}); },
       });

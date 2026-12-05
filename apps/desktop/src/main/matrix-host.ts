@@ -13,6 +13,7 @@ import {
   MATRIX_IPC, isManagedMatrixAccountKey, isMatrixAgentCommand, matrixKeyFileLimit, readMatrixCommand, readMatrixHome, readMxid, sameMatrixOwnAgentScope,
   type ManagedMatrixAccount, type ManagedMatrixSession, type MatrixCryptoSession, type MatrixRuntimeCommand, type MatrixRuntimeResult, type MatrixSessionRecord, type MatrixShareDraft,
 } from "../shared/federated-matrix";
+import type { OfficialWelcomeRoom } from "../shared/official-welcome";
 import { isTrustedDocument } from "../shared/personal-api";
 import { DesktopStorage } from "./storage";
 
@@ -118,7 +119,7 @@ export class MatrixHost {
     private readonly replaceAgentAuthority?: (proof: FederatedAuthoritySnapshot) => Promise<unknown>,
     private readonly admitAgentPacket?: (packet: AgentDeviceIncoming) => Promise<boolean>,
     private readonly agentAction?: <C extends FederatedAgentCommand>(command: C) => Promise<FederatedReply[C["action"]]>,
-    private readonly managedMatrix?: ManagedMatrixBridge) {
+    private readonly managedMatrix?: ManagedMatrixBridge, private readonly welcomeRoom?: OfficialWelcomeRoom) {
     this.storage = new DesktopStorage(userData, sessionFile);
     this.sessionPath = join(userData, sessionFile);
     this.documentUrl = devUrl ? new URL("matrix/index.html", `${devUrl.replace(/\/+$/, "")}/`).href
@@ -499,7 +500,8 @@ export class MatrixHost {
         this.activeOrigin = saved.homeserver;
         const { managedAccountKey, ...session } = saved;
         const previousCrypto = managedAccountKey ? this.recoveredCrypto(saved) : undefined;
-        await this.send({ action: "restore", session, ...(previousCrypto && previousCrypto.deviceId !== session.deviceId && { previousCrypto }) });
+        await this.send({ action: "restore", session, welcomeRoom: this.welcomeRoom,
+          ...(previousCrypto && previousCrypto.deviceId !== session.deviceId && { previousCrypto }) });
         if (managedAccountKey) await this.validateActiveManagedAccount();
         if (!this.online || this.window !== win || win.isDestroyed()) throw new Error("Matrix 账号已关闭，请重试");
         if (managedAccountKey && previousCrypto?.deviceId !== session.deviceId) this.keepCryptoSource(saved);
@@ -959,6 +961,7 @@ export class MatrixHost {
     }
     const command = readMatrixCommand(input);
     if (command.action === "send" && (command.agentCard || command.contactCard) && (!expectedAccount || !expectedDeviceId)) throw new Error("请重新打开 Matrix 会话");
+    if (command.action === "welcome-join" && (!this.welcomeRoom || !expectedAccount || !expectedDeviceId)) throw new Error("迎新群暂时不可用");
     if ((command.action === "owner-agent-activity" || command.action === "agent-share-one") &&
         (!expectedAccount || !expectedDeviceId)) throw new Error("请重新打开 Agent 活动");
     if (command.action === "presence-share-set" && (!expectedAccount || !expectedDeviceId)) throw new Error("请重新打开 Matrix 账号设置");
@@ -1128,7 +1131,7 @@ export class MatrixHost {
       if (existsSync(this.sessionPath)) throw new Error("请先退出当前 Matrix 账号");
       this.activeOrigin = command.homeserver;
       try {
-        const reply = await this.send({ ...command, storagePassword: randomBytes(32).toString("base64url") });
+        const reply = await this.send({ ...command, storagePassword: randomBytes(32).toString("base64url"), welcomeRoom: this.welcomeRoom });
         const saved = readSession(reply.session);
         if (saved.managedAccountKey) throw new Error("无法保存 Matrix 账号");
         this.saveSession(saved);
