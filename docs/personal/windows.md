@@ -8,7 +8,7 @@ Pile In 在 Windows 上的支持范围是：**网页聊天可用，本机 Agent 
 | --- | --- | --- |
 | 网页工作区（好友、群聊、请求、远程 Agent） | 可用 | 任何 Windows 浏览器 |
 | 本机 Agent（运行器） | 可用，需 WSL 2 | 见[配对运行器](paired-runner.md) |
-| 本机助手发现（网页工作区） | 部分可用 | 能发现 `.exe` / `.cmd` / `.bat`；执行 `.cmd` / `.bat` 仍受限，见下文 |
+| 本机助手发现（网页工作区） | 部分可用 | 只发现受控执行器能启动的 `.exe` / `.com`；npm 的 `.cmd` / `.bat` 启动脚本不会被选中，见下文 |
 | 原生 Windows 桌面端 | 未支持 | 桌面端是 macOS 形态，没有 Windows 的打包、更新与通知 |
 | 原生 Windows 运行器 | 未支持 | 运行器只接受 Linux、Windows（WSL 2）和 macOS |
 
@@ -26,9 +26,11 @@ pnpm start:personal
 
 ### 本机助手发现
 
-发现逻辑按 Windows 的 `PATHEXT` 展开命令名（`.COM` / `.EXE` / `.BAT` / `.CMD`），接受用双引号包裹的 `PATH` 项，并补充 `%APPDATA%\npm`、`%LOCALAPPDATA%\pnpm` 与 `NPM_CONFIG_PREFIX`。显式的 `AGENTSTUDIO_*_BIN` 覆盖仍然是权威来源，不会回退到 `PATH`。
+发现逻辑按 `PATHEXT` 的顺序展开命令名，但只接受受控执行器能以 `shell: false` 启动的扩展名（`.exe` / `.com`），并接受用双引号包裹的 `PATH` 项，同时补充 `%APPDATA%\npm`、`%LOCALAPPDATA%\pnpm` 与 `NPM_CONFIG_PREFIX`。不探测无扩展名文件：Windows 的 `PATH` 搜索不会优先它，而 npm 的 cmd-shim 会在 `.cmd` 旁边写一个无扩展名脚本。
 
-**执行限制**：Node 在 Windows 上不能用 `shell: false` 启动 `.cmd` / `.bat`（会抛 `EINVAL`）。因此发现到 npm 启动脚本时，受控执行会失败并报告 `spawn_failed`。请把 `AGENTSTUDIO_CODEX_BIN`（或对应助手的变量）指向原生 `.exe`，或在 WSL 2 中运行助手。
+显式的 `AGENTSTUDIO_*_BIN` 覆盖保持精确：不展开扩展名，也不回退到 `PATH`。
+
+**为什么不选 `.cmd` / `.bat`**：Node 在 Windows 上不能用 `shell: false` 启动它们（会抛 `EINVAL`）。选中它们只会把「未安装」变成「已安装但每次启动都失败」，因此发现阶段直接跳过。要使用 npm 安装的 CLI，请把 `AGENTSTUDIO_CODEX_BIN`（或对应助手的变量）指向原生 `.exe`，或在 WSL 2 中运行助手。
 
 ## 在 WSL 2 中运行 Agent
 
@@ -52,14 +54,14 @@ Node、助手、运行器和私有状态目录都应放在同一个发行版内�
 
 | 现象 | 原因 | 处理 |
 | --- | --- | --- |
-| 设置里显示助手「尚未安装」，但终端能运行 | 命令名未按 `PATHEXT` 展开，或不在 `PATH` 中 | 已按 `PATHEXT` 展开；仍失败时把 `AGENTSTUDIO_*_BIN` 设为绝对路径 |
-| 助手已发现但发送失败 | `.cmd` / `.bat` 不能以 `shell: false` 启动 | 指向原生 `.exe`，或改用 WSL 2 |
+| 设置里显示助手「尚未安装」，但终端能运行 | `PATH` 中只有 `.cmd` / `.bat` 启动脚本或无扩展名脚本 | 把 `AGENTSTUDIO_*_BIN` 指向原生 `.exe`，或改用 WSL 2；发现阶段不会选中无法安全启动的脚本 |
+| 助手已发现但发送失败 | 显式覆盖指向了 `.cmd` / `.bat` | 改为指向原生 `.exe`，或改用 WSL 2 |
 | 运行器拒绝启动 | 原生 Windows 不在支持范围 | 在 WSL 2 内运行 |
 | 桌面端再次启动返回 503 | 目录 `fsync` 在 Windows 上 `EPERM` | 已跳过目录 `fsync`；桌面端在 Windows 上仍属未支持范围 |
 
 ## 验证范围
 
 - WSL 2 与 Linux 的真实模型验收由 `.github/workflows/agentroom-web-wsl.yml` 覆盖；该工作流由 `workflow_dispatch` 或推送到 `codex/agentroom-web-acceptance` 触发，不在 PR 必跑 CI 内。
-- 本机助手发现的 Windows 分支由 `apps/personal/server/local-agents.test.mjs` 的单元测试覆盖（注入平台，不依赖宿主系统）。
+- 本机助手发现的 Windows 分支由 `apps/personal/server/local-agents.test.mjs` 的单元测试覆盖（注入平台，不依赖宿主系统），包括 `PATHEXT` 顺序、拒绝无法启动的 shim，以及 POSIX 行为不变。
 - 桌面端目录 `fsync` 的 Windows 分支由 `apps/desktop/test/personal-services-sync.node.test.ts` 覆盖（断言 `fsyncSync` 在 `win32` 分支不被调用）。
 - 原生 Windows 尚未进入 CI；本页描述的原生行为以单元测试和 issue #236 的复现为准。
