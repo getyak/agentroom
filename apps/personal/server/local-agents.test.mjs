@@ -589,3 +589,33 @@ test('Claude project execution retains user settings and excludes repository set
   assert.ok(call.args.includes('--strict-mcp-config'));
   assert.ok(call.args.includes('{"disableAllHooks":true}'));
 });
+
+// Windows resolves a bare command name through PATHEXT, and its PATH entries may be quoted.
+// The platform is injected so both branches run on every host.
+async function shimFixture(t, platform) {
+  const directory = await mkdtemp(join(tmpdir(), 'agentstudio-local-agent-shim-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const bin = join(directory, 'bin');
+  await mkdir(bin);
+  await writeFile(join(bin, 'codex.cmd'), `#!${process.execPath}\n${FAKE}`, { mode: 0o700 });
+  const env = { PATH: platform === 'win32' ? `"${bin}"` : bin, PATHEXT: '.com;.exe;.bat;.cmd',
+    LOCAL_AGENT_FIXTURE: JSON.stringify({ version: '0.163.0' }) };
+  const deps = { home: directory, platform, env,
+    spawn(command, args, options) {
+      return spawn(process.execPath, [command, ...args], { ...options, env: { ...options.env, LOCAL_AGENT_FIXTURE: env.LOCAL_AGENT_FIXTURE } });
+    } };
+  return { deps, detected: () => discoverLocalAgents({ force: true, deps }) };
+}
+
+test('Windows discovery resolves a PATHEXT shim through a quoted PATH entry', async t => {
+  const f = await shimFixture(t, 'win32');
+  const codex = (await f.detected()).agents.find(agent => agent.id === 'codex');
+  assert.equal(codex.installed, true);
+  assert.equal(codex.version, '0.163.0');
+});
+
+test('POSIX discovery keeps exact command names and ignores PATHEXT shims', async t => {
+  const f = await shimFixture(t, 'linux');
+  const codex = (await f.detected()).agents.find(agent => agent.id === 'codex');
+  assert.equal(codex.installed, false);
+});

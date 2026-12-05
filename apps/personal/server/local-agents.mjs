@@ -13,7 +13,7 @@ import { spawn as nativeSpawn } from 'node:child_process';
 import { access, stat, readFile, realpath } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { homedir } from 'node:os';
-import { delimiter, isAbsolute, join, resolve } from 'node:path';
+import { delimiter, extname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // Server-only adapters. Never pass renderer input into deps, commands or env.
@@ -86,15 +86,32 @@ function options(deps) {
     cacheTtlMs: limit(deps.cacheTtlMs, 15_000, 60_000) };
 }
 
+const WINDOWS_PATHEXT = '.COM;.EXE;.BAT;.CMD';
+const platformOf = (deps) => deps.platform || process.platform;
+// Windows PATH entries may be quoted, and Windows resolves a bare command name through PATHEXT.
+const pathEntry = (value) => {
+  const trimmed = String(value).trim().replace(/^"(.*)"$/, '$1');
+  return trimmed && isAbsolute(trimmed) ? trimmed : null;
+};
+const windowsExtensions = (deps) => platformOf(deps) !== 'win32' ? [] :
+  [...new Set(String(deps.env.PATHEXT || WINDOWS_PATHEXT).split(';').map((value) => value.trim()).filter(Boolean))];
+const windowsDirectories = (deps) => platformOf(deps) !== 'win32' ? [] :
+  [deps.env.APPDATA && join(deps.env.APPDATA, 'npm'), deps.env.LOCALAPPDATA && join(deps.env.LOCALAPPDATA, 'pnpm'),
+    deps.env.NPM_CONFIG_PREFIX].filter(Boolean);
+
 async function executableFor(agent, deps) {
   // An explicit server command override is authoritative, including a missing
   // test command: never fall back to the user's working CLI in that case.
   const command = Object.hasOwn(deps.commands || {}, agent.id) ? deps.commands[agent.id] : agent.id;
   if (typeof command !== 'string' || !command || command.includes('\0')) return null;
-  const directories = [...new Set([...(deps.env.PATH || '').split(delimiter).filter(isAbsolute),
+  const directories = [...new Set([...(deps.env.PATH || '').split(delimiter).map(pathEntry).filter(Boolean),
+    ...windowsDirectories(deps),
     join(deps.home, '.local/bin'), join(deps.home, 'bin'), join(deps.home, 'Library/pnpm'),
     '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin'])];
-  const candidates = command.includes('/') || command.includes('\\') ? [resolve(command)] : directories.map((directory) => join(directory, command));
+  const names = command.includes('/') || command.includes('\\') ? [resolve(command)] : directories.map((directory) => join(directory, command));
+  const extensions = windowsExtensions(deps);
+  const candidates = names.flatMap((name) => extensions.length && !extname(name)
+    ? [name, ...extensions.map((extension) => name + extension)] : [name]);
   for (const path of candidates) {
     try { await access(path, constants.X_OK); if ((await stat(path)).isFile()) return path; }
     catch { /* A missing/inaccessible candidate cannot supply an executable. */ }
