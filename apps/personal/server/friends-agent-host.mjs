@@ -1,8 +1,8 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import { APIError, connectionIdentity, id, now } from './store.mjs';
+import { APIError, connectionIdentity, digest, id, now } from './store.mjs';
 import { friendGroupID, SOURCE_WORK_LIFETIME } from './friends-groups.mjs';
-import { createPlayExecutor } from './play-executor.mjs';
+import { addGroupReplyFile, createPlayExecutor, groupReplyFileTool } from './play-executor.mjs';
 import { codexAuthSource } from './codex-isolation.mjs';
 import { nativeContactPhoto } from './native-agent-card-portrait.mjs';
 import { contactPhoto, sharedAppearance } from './peer-avatars.mjs';
@@ -14,10 +14,27 @@ const sourceWork = 'friend_source_work';
 const invalid = () => new APIError(400, 'invalid_group_agent', '请选择来源设备已添加的 Agent');
 const revoked = () => new APIError(403, 'group_agent_revoked', '此群的 Agent 共享授权已撤销');
 const outputText = result => typeof result?.markdown === 'string' ? result.markdown.trim().slice(0, 12000) : '';
+function safeReply(store, answer) {
+  const sanitized = store.vault.redact(answer);
+  if (JSON.stringify(answer.replyFiles) === JSON.stringify(sanitized.replyFiles)) return sanitized;
+  const notice = '附件内容包含来源设备的私有凭据，未发送附件。';
+  const text = sanitized.text?.slice(0, 12000 - notice.length - 2);
+  return { text: text ? text + '\n\n' + notice : notice, failed: false };
+}
+
 const flags = { add: ['groupId', 'contactId', 'recipients'], remove: ['groupId', 'agentId'], list: ['groupId'] };
 const same = (left, right) => JSON.stringify(left) === JSON.stringify(right);
 const account = /^AR-(?:[0-9A-F]{4}-){2}[0-9A-F]{4}$/;
 const retryable = error => error.status === 429 || error.status >= 500;
+
+function sealedReplyStillSafe(store, payload) {
+  const body = payload?.text ?? payload?.content?.parts?.find(part => part.type === 'text')?.text ?? '';
+  if (store.vault.redact(body) !== body) return false;
+  return (payload?.generatedFiles ?? []).every(file => {
+    const text = Buffer.from(file.base64, 'base64').toString('utf8');
+    return store.vault.redact(file.name) === file.name && store.vault.redact(text) === text;
+  });
+}
 
 export class FriendsAgentHost {
   constructor(store, friends, messenger, deps, prepareContactPortrait = nativeContactPhoto) {
@@ -32,7 +49,7 @@ export class FriendsAgentHost {
     this.publishedAppearances = new Map();
     this.nextAppearanceSync = 0;
     this.executor = createPlayExecutor(store, {
-      deps, folder: 'friends-group-work', directoryPattern: friendGroupID,
+      deps, folder: 'friends-group-work', directoryPattern: friendGroupID, groupReplyFiles: true,
       authorize: job => this.authorize(job.roomId, job.agentId),
     });
   }
@@ -118,6 +135,32 @@ export class FriendsAgentHost {
     this.assertRun(thread, run);
   }
 
+  sourceReplyFileTools(threadId, runId) {
+    const thread = this.store.get('thread', threadId);
+    const grant = thread?.friendAgentGrant;
+    const active = this.sourceJobs.get(grant?.jobId);
+    const run = thread?.runs?.find(candidate => candidate.id === runId);
+    if (!run || !['running', 'verifying'].includes(run.status) || !active?.verify || active.friendMediaVersion !== 1 || active.messageReceiptVersion !== 1 ||
+        this.store.get(sourceWork, grant.jobId)?.replyFilesRunId !== runId) return [];
+    this.assertRun(thread, run);
+    return [groupReplyFileTool];
+  }
+
+  async stageSourceReplyFile(threadId, runId, input, callId) {
+    if (!this.sourceReplyFileTools(threadId, runId).length || typeof callId !== 'string') throw revoked();
+    const thread = this.store.require('thread', threadId), jobId = thread.friendAgentGrant.jobId;
+    const run = thread.runs.find(candidate => candidate.id === runId);
+    await this.revalidate(thread, run);
+    if (!this.sourceReplyFileTools(threadId, runId).length) throw revoked();
+    return this.store.idempotent(`friend-reply-file:${jobId}:${runId}`, digest(callId), input, () => {
+      const work = this.store.require(sourceWork, jobId);
+      const replyFiles = [...(work.replyFiles ?? [])];
+      const receipt = addGroupReplyFile(this.store, replyFiles, input);
+      this.store.put(sourceWork, { ...work, replyFiles });
+      return receipt;
+    });
+  }
+
   async sourceRun(job, context, local, claim, signal) {
     const binding = this.store.require(bindings, job.agentId);
     const authorized = value => value?.access === 'source' && same(binding.recipients, value.recipients) &&
@@ -140,6 +183,10 @@ export class FriendsAgentHost {
     });
     if (!same(thread.friendAgentGrant, accepted.friendAgentGrant) || accepted.runs[0]?.contactId !== local.id) throw revoked();
     const runId = accepted.runs[0].id;
+    const currentWork = this.store.require(sourceWork, job.id);
+    if (currentWork.replyFilesRunId !== runId) {
+      this.store.put(sourceWork, { ...currentWork, replyFilesRunId: runId, replyFiles: [] });
+    }
     const cancel = () => {
       if (this.stop.signal.aborted) return; // A subsequent source process resumes the same approved task.
       for (const run of this.store.require('thread', threadId).runs) this.worker.cancel(threadId, run.id);
@@ -182,7 +229,8 @@ export class FriendsAgentHost {
             const messages = current.messages.filter(message => message.role === 'assistant' && message.runId).map(message => message.text);
             if (works.some(item => item.status === 'completed')) messages.push('已在来源设备完成并核验作品。');
             if (current.runs.some(item => item.id !== runId && ['blocked', 'failed', 'unknown'].includes(item.status))) messages.push('有一项来源操作未完成，请由来源方核查。');
-            return { markdown: messages.join('\n\n') };
+            return { markdown: messages.join('\n\n'),
+              replyFiles: run.status === 'completed' ? this.store.require(sourceWork, job.id).replyFiles : [] };
           }
         }
         if (Date.now() >= verifyAt) await this.revalidate(current, run);
@@ -443,7 +491,7 @@ export class FriendsAgentHost {
     for (const binding of this.rows().filter(binding => binding.pendingRemove)) await this.notifyRemoval(binding);
     if (!this.rows().some(binding => binding.active)) return;
     const sessionRef = this.friends.session?.credentialRef;
-    const { jobs, avatarAppearances, messageReceiptVersion } = await this.friends.call({ action: 'group-work' }, this.stop.signal);
+    const { jobs, avatarAppearances, messageReceiptVersion, friendMediaVersion } = await this.friends.call({ action: 'group-work' }, this.stop.signal);
     if (!Array.isArray(jobs) || this.suspended || this.stop.signal.aborted || this.friends.session?.credentialRef !== sessionRef) return;
     if (avatarAppearances === true) this.syncAppearances(sessionRef);
     const available = new Set(this.rows().filter(row => row.active).map(row => row.id));
@@ -451,7 +499,7 @@ export class FriendsAgentHost {
     const job = [...resumes, ...jobs].find(item => item && available.has(item.agentId) && !this.sourceJobs.has(item.id) &&
       (item.access === 'source' ? this.sourceJobs.size < 4 : !this.legacyRun));
     if (!job) return;
-    const active = { agentId: job.agentId, sessionRef, controller: new AbortController(), messageReceiptVersion };
+    const active = { agentId: job.agentId, sessionRef, controller: new AbortController(), messageReceiptVersion, friendMediaVersion };
     if (job.access === 'source') this.sourceJobs.set(job.id, active);
     else this.legacyRun = active;
     active.task = this.executeJob(job, active).catch(() => {}).finally(() => {
@@ -499,7 +547,7 @@ export class FriendsAgentHost {
     return !grant || !this.store.get(sourceWork, grant.jobId) || Boolean(this.sourceJobs.get(grant.jobId)?.verify);
   }
 
-  async executeJob(job, { sessionRef, controller, messageReceiptVersion }) {
+  async executeJob(job, { sessionRef, controller, messageReceiptVersion, friendMediaVersion }) {
     const scoped = job.access === 'source';
     const work = scoped && (this.store.get(sourceWork, job.id) || this.store.put(sourceWork, {
       id: job.id, agentId: job.agentId, groupId: job.groupId, access: job.access, origin: this.friends.origin,
@@ -508,6 +556,7 @@ export class FriendsAgentHost {
     const claim = scoped ? Buffer.from(this.store.vault.fingerprint(job.id, sourceWork, work.origin), 'hex').toString('base64url') : randomBytes(32).toString('base64url');
     const signal = AbortSignal.any([this.stop.signal, controller.signal]);
     let answer = work?.answer;
+    let finishPayload = work?.finishPayload;
     if (!answer) {
       let context;
       try { ({ context } = await this.friends.call({ action: 'group-claim', jobId: job.id, claim }, signal)); }
@@ -519,6 +568,7 @@ export class FriendsAgentHost {
         throw error;
       }
       let text = '';
+      let replyFiles = [];
       try {
         const local = this.authorize(job.groupId, job.agentId);
         const binding = this.store.require(bindings, job.agentId);
@@ -526,15 +576,19 @@ export class FriendsAgentHost {
         if (context.dining) {
           answer = { catalogSearch: true };
         } else {
-          const result = scoped ? await this.sourceRun(job, context, local, claim, signal) : await this.executor.execute(context, signal, {
+          const result = scoped ? await this.sourceRun(job, context, local, claim, signal) : await this.executor.execute({ ...context, acceptsReplyFiles: friendMediaVersion === 1 && messageReceiptVersion === 1 }, signal, {
             id: job.id, roomId: job.groupId, agentId: job.agentId, backend: 'codex', executionSnapshot: local.execution,
           });
           text = outputText(result);
+          if (friendMediaVersion === 1 && messageReceiptVersion === 1) {
+            replyFiles = result?.replyFiles ?? [];
+          }
         }
       } catch { /* Failed work is recorded without leaking CLI errors into the room. */ }
       if (signal.aborted) return;
-      answer ??= { text, failed: !text };
-      if (scoped) this.store.put(sourceWork, { ...this.store.require(sourceWork, job.id), answer });
+      answer ??= { text, failed: !text && !replyFiles.length, ...(replyFiles.length && { replyFiles }) };
+      answer = safeReply(this.store, answer);
+      if (scoped) ({ answer } = this.store.put(sourceWork, { ...this.store.require(sourceWork, job.id), answer }));
     }
     if (!signal.aborted && this.friends.session?.credentialRef === sessionRef) {
       for (let attempt = 0; attempt < 2; attempt++) {
@@ -543,12 +597,30 @@ export class FriendsAgentHost {
             if (!this.owns(this.store.get(sourceWork, job.id))) throw revoked();
             this.authorize(job.groupId, job.agentId, { requireReady: false });
           }
-          const wantsReceipt = messageReceiptVersion === 1 && !answer.catalogSearch && !answer.failed;
-          const payload = wantsReceipt
-            ? { content: { version: 1, parts: [{ type: 'text', text: answer.text }] }, failed: false, receiptVersion: 1 }
-            : answer;
+          if (!finishPayload && !answer.catalogSearch) {
+            answer = safeReply(this.store, answer);
+            const generatedFiles = answer.replyFiles?.map(file => ({
+              name: file.name, base64: Buffer.from(file.text, 'utf8').toString('base64'),
+            }));
+            finishPayload = messageReceiptVersion === 1 && !answer.failed
+              ? { ...(answer.text && { content: { version: 1, parts: [{ type: 'text', text: answer.text }] } }),
+                  ...(generatedFiles?.length && { generatedFiles }), failed: false, receiptVersion: 1 }
+              : { text: answer.text, failed: answer.failed };
+            if (scoped) ({ finishPayload } = this.store.put(sourceWork, {
+              ...this.store.require(sourceWork, job.id), answer, finishPayload,
+            }));
+          }
+          if (!sealedReplyStillSafe(this.store, finishPayload)) {
+            const status = await this.friends.call({ action: 'group-reply-status', jobId: job.id, claim }, signal);
+            if (status.state === 'running') {
+              await this.friends.call({ action: 'group-finish', jobId: job.id, claim, failed: true }, signal);
+            }
+            if (scoped) this.store.delete(sourceWork, job.id);
+            break;
+          }
           const result = await this.friends.call(answer.catalogSearch ? { action: 'group-dining-search', jobId: job.id, claim } :
-            { action: 'group-finish', jobId: job.id, claim, ...payload }, signal);
+            { action: 'group-finish', jobId: job.id, claim, ...finishPayload }, signal);
+          const wantsReceipt = finishPayload?.receiptVersion === 1;
           if (wantsReceipt && (result?.state !== 'finished' || !result.replyId || result.receipt?.version !== 1 ||
               result.receipt.state !== 'committed' || result.receipt.clientId !== job.id || result.receipt.messageId !== result.replyId)) {
             throw new APIError(502, 'group_reply_unconfirmed', '群聊服务尚未确认 Agent 回复');

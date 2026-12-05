@@ -245,6 +245,52 @@ try {
   await opened.waitForURL(target);
   await opened.close();
   console.log('PASS authenticated Agent committed one message and the recipient opened its exact card address');
+  const photo = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aS5kAAAAASUVORK5CYII=', 'base64');
+  const wave = Buffer.alloc(44 + 800, 128);
+  wave.write('RIFF', 0);
+  wave.writeUInt32LE(wave.length - 8, 4);
+  wave.write('WAVEfmt ', 8);
+  wave.writeUInt32LE(16, 16);
+  wave.writeUInt16LE(1, 20);
+  wave.writeUInt16LE(1, 22);
+  wave.writeUInt32LE(8000, 24);
+  wave.writeUInt32LE(8000, 28);
+  wave.writeUInt16LE(1, 32);
+  wave.writeUInt16LE(8, 34);
+  wave.write('data', 36);
+  wave.writeUInt32LE(800, 40);
+  await page.getByTestId('friends-media-input').setInputFiles([
+    { name: 'First photo.png', mimeType: 'image/png', buffer: photo },
+    { name: 'Review notes.txt', mimeType: 'text/plain', buffer: Buffer.from('Notes for review') },
+    { name: 'Audio note.wav', mimeType: 'audio/wav', buffer: wave },
+  ]);
+  await groupComposer.fill('');
+  await expect(groupSend).toBeEnabled();
+  const [mediaResponse] = await Promise.all([
+    page.waitForResponse(response => response.request().method() === 'POST' &&
+      response.request().postDataJSON()?.action === 'group-send' &&
+      response.request().postDataJSON()?.content?.parts?.some(part => part.type === 'media')),
+    groupComposer.press('Enter'),
+  ]);
+  assert.equal(mediaResponse.status(), 200, (await mediaResponse.json()).error?.code);
+  const album = page.getByTestId('friends-group-message').filter({ has: page.getByTestId('friends-media-open').filter({ hasText: 'First photo.png' }) });
+  await expect(album.getByTestId('friends-media-open')).toHaveCount(3);
+  const deliveredMedia = (await peerView()).messages.at(-1);
+  assert.deepEqual(deliveredMedia.content.parts.map(part => part.name), ['First photo.png', 'Review notes.txt', 'Audio note.wav']);
+  await album.getByTestId('friends-media-open').first().click();
+  const previewFile = page.getByRole('dialog', { name: 'First photo.png' });
+  const renderedImage = previewFile.getByRole('img', { name: 'First photo.png' });
+  await expect.poll(() => renderedImage.evaluate(image => image.naturalWidth)).toBeGreaterThan(0);
+  await previewFile.getByRole('button', { name: '下一个附件' }).click();
+  const download = page.getByRole('dialog', { name: 'Review notes.txt' }).getByRole('link', { name: '保存原件' });
+  await expect(download).toBeVisible();
+  const [saved] = await Promise.all([page.waitForEvent('download'), download.click()]);
+  assert.equal(saved.suggestedFilename(), 'Review notes.txt');
+  await page.getByRole('dialog', { name: 'Review notes.txt' }).getByRole('button', { name: '下一个附件' }).click();
+  const audio = page.getByRole('dialog', { name: 'Audio note.wav' }).locator('audio');
+  await expect.poll(() => audio.evaluate(element => element.readyState)).toBeGreaterThan(0);
+  await page.getByRole('button', { name: '关闭附件' }).click();
+  console.log('PASS Web composer sends ordered media without a caption and opens each original');
   assert.deepEqual(errors, []);
 } finally {
   await browser?.close();

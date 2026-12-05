@@ -1,4 +1,5 @@
 import PhotosUI
+import QuickLook
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
@@ -49,6 +50,9 @@ struct RoomChatView: View {
     @State private var photoSend = RoomChatPhotoSend()
     @State private var photoViewer = RoomChatPhotoViewer()
     @State private var photoError: String?
+    @State private var mediaPreviewURL: URL?
+    @State private var mediaPreviewTask: Task<Void, Never>?
+    @State private var mediaPreviewError: String?
     @State private var textAttachmentDraft = RoomOwnedTextAttachmentDraft()
     @State private var textAttachmentDraftScope: RoomOwnedTextAttachmentScope?
     @State private var showsTextFileImporter = false
@@ -404,6 +408,16 @@ struct RoomChatView: View {
             guard let previous, previous != next else { return }
             discardExcerptSubmission(previous)
         }
+        .quickLookPreview($mediaPreviewURL)
+        .onChange(of: mediaPreviewURL) { previous, _ in
+            if let previous { try? FileManager.default.removeItem(at: previous.deletingLastPathComponent()) }
+        }
+        .onChange(of: store.friendMediaScope(in: chat)) { _, _ in clearMediaPreview() }
+        .onChange(of: store.accountSessionID) { _, _ in clearMediaPreview() }
+        .alert("Couldn’t open attachment", isPresented: Binding(
+            get: { mediaPreviewError != nil }, set: { if !$0 { mediaPreviewError = nil } }
+        )) { Button("OK", role: .cancel) { mediaPreviewError = nil } }
+        message: { Text(mediaPreviewError ?? "") }
         .onChange(of: photoScope) { _, _ in clearPhotoAccess() }
         .onChange(of: textAttachmentScope) { _, scope in
             if textAttachmentDraftScope != nil && textAttachmentDraftScope != scope {
@@ -423,6 +437,7 @@ struct RoomChatView: View {
             textAttachmentDraftScope = scope
         }
         .onDisappear {
+            clearMediaPreview()
             clearTextAttachmentDraft()
             excerptReview = nil
             if let excerpt, excerptSubmission == nil { discardExcerptSubmission(excerpt) }
@@ -802,6 +817,30 @@ struct RoomChatView: View {
         }
     }
 
+    private func clearMediaPreview() {
+        mediaPreviewTask?.cancel()
+        mediaPreviewTask = nil
+        if let url = mediaPreviewURL { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        mediaPreviewURL = nil
+    }
+
+    private func openMedia(_ file: RoomFriendMediaFile, for message: RoomMessage) {
+        clearMediaPreview()
+        mediaPreviewTask = Task {
+            do {
+                let url = try await store.previewFriendMedia(file, messageID: message.id, chat: chat)
+                if Task.isCancelled {
+                    try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+                } else {
+                    mediaPreviewURL = url
+                }
+            } catch is CancellationError {
+            } catch {
+                if !Task.isCancelled { mediaPreviewError = error.localizedDescription }
+            }
+        }
+    }
+
     @ViewBuilder
     private func messageRow(_ message: RoomMessage, previous: RoomMessage?, scroll: ScrollViewProxy) -> some View {
         let startsGroup = previous.map { !message.hasSameAuthor(as: $0) } ?? true
@@ -838,6 +877,8 @@ struct RoomChatView: View {
                     }
                 } : nil, reactions: reactions, onOpenPhoto: message.friendImage != nil && photoScope != nil ? {
                     photoViewer = RoomChatPhotoViewer(scope: photoScope, messageID: message.id)
+                } : nil, onOpenMedia: store.friendMediaScope(in: chat) != nil ? { file in
+                    openMedia(file, for: message)
                 } : nil)
                 .accessibilityIdentifier("room-message-\(message.id)")
         }
@@ -1611,6 +1652,7 @@ private struct RoomMessageBubble: View {
     let onShare: (() -> Void)?
     let reactions: RoomFriendReactionMenu?
     let onOpenPhoto: (() -> Void)?
+    var onOpenMedia: ((RoomFriendMediaFile) -> Void)? = nil
 
     @ScaledMetric(relativeTo: .body) private var oppositeInset = 39
 
@@ -1621,7 +1663,7 @@ private struct RoomMessageBubble: View {
 
     var body: some View {
         let blocks = usesMarkdownBlocks ? RoomAgentMarkdownBlock.parse(message.text) : nil
-        let combinesAccessibilityChildren = message.replyTo == nil && onOpenPhoto == nil && message.friendWebLink == nil && blocks == nil
+        let combinesAccessibilityChildren = message.replyTo == nil && onOpenPhoto == nil && message.friendWebLink == nil && message.friendMedia == nil && blocks == nil
         HStack {
             if message.isMine { Spacer(minLength: min(oppositeInset, 76)) }
             VStack(alignment: .leading, spacing: 4) {
@@ -1745,6 +1787,16 @@ private struct RoomMessageBubble: View {
                 }
             } else {
                 rendered(message.text)
+            }
+            if let onOpenMedia, let files = message.friendMedia {
+                ForEach(files) { file in
+                    Button { onOpenMedia(file) } label: {
+                        Label(file.name, systemImage: file.icon)
+                            .frame(minHeight: 44)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("room-friend-media-open-\(file.id)")
+                }
             }
             ForEach(Array(message.textAttachments.enumerated()), id: \.offset) { index, file in
                 RoomTextAttachmentLabel(file: file)

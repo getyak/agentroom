@@ -1,15 +1,34 @@
 import { APIError } from './store.mjs';
 
-export function messageInputText(input) {
-  if (input.content === undefined) return input.text;
+const invalidContent = () => new APIError(400, 'invalid_message_content', '无法识别消息内容');
+const mediaId = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
+
+export function messageInput(input, textLimit) {
+  if (input.content === undefined) return { text: input.text };
   const { content } = input;
-  const part = content?.parts?.[0];
   if (input.text !== undefined || content?.version !== 1 || !Array.isArray(content.parts) ||
-      content.parts.length !== 1 || part?.type !== 'text' || typeof part.text !== 'string' ||
-      Object.keys(content).length !== 2 || Object.keys(part).length !== 2) {
-    throw new APIError(400, 'invalid_message_content', '无法识别消息内容');
+      !content.parts.length || content.parts.length > 11 || Object.keys(content).length !== 2) {
+    throw invalidContent();
   }
-  return part.text;
+
+  const parts = [];
+  const files = new Set();
+  let text;
+  for (const part of content.parts) {
+    if (part?.type === 'text' && typeof part.text === 'string' && Object.keys(part).length === 2 && text === undefined) {
+      if (part.text.length > textLimit) throw invalidContent();
+      text = part.text.trim();
+      if (text) parts.push({ type: 'text', text });
+    } else if (part?.type === 'media' && typeof part.id === 'string' && mediaId.test(part.id) &&
+        Object.keys(part).length === 2 && !files.has(part.id)) {
+      files.add(part.id);
+      parts.push({ type: 'media', id: part.id });
+    } else {
+      throw invalidContent();
+    }
+  }
+  if (files.size > 10 || (!files.size && !text)) throw invalidContent();
+  return { text: text || '[附件]', ...(files.size && { parts }) };
 }
 
 export function messageContent(text, image) {

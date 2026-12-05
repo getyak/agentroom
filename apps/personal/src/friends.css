@@ -313,3 +313,23 @@
 
 .friends-failure { display: grid; gap: 6px; }
 .friends-failure p { margin: 0; }
+
+.friends-media-cards { display: grid; gap: 6px; min-width: 0; }
+.friends-media-album { grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); }
+.friends-media-card, .friends-media-draft-file {
+  display: flex; align-items: center; gap: 8px; min-width: 0;
+}
+.friends-media-card {
+  text-align: start; padding: 8px 10px; border: 1px solid currentColor; border-radius: 10px;
+}
+.friends-media-card span, .friends-media-draft-file span { flex: 1; overflow-wrap: anywhere; }
+.friends-media-card small { white-space: nowrap; }
+.friends-media-draft { display: flex; flex-wrap: wrap; gap: 6px; margin-block: 4px; }
+.friends-media-draft-file { padding: 4px 8px; border-radius: 8px; border: 1px solid currentColor; }
+.friends-media-viewer { width: min(42rem, calc(100vw - 2rem)); max-height: 90vh; border: none; border-radius: 14px; }
+.friends-media-viewer::backdrop { background: rgb(0 0 0 / 70%); }
+.friends-media-viewer header, .friends-media-viewer footer {
+  display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-block: 8px;
+}
+.friends-media-viewer img, .friends-media-viewer video { display: block; max-width: 100%; max-height: 65vh; margin-inline: auto; }
+.friends-media-viewer a { display: inline-flex; gap: 8px; align-items: center; margin-block: 8px; }

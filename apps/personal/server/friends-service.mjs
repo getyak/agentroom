@@ -8,7 +8,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { APIError, digest } from './store.mjs';
 import { readContactLabelName } from './contact-label-name.mjs';
 import { FriendGroups, friendGroupActions } from './friends-groups.mjs';
-import { committedReceipt, messageContent, messageInputText, wantsSendReceipt } from './friends-message-content.mjs';
+import { committedReceipt, messageContent, messageInput, wantsSendReceipt } from './friends-message-content.mjs';
+import { FriendMessageMedia, friendMediaActions } from './friends-message-media.mjs';
 import { diningActions, loadDiningCatalog } from './friends-dining.mjs';
 import { FriendsAccounts, friendsMailFromEnv, sessionSeconds } from './friends-account.mjs';
 import { readFriendsLoginDevice } from './friends-login-device.mjs';
@@ -110,6 +111,7 @@ const actionFields = {
   'mobile-push-register': ['token', 'groupMessages'], 'mobile-push-unregister': [],
   'mobile-push-event': ['sourceId', 'noticeId', 'kind'],
   ...friendGroupActions,
+  ...friendMediaActions,
   ...diningActions,
   ...agentCardActions,
   ...ownedWorkspaceRelayActions,
@@ -128,6 +130,12 @@ const secureHeaders = {
   'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY',
   'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+};
+const staticHeaders = {
+  ...secureHeaders,
+  'Content-Security-Policy': secureHeaders['Content-Security-Policy'].replace(
+    "img-src 'self' data:;", "img-src 'self' data: blob:; media-src blob:;",
+  ),
 };
 const contentTypes = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' };
 
@@ -355,6 +363,7 @@ class FriendDirectory {
     this.db.prepare("INSERT OR IGNORE INTO settings VALUES ('browser_key', ?)").run(randomBytes(32).toString('base64url'));
     this.browserKey = this.db.prepare("SELECT value FROM settings WHERE key='browser_key'").get().value;
     this.groups = new FriendGroups(this, dataDir, diningCatalog);
+    this.media = new FriendMessageMedia(this);
   }
 
   revision(code) {
@@ -750,8 +759,9 @@ class FriendDirectory {
     return row;
   }
 
-  message(row, image) {
-    return { id: row.id, from: row.sender, text: row.text, content: messageContent(row.text, image),
+  message(row, image, mediaEligible = false) {
+    const content = (mediaEligible && this.media.content(row.id)) || messageContent(row.text, image);
+    return { id: row.id, from: row.sender, text: row.text, content,
       ...(image && { image }), createdAt: new Date(row.created_at).toISOString(),
       ...(row.reply_to && { replyTo: row.reply_to }) };
   }
@@ -761,6 +771,12 @@ class FriendDirectory {
     const { following, followsYou } = this.followState(code, peer);
     if (this.row(code, peer)?.state !== 'accepted' && !(following && followsYou)) throw forbidden();
     return pair;
+  }
+
+  mediaDirectAccess(code, peer) {
+    const normalized = peerCode(peer);
+    const pair = this.directImagePair(code, normalized);
+    return { pair, audience: String(this.row(code, normalized).version) };
   }
 
   directImagePair(code, peer) {
@@ -848,7 +864,7 @@ class FriendDirectory {
 
   projectDirectMessages(rows, code, verified, includeOutgoingReceipts, imageEligible) {
     const messages = rows.map(message => ({
-      ...this.message(message),
+      ...this.message(message, undefined, imageEligible),
       ...(verified && includeOutgoingReceipts && message.sender === code &&
         { outgoingClientId: message.client_id, receipt: committedReceipt(message.client_id, message.id) }),
     }));
@@ -1172,20 +1188,22 @@ class FriendDirectory {
   }
 
   send(code, input, image) {
-    const peer = peerCode(input.code), text = validString(messageInputText(input), 4000), clientId = receiptKey(input.clientId);
+    const peer = peerCode(input.code), clientId = receiptKey(input.clientId);
+    const payload = messageInput(input, 4000);
+    const text = validString(payload.text, 4000);
     const requestedReceipt = wantsSendReceipt(input);
     const result = (row, stored) => ({
-      message: this.message(row, stored && directImageDescriptor(stored)),
+      message: this.message(row, stored && directImageDescriptor(stored), Boolean(payload.parts)),
       ...(requestedReceipt && { receipt: committedReceipt(clientId, row.id) }),
     });
     const replyTo = input.replyTo ?? null;
     return this.transaction(() => {
-      const [low, high] = image ? this.directImagePair(code, peer) : this.messagePair(code, peer);
+      const [low, high] = image || payload.parts ? this.directImagePair(code, peer) : this.messagePair(code, peer);
       const old = this.db.prepare('SELECT * FROM messages WHERE sender=? AND client_id=?').get(code, clientId);
       if (old) {
         const stored = this.db.prepare('SELECT input_hash, width, height, byte_size FROM friend_direct_images WHERE message_id=?').get(old.id);
         if (old.low !== low || old.high !== high || old.text !== text || old.reply_to !== replyTo ||
-            stored?.input_hash !== image?.inputHash) throw conflict();
+            stored?.input_hash !== image?.inputHash || !this.media.matches(old.id, payload.parts)) throw conflict();
         return result(old, stored);
       }
       if (replyTo && !this.db.prepare('SELECT 1 FROM messages WHERE id=? AND low=? AND high=?').get(replyTo, low, high)) {
@@ -1206,6 +1224,7 @@ class FriendDirectory {
         this.db.prepare('INSERT INTO friend_direct_images VALUES (?, ?, ?, ?, ?, ?, ?)')
           .run(message.id, code, image.inputHash, image.width, image.height, image.byte_size, image.data);
       }
+      if (payload.parts) this.media.attach(code, this.media.destination(code, { code: peer }), message.id, payload.parts);
       this.mobilePush.enqueue(peer, { kind: 'friend', noticeId: code, eventId: message.id });
       this.bump(code, peer);
       return result(message, image);
@@ -1237,7 +1256,7 @@ function staticFile(response, directory, pathname) {
   const mime = file && contentTypes[extname(file)];
   const path = file && join(directory, file);
   if (!mime || !existsSync(path) || !statSync(path).isFile()) return false;
-  response.writeHead(200, { ...secureHeaders, 'Content-Type': mime, ...(file.startsWith('assets/') ? { 'Cache-Control': 'public, max-age=86400' } : {}) });
+  response.writeHead(200, { ...(file.endsWith('.html') ? staticHeaders : secureHeaders), 'Content-Type': mime, ...(file.startsWith('assets/') ? { 'Cache-Control': 'public, max-age=86400' } : {}) });
   const stream = createReadStream(path);
   stream.on('error', () => response.destroy());
   response.on('close', () => stream.destroy());
@@ -1729,6 +1748,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           profileAgents: directory.profileAgents(person.code),
           messageReactions: true,
           ...(!accountIdentity.browser && { agentExcerptDrafts: true, outgoingMessageReceipts: true }),
+          friendMediaVersion: 1,
           requestActors: true,
           friendJoinActor: true,
           readPositions: true,
@@ -1769,11 +1789,15 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       }
       const emailDiscoveryAction = input.action === 'lookup-email' || input.action === 'set-email-discovery';
       const sessionAction = input.action === 'auth-sessions' || input.action === 'auth-revoke-session';
-      const accountAction = emailDiscoveryAction || sessionAction || Object.hasOwn(diningActions, input.action) ||
+      const mediaAction = Object.hasOwn(friendMediaActions, input.action);
+      const mediaSend = input.generatedFiles !== undefined ||
+        Array.isArray(input.content?.parts) && input.content.parts.some(part => part?.type === 'media');
+      if ((mediaAction || mediaSend) && !session) throw mustLogin();
+      const accountAction = emailDiscoveryAction || sessionAction || mediaAction || Object.hasOwn(diningActions, input.action) ||
         ['contact-preferences-set', 'read-position', 'conversation-read', 'message-history', 'conversation-preferences-set',
           'conversation-draft', 'conversation-draft-set', 'conversation-draft-clear', 'group-share-excerpt'].includes(input.action);
       if (accountAction && !session) throw mustLogin();
-      const actorPinned = accountAction ||
+      const actorPinned = accountAction || (mediaSend && input.action !== 'group-finish') ||
         (input.actorCode !== undefined && ['request', 'respond', 'group-answer', 'invite', 'join', 'auth-logout'].includes(input.action));
       if (actorPinned && (!session || input.actorCode !== session.code)) throw loginChanged();
       if (input.action === 'auth-start') {
@@ -1887,7 +1911,8 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       }
       if (replying && (typeof input.replyTo !== 'string' || !messagePattern.test(input.replyTo))) throw invalid();
       const device = session?.device || digest(identity.token);
-      if (input.action === 'group-work') checkRate(buckets, `group-worker:${code}:${device}`, 40);
+      if (mediaAction) checkRate(buckets, `message-media:${code}`, 900);
+      else if (input.action === 'group-work') checkRate(buckets, `group-worker:${code}:${device}`, 40);
       else if (input.action === 'watch') checkRate(buckets, `watch:${digest(identity.token)}`, 36);
       else if (['read-position', 'conversation-read', 'message-history', 'conversation-draft', 'conversation-draft-set', 'conversation-draft-clear'].includes(input.action)) {
         checkRate(buckets, `${input.action}:${digest(identity.token)}`, 90);
@@ -1951,6 +1976,10 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
         case 'message-history': result = directory.messageHistory(code, input); break;
         case 'read-position': result = directory.readPosition(code, input); break;
         case 'conversation-read': result = directory.setConversationRead(code, input); break;
+        case 'media-start': result = directory.media.start(code, input); break;
+        case 'media-append': result = directory.media.append(code, input); break;
+        case 'media-abandon': result = directory.media.abandon(code, input); break;
+        case 'media-read': result = directory.media.read(code, input); break;
         case 'send':
           result = directory.send(code, input);
           mobilePush.kick();
@@ -1999,11 +2028,15 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           result = directory.groups.agent(code, device, input, input.action === 'group-agent-remove',
             Object.hasOwn(input, 'mobileSource') ? authorizeMobileWrite(input.mobileSource) : undefined);
           break;
+        case 'group-reply-status':
+          if (identity.browser || !session) throw forbidden();
+          result = directory.groups.replyStatus(code, device, input);
+          break;
         case 'group-work':
         case 'group-claim':
         case 'group-finish':
           if (identity.browser) throw forbidden();
-          result = input.action === 'group-work' ? { ...directory.groups.work(code, device), avatarAppearances: true, messageReceiptVersion: 1 } :
+          result = input.action === 'group-work' ? { ...directory.groups.work(code, device), avatarAppearances: true, messageReceiptVersion: 1, ...(session && { friendMediaVersion: 1 }) } :
             input.action === 'group-claim' ? directory.groups.claim(code, device, input) : directory.groups.finish(code, device, input);
           break;
         case 'group-dining-search':

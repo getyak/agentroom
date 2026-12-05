@@ -90,3 +90,36 @@ test('isolated auth keeps one private owner file, rejects conflicting sources, a
   await writeFile(auth, JSON.stringify({ auth_mode: 'apikey', OPENAI_API_KEY: 'SYNTHETIC_OWNER_AUTH', tokens: { access_token: 'a', id_token: 'i', account_id: 'c' } }));
   await assert.rejects(guestCodexSession(room, deps), /认证存储/);
 });
+
+test('a Friends group execution stages a generated text attachment within the active tool grant', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'play-group-file-'));
+  const store = new PersonalStore(dir);
+  let attachmentScope = true;
+  const executor = createPlayExecutor(store, {
+    groupReplyFiles: true,
+    authorize() {
+      if (!attachmentScope) throw new APIError(403, 'group_access_denied', 'The group grant changed');
+    },
+    async execute({ toolSession }) {
+      assert.deepEqual(toolSession.toolNames, ['room_read', 'group_reply_file']);
+      const send = (name, text, callId) => fetch(toolSession.endpoint, {
+        method: 'POST', headers: { authorization: 'Bearer ' + toolSession.token, 'content-type': 'application/json' },
+        body: JSON.stringify({ name: 'group_reply_file', arguments: { name, text }, callId }),
+      });
+      assert.equal((await send('../private.txt', 'Do not stage paths', 'bad-path')).status, 400);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const staged = await send('Workshop notes.md', '# Summary\nCollect the agreed examples.', 'generated-text');
+        assert.equal(staged.status, 200);
+        assert.deepEqual((await staged.json()).result, { staged: true, name: 'Workshop notes.md' });
+      }
+      attachmentScope = false;
+      assert.equal((await send('No longer allowed.txt', 'This is outside the grant.', 'revoked')).status, 403);
+      return { markdown: 'Here are the workshop notes.' };
+    },
+  });
+  t.after(async () => { await executor.close(); store.close(); await rm(dir, { recursive: true, force: true }); });
+  const result = await executor.execute({ acceptsReplyFiles: true }, new AbortController().signal,
+    { id: 'job_file', roomId: 'pr_file', backend: 'fixture' });
+  assert.deepEqual(result, { markdown: 'Here are the workshop notes.',
+    replyFiles: [{ name: 'Workshop notes.md', text: '# Summary\nCollect the agreed examples.' }] });
+});

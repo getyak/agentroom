@@ -2590,6 +2590,60 @@ final class RoomStore {
         Self.fingerprint(account.origin.absoluteString + "\n" + account.token)
     }
 
+    func friendMediaScope(in chat: RoomChat) -> RoomFriendsHistoryContext.Scope? {
+        guard contactState?.friendMediaVersion == 1, let scope = friendsConversationScope(in: chat) else { return nil }
+        if chat.kind == .friend, case .accepted = scope { return scope }
+        return chat.kind == .group ? scope : nil
+    }
+
+    func previewFriendMedia(_ file: RoomFriendMediaFile, messageID: String, chat: RoomChat) async throws -> URL {
+        struct Chunk: Decodable, Sendable {
+            let file: RoomFriendMediaFile
+            let offset: Int
+            let base64: String
+        }
+        guard let current = account, let scope = friendMediaScope(in: chat), file.isSupported else { throw CancellationError() }
+        let sessionID = accountSessionID
+        func requireAccess() throws {
+            try Task.checkCancellation()
+            guard accountSessionID == sessionID, account?.token == current.token, friendMediaScope(in: chat) == scope,
+                  messages[chat.id]?.contains(where: { $0.id == messageID && $0.friendMedia?.contains(file) == true }) == true
+            else { throw CancellationError() }
+        }
+        let service = FriendsTransport(http: http, origin: current.origin)
+        let key = chat.kind == .group ? "groupId" : "code"
+        let fields = ["actorCode": current.profile.code, key: chat.id, "id": file.id, "messageId": messageID]
+        let directory = FileManager.default.temporaryDirectory.appending(path: "FriendMedia-" + UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+                                                attributes: [.protectionKey: FileProtectionType.complete])
+        var opened = false
+        defer { if !opened { try? FileManager.default.removeItem(at: directory) } }
+        let destination = directory.appending(component: file.name)
+        guard FileManager.default.createFile(atPath: destination.path, contents: nil) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        let output = try FileHandle(forWritingTo: destination)
+        defer { try? output.close() }
+        var hash = SHA256()
+        for offset in stride(from: 0, to: file.bytes, by: RoomFriendMediaFile.chunkBytes) {
+            try requireAccess()
+            let chunk = try await service.action(Chunk.self, "media-read", token: current.token,
+                                                  fields: fields, numbers: ["offset": offset], maximumResponseBytes: 80_000)
+            try requireAccess()
+            guard chunk.file == file, chunk.offset == offset, let data = Data(base64Encoded: chunk.base64),
+                  data.count == min(RoomFriendMediaFile.chunkBytes, file.bytes - offset) else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            try output.write(contentsOf: data)
+            hash.update(data: data)
+        }
+        guard hash.finalize().map({ String(format: "%02x", $0) }).joined() == file.sha256 else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        opened = true
+        return destination
+    }
+
     func canSendFriendImage(in chat: RoomChat, scope: RoomFriendImageScope) -> Bool {
         supportsFriendImageWrites && friendImageScope(in: chat) == scope && friendImageEligibility[chat.id] == scope
     }
@@ -4795,7 +4849,7 @@ final class RoomStore {
                                                                 messageID: message.id, required: contactState?.messageReceiptVersion == 1),
                            isAgent: isAgent, senderId: message.agentId ?? message.from,
                            targetAgentName: target, agentJobState: message.jobState, replyTo: message.replyTo,
-                           friendReactions: message.reactions ?? [], friendWebLink: message.content?.link)
+                           friendReactions: message.reactions ?? [], friendWebLink: message.content?.link, friendMedia: message.content?.files)
     }
 
     private func friendMessage(_ message: FriendMessage, chat: RoomChat, account: AccountCredentials) -> RoomMessage {
@@ -4806,7 +4860,7 @@ final class RoomStore {
                                                                 messageID: message.id, required: contactState?.messageReceiptVersion == 1) : nil,
                            senderId: message.from, replyTo: message.replyTo,
                            friendImage: message.image?.isSupported == true ? message.image : nil,
-                           friendReactions: message.reactions ?? [], friendWebLink: message.content?.link)
+                           friendReactions: message.reactions ?? [], friendWebLink: message.content?.link, friendMedia: message.content?.files)
     }
 
     private func sharedChat(_ card: RoomSharedCard) -> RoomChat {

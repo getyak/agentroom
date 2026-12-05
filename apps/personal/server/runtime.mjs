@@ -827,8 +827,10 @@ export class PersonalWorker {
     try {
       if (useTools) session = await creation.runtime.session(threadId, runId, signal);
       else if (useChatTools) {
-        const tools = [...(useMCPTools ? MCP_AGENT_TOOLS : []), ...(run.workingProject && creation ? projectTools : [])];
+        const replyFiles = this.options.friendsReplyFiles?.tools(threadId, runId) ?? [];
+        const tools = [...(useMCPTools ? MCP_AGENT_TOOLS : []), ...(run.workingProject && creation ? projectTools : []), ...replyFiles];
         const call = (context, name, args, callId) => {
+          if (replyFiles.some(tool => tool.name === name)) return this.options.friendsReplyFiles.call(threadId, runId, args, callId);
           if (name === 'mcp_search') return this.options.mcpAccess.search(context, args);
           if (name === 'mcp_request') return this.options.mcpAccess.request(context, args, callId);
           return creation.readProject(context, name, args);

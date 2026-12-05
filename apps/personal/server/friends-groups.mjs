@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { APIError, digest } from './store.mjs';
 import { readSharedAppearance } from './peer-avatars.mjs';
 import { FriendsDining } from './friends-dining.mjs';
-import { committedReceipt, messageContent, messageInputText, wantsSendReceipt } from './friends-message-content.mjs';
+import { generatedReplyFiles } from './friends-message-media.mjs';
+import { committedReceipt, messageContent, messageInput, wantsSendReceipt } from './friends-message-content.mjs';
 
 export const friendGroupActions = {
   'group-create': ['title', 'people', 'clientId'],
@@ -17,7 +18,8 @@ export const friendGroupActions = {
   'group-agent-remove': ['groupId', 'agentId', 'mobileSource'],
   'group-work': [],
   'group-claim': ['jobId', 'claim'],
-  'group-finish': ['jobId', 'claim', 'text', 'content', 'failed', 'receiptVersion'],
+  'group-finish': ['jobId', 'claim', 'text', 'content', 'generatedFiles', 'failed', 'receiptVersion'],
+  'group-reply-status': ['jobId', 'claim'],
   'group-dining-search': ['jobId', 'claim'],
 };
 export const friendGroupID = /^fg_[0-9a-f-]{36}$/;
@@ -351,11 +353,15 @@ export class FriendGroups {
     this.db.prepare("UPDATE friend_group_jobs SET state='failed' WHERE agent_id=? AND state IN ('queued','running')").run(agentId);
   }
 
-  rowMessage(row, outgoingFor) {
+  mediaAudience(groupId) {
+    return shareAudience(groupId, this.members(groupId));
+  }
+
+  rowMessage(row, outgoingFor, mediaEligible = false) {
     const now = this.directory.clock();
     const expired = row.job_state === 'queued' && row.created_at + MAX_WAIT <= now ||
       row.job_state === 'running' && leaseEnds(row.created_at, row.claimed_at, row.source_job) <= now;
-    return { id: row.id, from: row.sender, name: row.author_name, text: row.text, content: messageContent(row.text), createdAt: format(row.created_at),
+    return { id: row.id, from: row.sender, name: row.author_name, text: row.text, content: (mediaEligible && this.directory.media.content(row.id)) || messageContent(row.text), createdAt: format(row.created_at),
       ...(row.agent_id && { agentId: row.agent_id }),
       ...(outgoingFor === row.sender && !row.agent_id && row.client_id &&
         { outgoingClientId: row.client_id, receipt: committedReceipt(row.client_id, row.id) }),
@@ -364,7 +370,7 @@ export class FriendGroups {
       ...(row.job_state && { jobState: expired ? 'failed' : row.job_state }) };
   }
 
-  history(groupId, after, limit, through = Number.MAX_SAFE_INTEGER, outgoingFor, start) {
+  history(groupId, after, limit, through = Number.MAX_SAFE_INTEGER, outgoingFor, start, mediaEligible = false) {
     const order = start === undefined ? 'DESC' : 'ASC';
     const rows = this.db.prepare(`
       SELECT m.*,COALESCE(a.name,p.name) AS author_name,j.state AS job_state,j.claimed_at,
@@ -378,11 +384,11 @@ export class FriendGroups {
       WHERE m.group_id=? AND m.seq>? AND (m.source_seq IS NULL OR m.source_seq>?) AND m.seq<=? AND m.seq>? ORDER BY m.seq ${order} LIMIT ?
     `).all(after, after, groupId, after, after, through, start ?? after, limit);
     if (start === undefined) rows.reverse();
-    return rows.map(row => this.rowMessage(row, outgoingFor));
+    return rows.map(row => this.rowMessage(row, outgoingFor, mediaEligible));
   }
 
   messagePage(group, verified, through, outgoingFor) {
-    const messages = this.history(group.id, group.joined_after, verified ? 101 : 100, through, outgoingFor);
+    const messages = this.history(group.id, group.joined_after, verified ? 101 : 100, through, outgoingFor, undefined, verified);
     const hasMore = messages.length > 100;
     if (hasMore) messages.shift();
     if (verified) this.directory.attachReactions('group', messages);
@@ -393,7 +399,7 @@ export class FriendGroups {
     const group = this.joined(code, groupId);
     const after = this.visibleMessage(group, afterMessageId);
     if (!after) return { reset: true, historyScope: this.historyScope(group, code) };
-    const rows = this.history(group.id, group.joined_after, 51, undefined, code, after.seq);
+    const rows = this.history(group.id, group.joined_after, 51, undefined, code, after.seq, true);
     const messages = rows.slice(0, 50);
     this.directory.attachReactions('group', messages);
     return { messages, more: rows.length > 50, historyScope: this.historyScope(group, code) };
@@ -455,10 +461,11 @@ export class FriendGroups {
   }
 
   send(code, input, sharingExcerpt = false) {
-    const trimmed = clean(messageInputText(input), 4000), clientId = id(input.clientId);
+    const payload = messageInput(input, 4000), clientId = id(input.clientId);
+    const trimmed = clean(payload.text, 4000);
     const requestedReceipt = wantsSendReceipt(input);
     const result = row => ({
-      message: this.rowMessage(row),
+      message: this.rowMessage(row, undefined, Boolean(payload.parts)),
       ...(requestedReceipt && { receipt: committedReceipt(clientId, row.id) }),
     });
     const text = sharingExcerpt ? input.text : trimmed;
@@ -476,7 +483,8 @@ export class FriendGroups {
       `).get(code, clientId);
       if (old) {
         if (old.group_id !== group.id || old.text !== text || old.target_agent_id !== target ||
-            old.reply_to !== replyTo || old.share_audience !== audienceVersion) throw conflict();
+            old.reply_to !== replyTo || old.share_audience !== audienceVersion ||
+            !this.directory.media.matches(old.id, payload.parts)) throw conflict();
         return result(old);
       }
       if (sharingExcerpt && audienceVersion !== shareAudience(group.id, this.members(group.id))) {
@@ -496,6 +504,9 @@ export class FriendGroups {
         INSERT INTO friend_group_messages(id,group_id,sender,text,client_id,target_agent_id,created_at,reply_to,share_audience)
         VALUES (?,?,?,?,?,?,?,?,?)
       `).run(messageId, group.id, code, text, clientId, target, stamp, replyTo, audienceVersion);
+      if (payload.parts) {
+        this.directory.media.attach(code, this.directory.media.destination(code, { groupId: group.id }), messageId, payload.parts);
+      }
       if (agent) this.db.prepare(`
         INSERT INTO friend_group_jobs(id,group_id,agent_id,trigger_id,owner,state,created_at) VALUES (?,?,?,?,?,'queued',?)
       `).run(randomUUID(), group.id, agent.id, messageId, agent.owner, stamp);
@@ -576,6 +587,15 @@ export class FriendGroups {
     });
   }
 
+  replyStatus(code, device, input) {
+    return this.directory.transaction(() => {
+      const job = this.job(code, device, input);
+      this.joined(code, job.group_id);
+      if (job.claim_hash !== digest(input.claim)) throw conflict();
+      return { state: job.state, ...(job.reply_id && { receipt: committedReceipt(job.id, job.reply_id) }) };
+    }, false);
+  }
+
   finish(code, device, input, diningSearch = false) {
     if (typeof input.failed !== 'boolean') throw invalid();
     const requestedReceipt = wantsSendReceipt(input);
@@ -583,8 +603,16 @@ export class FriendGroups {
       replyId, state,
       ...(requestedReceipt && replyId && { receipt: committedReceipt(input.jobId, replyId) }),
     });
-    const text = input.failed || diningSearch ? null : clean(messageInputText(input), 12000);
-    const completion = digest(JSON.stringify({ text, failed: input.failed, ...(diningSearch && { diningSearch }) }));
+    const files = generatedReplyFiles(input.generatedFiles);
+    if (files.length && (input.failed || diningSearch)) throw invalid();
+    const payload = input.failed || diningSearch ? null : messageInput(input, 12000);
+    if (files.length && payload.parts) throw invalid();
+    const caption = payload && (payload.text !== undefined ? clean(payload.text, 12000) : null);
+    const text = caption ?? (files.length ? '[附件]' : null);
+    if (payload && text === null) throw invalid();
+    const completion = digest(JSON.stringify({ text, failed: input.failed, ...(diningSearch && { diningSearch }),
+      ...(payload?.parts && { parts: payload.parts }),
+      ...(files.length && { files: files.map(({ name, sha256 }) => ({ name, sha256 })) }) }));
     return this.directory.transaction(() => {
       const job = this.job(code, device, input);
       this.joined(code, job.group_id);
@@ -607,6 +635,12 @@ export class FriendGroups {
       if (replyId) this.db.prepare(`
         INSERT INTO friend_group_messages(id,group_id,sender,agent_id,text,created_at,source_seq) VALUES (?,?,?,?,?,?,?)
       `).run(replyId, job.group_id, code, job.agent_id, replyText, this.directory.clock(), job.context_after + 1);
+      if (replyId && payload?.parts) {
+        this.directory.media.attach(code, this.directory.media.destination(code, { groupId: job.group_id }), replyId, payload.parts);
+      }
+      if (replyId && files.length) {
+        this.directory.media.commitGeneratedReply(code, this.directory.media.destination(code, { groupId: job.group_id }), replyId, caption, files);
+      }
       this.db.prepare('UPDATE friend_group_jobs SET state=?,reply_id=?,completion_hash=? WHERE id=?')
         .run(state, replyId, completion, job.id);
       this.bump(job.group_id);

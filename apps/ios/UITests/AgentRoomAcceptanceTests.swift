@@ -426,6 +426,19 @@ final class AgentRoomAcceptanceTests: XCTestCase {
     }
 
     @MainActor
+    func testFriendsAttachmentOpensOriginal() async throws {
+        struct FileReceipt: Decodable { let id: String; let name: String }
+        continueAfterFailure = false
+        let (app, endpoint) = try await openIMFixture()
+        defer { app.terminate() }
+
+        let incoming: FileReceipt = try await read("send-friend-file", at: endpoint)
+        tap(identified("room-friend-media-open-" + incoming.id, in: app))
+        wait(app.textViews["The original file arrived from the desktop account."], timeout: 18)
+        capture("Original Friends attachment", in: app)
+    }
+
+    @MainActor
     func testFriendsHistorySurvivesRelaunchBeforeConversationNetworkReply() async throws {
         continueAfterFailure = false
         let (app, endpoint) = try await openIMFixture()

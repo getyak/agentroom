@@ -700,6 +700,17 @@ control = createServer(async (request, response) => {
         content: { version: 1, parts: [{ type: 'text', text: target }] } }, peerAuth);
       return responseJSON(response, { id: message.id });
     }
+    if (command === 'send-friend-file') {
+      const id = randomUUID(), bytes = Buffer.from('The original file arrived from the desktop account.');
+      const actorCode = peer.profile.code, code = phone.profile.code, name = 'Friend Original.txt';
+      const { offset } = await friend({ action: 'media-start', actorCode, code, id, name, mime: 'text/plain',
+        bytes: bytes.length, sha256: digest(bytes) }, peerAuth);
+      if (offset !== 0) return responseJSON(response, {}, 409);
+      await friend({ action: 'media-append', actorCode, id, offset, base64: bytes.toString('base64') }, peerAuth);
+      await friend({ action: 'send', actorCode, code, clientId: randomUUID(), receiptVersion: 1,
+        content: { version: 1, parts: [{ type: 'media', id }] } }, peerAuth);
+      return responseJSON(response, { id, name });
+    }
     if (command === 'opened-friend-link') {
       friendLinkOpened = true;
       response.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }).end('Friend link opened');

@@ -12,6 +12,7 @@ const signInActions = new Set(['auth-start', 'auth-verify', 'auth-provider-start
 const signInCompletions = new Set(['auth-verify', 'auth-provider-finish']);
 const signInStarts = new Set(['register', 'auth-start', 'auth-provider-start']);
 const verifiedActorActions = new Set([
+  'media-start', 'media-append', 'media-abandon', 'media-read',
   'card-received', 'card-received-answer', 'card-received-handoff', 'contact-preferences-set', 'read-position', 'message-history',
   'card-sent-requests', 'card-sent-request-open', 'card-sent-request-withdraw', 'card-owned-shares',
   'conversation-preferences-set', 'conversation-read', 'conversation-draft', 'conversation-draft-set', 'conversation-draft-clear', 'group-share-excerpt',
