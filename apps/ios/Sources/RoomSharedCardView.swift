@@ -328,7 +328,6 @@ struct RoomContactAgentsView: View {
         .contentMargins(.top, 10, for: .scrollContent)
         .navigationTitle("Contact")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarVisibility(.hidden, for: .tabBar)
         .toolbar {
             if profile != nil {
                 ToolbarItem(placement: .topBarTrailing) {

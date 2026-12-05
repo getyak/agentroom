@@ -1010,7 +1010,15 @@ private struct RoomAgentList: View {
                     avatar(agent, size: RoomDirectoryMetrics.portraitSize)
                 } details: {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(agent.name).font(.headline).foregroundStyle(.primary)
+                        HStack(spacing: 6) {
+                            Text(agent.name).font(.headline).foregroundStyle(.primary)
+                            if organization(agent).pinned {
+                                Image(systemName: "pin.fill")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .accessibilityLabel("Pinned")
+                            }
+                        }
                         if !agent.summary.isEmpty, agent.summary != agent.source {
                             Text(agent.summary).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                         }

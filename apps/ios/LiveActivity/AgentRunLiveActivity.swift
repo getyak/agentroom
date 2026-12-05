@@ -5,9 +5,6 @@ import WidgetKit
 
 @main
 struct AgentRunLiveActivity: Widget {
-    @Environment(\.isLuminanceReduced) private var luminanceReduced
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: AgentRunActivityAttributes.self) { context in
             let phase = presentation(context)
@@ -78,14 +75,14 @@ struct AgentRunLiveActivity: Widget {
 
     private func phaseTitle(_ phase: Phase) -> some View {
         Text(phase.presentation.title)
-            .contentTransition(reduceMotion || luminanceReduced ? .identity : .opacity)
+            .modifier(PhaseContentTransition(transition: .opacity))
             .fixedSize(horizontal: false, vertical: true)
     }
 
     private func phaseGlyph(_ phase: Phase) -> some View {
         Image(systemName: phase.presentation.symbol)
             .foregroundStyle(phase.tint)
-            .contentTransition(reduceMotion || luminanceReduced ? .identity : .symbolEffect(.replace))
+            .modifier(PhaseContentTransition(transition: .symbolEffect(.replace)))
     }
 
     private func describePhase(_ phase: Phase, content: () -> some View) -> some View {
@@ -113,5 +110,16 @@ struct AgentRunLiveActivity: Widget {
                 }
             }
         }
+    }
+}
+
+private struct PhaseContentTransition: ViewModifier {
+    @Environment(\.isLuminanceReduced) private var luminanceReduced
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let transition: ContentTransition
+
+    func body(content: Content) -> some View {
+        content.contentTransition(reduceMotion || luminanceReduced ? .identity : transition)
     }
 }

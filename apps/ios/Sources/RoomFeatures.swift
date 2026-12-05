@@ -2061,7 +2061,6 @@ struct RoomAgentDetailView: View {
         .background(RoomTheme.page.ignoresSafeArea())
         .navigationTitle("Agent")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarVisibility(.hidden, for: .tabBar)
         .refreshable { await store.refreshCompanions() }
         .task(id: current) {
             cardProfile = nil

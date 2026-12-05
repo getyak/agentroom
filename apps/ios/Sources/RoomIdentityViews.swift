@@ -579,7 +579,7 @@ struct RoomAccountView: View {
                 .accessibilityIdentifier("room-notification-settings")
                 Button(action: previewNotification) {
                     RoomSettingsRow(title: "Send a test notification",
-                                    detail: requestedNotificationPreview ? "Check Notification Centre" : nil,
+                                    detail: requestedNotificationPreview ? "Test notification requested" : nil,
                                     symbol: requestedNotificationPreview ? "checkmark.circle.fill" : "bell.and.waveform")
                 }
                 .buttonStyle(.plain)
