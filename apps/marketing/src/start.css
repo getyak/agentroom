@@ -43,7 +43,8 @@
 
 .platform-grid p,
 .route-actions p,
-.setup-details p {
+.setup-details p,
+.setup-note {
   color: #514d58;
   font-size: .88rem;
   line-height: 1.5;
@@ -306,6 +307,10 @@
 .route-options > div > .text-link {
   display: inline-block;
   margin-top: 12px;
+}
+
+.setup-note {
+  margin-top: 10px;
 }
 
 .setup-details {

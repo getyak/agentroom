@@ -874,6 +874,6 @@ Mac 和 Web 的好友私信和群聊在还有更早消息时显示 `friends-olde
 
 按下发送后，当前客户端先接受消息并清空输入框。文字会先以待发消息出现在时间线，后台继续同步好友服务、加密会话或来源工作区。存有下一条草稿时，上一条回执保留新草稿。Friends 私信和群聊按会话排队，以 `friends-pending-message` 显示待发内容。照片与说明一同移动到待发消息，预览为 `friends-pending-image`。通过 `friends-pending-retry` 重试时沿用原请求 ID。尚未确认的发送会保留相应的状态和恢复入口。配对运行器通过 `runner-pending-message` 显示本地消息，回执到达后保留此时正在编辑的新草稿。
 
-## Marketing Mac installation guide
+## Marketing website
 
-`marketing-install-open` and `marketing-mac-install` open `marketing-install` from the header and the download section. The steps `marketing-install-zip`, `marketing-install-move` and `marketing-install-kit` correspond to downloading the ZIP, moving the app into Applications, and opening it. `marketing-install-releases` opens the project's Releases. With JavaScript disabled, the header scrolls to the download section, where the Mac link opens Releases directly.
+`marketing-open-web` opens the public Web workspace from the hero. In the platform section, `marketing-mac-install` opens the `marketing-install` dialog. The steps `marketing-install-zip`, `marketing-install-move` and `marketing-install-kit` correspond to downloading the ZIP, moving the app into Applications, and opening it. `marketing-install-releases` opens the project's Releases. With JavaScript disabled, the platform link opens Releases directly.
