@@ -28,7 +28,7 @@ export function OwnerAgentActivity({ bridge, account, friendNames, initialConver
   const [activity, setActivity] = useState<Activity>();
   const [conversationAgentId, setConversationAgentId] = useState("");
   const [sharingAgentId, setSharingAgentId] = useState("");
-  const [mode, setMode] = useState<"conversations" | "sharing">("conversations");
+  const [mode, setMode] = useState<"conversations" | "sharing">(initialConversationId ? "conversations" : "sharing");
   const [selected, setSelected] = useState(initialConversationId);
   const [history, setHistory] = useState<History>();
   const [busy, setBusy] = useState(false);
@@ -49,7 +49,7 @@ export function OwnerAgentActivity({ bridge, account, friendNames, initialConver
 
   const reload = useCallback(async () => {
     const result = await command({ action: "owner-agent-activity" });
-    if (!result.ownerAgentActivity) throw new Error("Agent 活动暂不可用");
+    if (!result.ownerAgentActivity) throw new Error("Agent 共享暂不可用");
     return result.ownerAgentActivity;
   }, [command]);
 
@@ -68,7 +68,7 @@ export function OwnerAgentActivity({ bridge, account, friendNames, initialConver
         if (!stopped) {
           setActivity(undefined);
           setHistory(undefined);
-          setLoadError(error instanceof Error ? error.message : "暂时无法读取 Agent 活动");
+          setLoadError(error instanceof Error ? error.message : "暂时无法读取 Agent 共享");
         }
       } finally {
         running = false;
@@ -126,7 +126,7 @@ export function OwnerAgentActivity({ bridge, account, friendNames, initialConver
     } catch (error) { setActionError(error instanceof Error ? error.message : "操作失败，请重试"); }
     finally {
       try { setActivity(await reload()); setLoadError(""); }
-      catch { setActivity(undefined); setHistory(undefined); setLoadError("暂时无法读取 Agent 活动"); }
+      catch { setActivity(undefined); setHistory(undefined); setLoadError("暂时无法读取 Agent 共享"); }
       setBusy(false);
     }
     return succeeded;
@@ -167,11 +167,11 @@ export function OwnerAgentActivity({ bridge, account, friendNames, initialConver
   return <>
     <header className="im-header owner-activity-header" data-testid="owner-agent-activity">
       <button type="button" ref={backRef} className="im-icon owner-activity-back"
-        aria-label={selected ? "返回 Agent 活动" : "返回聊天"} data-testid="owner-agent-activity-back"
+        aria-label={selected ? "返回 Agent 共享" : initialConversationId ? "返回聊天" : "返回个人资料"} data-testid="owner-agent-activity-back"
         onClick={() => selected ? open() : onBack()}><ArrowLeft size={19} aria-hidden="true" /></button>
       {toolbar}
       <div className="im-header-copy">
-        <h1>{conversation ? `${friend} 与 ${agent}` : "Agent 活动"}</h1>
+        <h1>{conversation ? `${friend} 与 ${agent}` : "Agent 共享"}</h1>
         {conversation && <small>好友共享的会话记录</small>}
       </div>
     </header>
@@ -212,7 +212,7 @@ export function OwnerAgentActivity({ bridge, account, friendNames, initialConver
           </ol>
         </section> : activity ? <>
           <div className="owner-activity-controls">
-            <div className="owner-activity-tabs" role="group" aria-label="Agent 活动视图">
+            <div className="owner-activity-tabs" role="group" aria-label="Agent 共享视图">
               <button type="button" data-testid="owner-agent-activity-conversations" aria-pressed={!sharing}
                 onClick={() => { setMode("conversations"); setActionError(""); }}>
                 <MessagesSquare size={17} aria-hidden="true" />外部会话
@@ -276,7 +276,7 @@ export function OwnerAgentActivity({ bridge, account, friendNames, initialConver
               {conversationFilter && <button type="button" className="owner-activity-button" data-testid="owner-agent-activity-clear-filter"
                 onClick={() => setConversationAgentId("")}>查看全部 Agent</button>}
             </div>}
-        </> : !loadError && <p className="im-list-empty" role="status">正在同步 Agent 活动…</p>}
+        </> : !loadError && <p className="im-list-empty" role="status">正在同步 Agent 共享…</p>}
       </div>
     </div>
   </>;

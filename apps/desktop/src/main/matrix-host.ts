@@ -963,7 +963,7 @@ export class MatrixHost {
     if (command.action === "send" && (command.agentCard || command.contactCard) && (!expectedAccount || !expectedDeviceId)) throw new Error("请重新打开 Matrix 会话");
     if (command.action === "welcome-join" && (!this.welcomeRoom || !expectedAccount || !expectedDeviceId)) throw new Error("迎新群暂时不可用");
     if ((command.action === "owner-agent-activity" || command.action === "agent-share-one") &&
-        (!expectedAccount || !expectedDeviceId)) throw new Error("请重新打开 Agent 活动");
+        (!expectedAccount || !expectedDeviceId)) throw new Error("请重新打开 Agent 共享");
     if (command.action === "presence-share-set" && (!expectedAccount || !expectedDeviceId)) throw new Error("请重新打开 Matrix 账号设置");
     const contactPreference = command.action === "contact-preference-set" || command.action === "contact-alias-set";
     if (contactPreference && (!expectedAccount || !expectedDeviceId)) throw new Error("请重新打开 Matrix 联系人");

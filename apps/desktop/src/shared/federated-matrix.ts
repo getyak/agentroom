@@ -230,7 +230,7 @@ export function readMatrixCommand(value: unknown): MatrixCommand {
       const { conversationId, beforeId } = raw;
       if (conversationId === undefined && beforeId === undefined) return { action };
       if (typeof conversationId !== "string" || !/^[a-f0-9]{64}$/.test(conversationId) ||
-          (beforeId !== undefined && (typeof beforeId !== "string" || !/^[a-f0-9]{64}$/.test(beforeId)))) throw new Error("无效的 Agent 活动会话");
+          (beforeId !== undefined && (typeof beforeId !== "string" || !/^[a-f0-9]{64}$/.test(beforeId)))) throw new Error("无效的 Agent 共享会话");
       return { action, conversationId, beforeId };
     }
     case "profile-agent-set":
