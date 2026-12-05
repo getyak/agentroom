@@ -381,8 +381,11 @@ struct RoomContactAgentsView: View {
     }
 
     private func refreshProfile() async {
+        selectedAgentURL = nil
         await store.refreshContact(route)
-        if !Task.isCancelled { refresh = UUID() }
+        guard !Task.isCancelled else { return }
+        selectedAgentURL = nil
+        refresh = UUID()
     }
 
     private func identity(_ profile: RoomContactProfile, bio: String?) -> some View {
