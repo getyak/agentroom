@@ -112,7 +112,6 @@ try {
   await expect(chat).toBeVisible();
 
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page.screenshot({ path: join(evidence, 'friends-main-chat.png') });
 
   await chat.getByTestId('friends-chat-contact').click();
   await expect(main.getByTestId('friends-peer-more')).toBeVisible();
@@ -144,6 +143,7 @@ try {
     assert.deepEqual((await act('messages', { code: ownerCode })).messages, []);
     releaseSend.resolve();
     await expect(chat.getByTestId('friends-message')).toContainText(greeting);
+    await expect(chat.getByTestId('friends-message').getByTestId('im-avatar')).toBeVisible();
     await expect(chat.getByTestId('friends-pending-message')).toHaveCount(0);
     assert.deepEqual((await act('messages', { code: ownerCode })).messages.map(message => message.text), [greeting]);
   } finally {
@@ -194,6 +194,29 @@ try {
   const peerWelcome = peerPage.getByTestId('friends-friendship-notice');
   await expect(peerWelcome.locator('time')).toHaveAttribute('datetime', accepted.updatedAt);
   await expect(peerPage.getByTestId('friends-message')).toContainText('你好，小林！');
+
+  await page.bringToFront();
+  const incomingText = '你好，收到你的消息了。';
+  await act('send', { code: ownerCode, text: incomingText, clientId: crypto.randomUUID() });
+  const incoming = chat.getByTestId('friends-message').filter({ hasText: incomingText });
+  const messageContact = incoming.getByTestId('friends-message-contact');
+  await expect(messageContact.getByTestId('im-avatar')).toBeVisible();
+  await messageContact.click();
+  const profile = main.getByTestId('friends-peer-profile');
+  await expect(profile).toBeVisible();
+  await expect(chat).toBeHidden();
+  await main.getByTestId('friends-peer-profile-back').click();
+  await expect(profile).toBeHidden();
+  await expect(messageContact).toBeFocused();
+  await incoming.hover();
+  await incoming.getByTestId('friends-reply-message').click();
+  await expect(chat.getByTestId('friends-reply-preview')).toContainText(incomingText);
+  await chat.getByTestId('friends-cancel-reply').click();
+  await expect(chat.getByTestId('friends-reply-preview')).toBeHidden();
+  await expect(profile).toBeHidden();
+  await chat.getByTestId('friends-chat-contact').hover();
+  await page.screenshot({ path: join(evidence, 'friends-main-chat.png') });
+
   assert.deepEqual(errors, []);
   console.log('PASS Friends nickname, acceptance timestamp on both sides, main chat routes, contact card and message delivery');
 } finally {

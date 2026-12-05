@@ -1,5 +1,5 @@
 import { AccountDraftConflict, useAccountConversationDraft } from "./account-conversation-draft";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ArrowLeft, AtSign, Link2, Plus, Users } from "lucide-react";
 import { api, key, RequestError } from "./api";
 import { SyncedAgentAvatar } from "./SyncedAgentAvatar";
@@ -32,9 +32,10 @@ type RoomDetail = { room: FriendRoomSummary; people: FriendPerson[]; agents: Roo
   dining?: DiningPlan | null; diningAreas?: DiningArea[] };
 export type SourceAgent = { id: string; name: string };
 
-export function FriendMessageReactions({ message, profile, name, submit }: {
+export function FriendMessageReactions({ message, profile, name, submit, layout }: {
   message: { id: string; reactions?: FriendReaction[] }; profile: FriendPerson; name: (code: string) => string;
   submit: (emoji: string | null, clientId: string) => Promise<void>;
+  layout?: (picker: ReactNode, details: ReactNode) => ReactNode;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -53,14 +54,14 @@ export function FriendMessageReactions({ message, profile, name, submit }: {
     } catch (error) { setError(friendError(error)); return false; }
     finally { setBusy(false); }
   };
-  return <>
-    <div className="friends-reactions">
-      <MessageReactionPicker scope="friends" messageId={message.id} disabled={busy} selected={emoji => own === emoji} onSelect={choose} />
-      <MessageReactionChips scope="friends" messageId={message.id} disabled={busy}
-        actors={reactions.map(reaction => ({ emoji: reaction.emoji, name: name(reaction.from), own: reaction.from === profile.code }))}
-        onSelect={emoji => void choose(emoji)} />
-    </div>
-    {error && <small role="alert" className="friends-error">{error}</small>}
+  const picker = <MessageReactionPicker scope="friends" messageId={message.id} disabled={busy} selected={emoji => own === emoji} onSelect={choose} />;
+  const chips = <MessageReactionChips scope="friends" messageId={message.id} disabled={busy}
+    actors={reactions.map(reaction => ({ emoji: reaction.emoji, name: name(reaction.from), own: reaction.from === profile.code }))}
+    onSelect={emoji => void choose(emoji)} />;
+  const issue = error && <small role="alert" className="friends-error">{error}</small>;
+  return layout ? layout(picker, <>{chips}{issue}</>) : <>
+    <div className="friends-reactions">{picker}{chips}</div>
+    {issue}
   </>;
 }
 

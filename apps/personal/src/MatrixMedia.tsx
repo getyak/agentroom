@@ -146,7 +146,7 @@ export function MatrixMediaMessage({ media, eventId, scope, act }: {
       <small>{[fileType, sizeOrDuration].filter(Boolean).join(" · ")}</small>
     </span>
   </>;
-  return <div className="matrix-chat-bubble matrix-media-message" data-testid="matrix-message-media" data-media-kind={media.kind}>
+  return <div className="im-peer-bubble matrix-media-message" data-testid="matrix-message-media" data-media-kind={media.kind}>
     {fileType && scope ?
       <button type="button" className="matrix-media-file matrix-media-download" data-testid="matrix-media-save"
         aria-label={`保存附件 ${media.name}`} disabled={pending} onClick={() => void access("media-save")}>

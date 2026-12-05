@@ -10,13 +10,6 @@
 }
 .matrix-chat-date { margin-block: 16px 12px; }
 .matrix-chat-date:first-child { margin-block-start: 0; }
-.matrix-chat-message {
-  display: flex;
-  align-items: flex-start;
-  gap: 9px;
-  margin-block: 0 14px;
-}
-.matrix-chat-message.mine { flex-direction: row-reverse; }
 .matrix-direct-message { position: relative; align-items: flex-start; margin-block-end: 12px; }
 .matrix-direct-message.continued { margin-block-start: -8px; }
 .matrix-avatar-spacer { flex: 0 0 31px; }
@@ -40,34 +33,6 @@
 .matrix-chat-time { font-size: 11px; font-variant-numeric: tabular-nums; }
 .matrix-group-message-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; }
 .matrix-group-message.mine .matrix-group-message-meta { justify-content: flex-end; }
-.matrix-message-contact { display: inline-flex; flex-shrink: 0; padding: 0; border-radius: 50%; }
-.matrix-chat-message-body {
-  display: grid;
-  gap: 4px;
-  min-width: 0;
-  max-width: min(39rem, 78%);
-}
-.matrix-chat-message.mine .matrix-chat-message-body { justify-items: end; }
-.matrix-chat-message-line { display: grid; min-width: 0; max-width: 100%; gap: 4px; justify-items: inherit; }
-.matrix-chat-bubble {
-  width: fit-content;
-  min-width: 0;
-  max-width: 100%;
-  padding: 8px 13px;
-  background: var(--im-incoming);
-  border-radius: 15px 15px 15px 5px;
-  color: var(--im-ink);
-  font-size: 14px;
-  line-height: 1.55;
-  text-align: start;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.matrix-chat-message.mine .matrix-chat-bubble {
-  border-radius: 15px 15px 5px 15px;
-  background: var(--im-outgoing);
-  color: #fff;
-}
 .matrix-chat-agent-byline {
   display: flex;
   flex-wrap: wrap;
@@ -76,7 +41,7 @@
   color: var(--im-muted);
   overflow-wrap: anywhere;
 }
-.matrix-chat-message.mine .matrix-chat-agent-byline { justify-content: flex-end; }
+.im-peer-message.mine .matrix-chat-agent-byline { justify-content: flex-end; }
 .matrix-chat-agent-byline strong { font-size: 11px; color: var(--im-ink); }
 .matrix-chat-agent-byline small { font-size: 10px; }
 .matrix-chat-agent-failure { color: var(--danger); font-size: 11px; overflow-wrap: anywhere; }
@@ -176,29 +141,7 @@
 
 .matrix-chat-context-option { display: flex; align-items: center; gap: 5px; color: var(--im-muted); font-size: 12px; }
 
-@media (hover: hover) and (pointer: fine) {
-  .matrix-chat-message:not(:hover):not(:focus-within) .im-reaction-trigger:not([data-state="open"]) {
-    opacity: 0;
-    pointer-events: none;
-  }
-}
-
-
-.matrix-message-controls { display: flex; align-items: center; gap: 4px; }
-.matrix-message-controls > .im-icon { width: 26px; height: 26px; padding: 4px; }
 .matrix-reply-quote { text-align: start; white-space: pre-wrap; overflow-wrap: anywhere; cursor: pointer; }
-.matrix-chat-message:focus-visible { outline: 2px solid var(--im-blue); outline-offset: 2px; }
-
-@media (min-width: 761px) and (hover: hover) and (pointer: fine) {
-  .matrix-chat-message-line { display: flex; align-items: flex-start; gap: 4px; }
-  .mine .matrix-chat-message-line { flex-direction: row-reverse; }
-  .matrix-chat-message-line .matrix-message-controls { flex: none; margin-block-start: 6px; }
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .matrix-chat-message:not(:hover):not(:focus-within):not(:has(.im-reaction-trigger[data-state="open"])) .matrix-message-controls { opacity: 0; pointer-events: none; }
-}
-
 .matrix-retry-send { flex: none; white-space: nowrap; }
 
 .matrix-send-recovery strong, .matrix-send-recovery small { font-size: 12px; }
@@ -214,7 +157,7 @@
 .matrix-agent-turn .matrix-agent-delivery { width: fit-content; margin-inline-start: auto; padding: 4px 8px; border-radius: 6px; }
 .matrix-agent-turn .matrix-agent-delivery[data-approval-state="denied"] { color: var(--im-ink); background: var(--im-well); }
 
-.matrix-chat-message[data-reply-focus] .matrix-chat-bubble { outline: 2px solid var(--im-blue); outline-offset: 4px; }
+.im-peer-message[data-reply-focus] .im-peer-bubble { outline: 2px solid var(--im-blue); outline-offset: 4px; }
 
 .matrix-media-draft, .matrix-media-file { display: flex; align-items: center; gap: 9px; min-width: 0; }
 .matrix-media-draft { margin-block-end: 6px; flex-wrap: wrap; padding: 8px 10px; border-radius: 12px; background: var(--im-well); }

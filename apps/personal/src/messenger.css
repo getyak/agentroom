@@ -475,6 +475,14 @@
 .im-conversation-header { position: relative; min-height: 82px; border-bottom: 1px solid var(--im-line); gap: 18px; }
 .im-native .im-conversation-header { min-height: 86px; }
 .im-conversation-header .im-chat-identity { gap: 12px; flex: 1; min-width: 0; }
+.im-conversation-header .im-chat-contact-trigger {
+  flex: 0 1 auto;
+  gap: 8px;
+  margin-inline-start: -5px;
+  padding: 3px 7px 3px 5px;
+  border-radius: 10px;
+}
+.im-chat-contact-trigger:hover { background: var(--im-hover); }
 .im-conversation-header .im-chat-identity > .im-avatar { display: inline-flex; width: 37px; height: 37px; }
 .im-conversation-header .im-chat-identity > span:last-child { align-items: flex-start; max-width: 100%; gap: 3px; }
 .im-conversation-header .im-chat-identity strong { display: flex; align-items: center; gap: 5px; max-width: 100%; font-size: 14px; font-weight: 600; }
