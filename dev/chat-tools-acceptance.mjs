@@ -16,6 +16,16 @@ const app = await createPersonalServer({ dataDir, port: 0, staticDir: resolve(pr
   executeLocalAgent: async request => {
     const context = JSON.parse(request.prompt.split('<untrusted_thread_context>\n')[1].split('\n</untrusted_thread_context>')[0]);
     const input = context.messages.find(message => message.id === context.currentMessageId);
+    if (input?.text === '嗨') return { markdown: '嗨，有什么想聊的？', identity: { id: 'codex', synthetic: true } };
+    if (input?.text === '把路线发成 Markdown 文件') {
+      const response = await fetch(request.toolSession.endpoint, { method: 'POST', headers: {
+        'content-type': 'application/json', authorization: `Bearer ${request.toolSession.token}`,
+      }, body: JSON.stringify({ name: 'reply_with_files', arguments: {
+        files: [{ name: '路线.md', text: '# 合成路线' }],
+      }, callId: 'browser-reply-with-file' }) });
+      if (!response.ok) throw new Error('Synthetic reply file could not be staged');
+      return { markdown: '路线文件整理好了。', identity: { id: 'codex', synthetic: true } };
+    }
     if (input?.text.includes('FILE_SHARE')) {
       const response = await fetch(request.toolSession.endpoint, { method: 'POST', headers: {
         'content-type': 'application/json', authorization: `Bearer ${request.toolSession.token}`,
@@ -72,6 +82,26 @@ try {
   checks.push('two independent owned Agents discover an unjoined owner group through real scoped tools without history access');
   await page.screenshot({ path: join(output, 'owned-agent-directory.png') });
   await page.goto(`http://127.0.0.1:${app.address().port}/?thread=${chat.id}`);
+  await page.getByTestId('im-message-input').fill('嗨'); await page.getByTestId('im-send').click();
+  const greeting = page.getByTestId('im-message').filter({ hasText: '嗨，有什么想聊的？' });
+  await expect(greeting).toBeVisible();
+  await expect(page.getByTestId('im-message-artifact')).toHaveCount(0);
+  await expect(page.getByTestId('im-file-message')).toHaveCount(0);
+  await page.getByTestId('im-message-input').fill('把路线发成 Markdown 文件'); await page.getByTestId('im-send').click();
+  const caption = page.getByTestId('im-message').filter({ hasText: '路线文件整理好了。' });
+  const replyFile = page.getByTestId('im-file-message').getByTestId('im-message-attachment');
+  await expect(caption).toBeVisible();
+  await expect(caption.getByTestId('im-message-attachment')).toHaveCount(0);
+  await expect(replyFile).toHaveText('路线.md');
+  await replyFile.click();
+  await expect(page.getByTestId('im-attachment-save')).toHaveAttribute('download', '路线.md');
+  await page.getByTestId('personal-modal-close').click();
+  await page.reload();
+  await expect(greeting).toBeVisible();
+  await expect(replyFile).toBeVisible();
+  await expect(page.getByTestId('im-message-artifact')).toHaveCount(0);
+  await page.screenshot({ path: join(output, 'ordinary-chat-and-reply-file.png') });
+  checks.push('ordinary Agent replies show only text while an explicit Markdown file gets its own message and download');
   await page.getByTestId('im-message-input').fill('帮我创建旅行群，和路线研究员一起讨论年底尼泊尔旅行。');
   await page.getByTestId('im-send').click();
   const card = page.getByTestId('personal-decision');
@@ -112,13 +142,14 @@ try {
   await expect(page.getByTestId('im-timeline')).toContainText('路线图与说明');
   const files = page.getByTestId('im-message-attachment');
   await expect(files).toHaveText(['route.png', 'details.bin', 'route-notes.md']);
+  await expect(page.getByTestId('im-file-message')).toHaveCount(3);
   await files.first().click();
   await expect(page.getByTestId('im-attachment-image')).toBeVisible();
   await page.getByTestId('personal-modal-close').click();
   await page.reload();
   await expect(files).toHaveText(['route.png', 'details.bin', 'route-notes.md']);
   await page.screenshot({ path: join(output, 'agent-file-message.png') });
-  checks.push('Agent sends forwarded and generated files in one message with a caption and the normal viewer opens its image');
+  checks.push('Agent sends approved files next to the caption as separate cards and the normal viewer opens its image');
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByTestId('im-message-input')).toBeVisible();
   if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)) throw new Error('Narrow layout overflows');

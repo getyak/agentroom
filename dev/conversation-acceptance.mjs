@@ -82,11 +82,12 @@ try {
   await waitThread(first.id, t => t.status === 'completed' && t.runs.length === 4);
   const lastResult = page.getByTestId('im-message-artifact').last();
   await expect(page.getByTestId('im-message-artifact')).toHaveCount(4);
+  await expect(page.getByTestId('im-file-message').filter({ has: page.getByTestId('im-message-artifact') })).toHaveCount(4);
   await lastResult.click();
   await expect(page.getByTestId('personal-reader')).toContainText('synthetic.ts');
   await expect(page.getByTestId('personal-reader-download')).toBeVisible();
   await page.getByTestId('personal-modal-close').click();
-  check('the original Agent reply opens the matching saved artifact');
+  check('an explicit report appears as its own file card and opens the matching saved artifact');
   await page.getByTestId('im-results').click();
   await expect(page.getByTestId('im-conversation-details')).toBeVisible();
   await expect(page.getByTestId('im-artifact')).toHaveCount(4);

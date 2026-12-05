@@ -20,11 +20,11 @@ function fixture(t) {
     const context = {currentMessageId:id, agentIdentity:run.contactSnapshot,participants:run.participantSnapshot,conversation:{kind:thread.kind,title:'A chat'},messages:structuredClone(thread.messages), explicitMemories:[],...more};
     return {thread,run,context,adapter,canRead:()=>true};
   };
-  const settle = (input, prepared, text = 'Answer') => {
+  const settle = (input, prepared, text = 'Answer', attachments = []) => {
     ledger.markSending(input.run.id);
     ledger.recordResult(input.run.id,{schema:1,sessionId:'backend',payloadHash:'receipt',fileHash:'file'});
     input.run.status='completed';
-    const answer={id:`reply-${input.run.id}`,role:'assistant',contactId:input.run.contactId,text,attachments:[],reactions:[],runId:input.run.id};
+    const answer={id:`reply-${input.run.id}`,role:'assistant',contactId:input.run.contactId,text,attachments,reactions:[],runId:input.run.id};
     input.thread.messages.push(answer);
     store.transaction(()=>{ ledger.commit(input.thread,input.run); store.put('thread',input.thread); });
     return answer;
@@ -51,6 +51,21 @@ test('different contact or chat never shares a backend handle',t=>{
   const p2=f.ledger.prepare(second); assert.notEqual(p2.session.id,p1.session.id);
   second.thread={...second.thread,id:'chat-two'}; second.run={...second.run,id:'run-other'};
   const p3=f.ledger.prepare(second); assert.notEqual(p3.session.id,p2.session.id);
+});
+
+test('a reply with a generated file keeps the next turn on the same model session', t => {
+  const f = fixture(t), first = f.make('m1', 'Send the itinerary as a file'), prepared = f.ledger.prepare(first);
+  const reply = f.settle(first, prepared, 'Itinerary ready', [{
+    id: 'a1', name: 'itinerary.md', text: '', media: { id: 'media1', threadId: f.thread.id, kind: 'file', mime: 'text/markdown', size: 20 },
+  }]);
+  const next = f.make('m2', 'What time should I leave?');
+  next.context.messages.find(message => message.id === reply.id).attachments = [{
+    id: 'a1', name: 'itinerary.md', citeAs: '#source-a1', media: { kind: 'file', mime: 'text/markdown', size: 20 },
+  }];
+  const resumed = f.ledger.prepare(next);
+  assert.equal(resumed.session.id, prepared.session.id);
+  assert.equal(resumed.manifest.mode, 'delta');
+  assert.deepEqual(resumed.context.messages.map(message => message.id), ['m2']);
 });
 
 test('changed persona, model, binding or membership starts a new generation',t=>{

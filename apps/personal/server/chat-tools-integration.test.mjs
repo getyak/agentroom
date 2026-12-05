@@ -82,6 +82,49 @@ for (const agent of ['codex', 'claude', 'pi']) test(`${agent}: native catalog ca
   assert.equal(groups.length, 1); assert.equal(groups[0].messages[0].contactId, f.actor.id);
 });
 
+test('local Agent stages files for its own reply and publishes the exact bytes only on completion', async t => {
+  let interruptReply = false;
+  const args = { files: [{ name: '路线.md', text: '# 路线\n从这里出发' }, { name: 'stops.csv', text: 'stop\nKathmandu' }] };
+  const f = await fixture(t, { execute: async request => {
+    assert.ok(request.toolSession.toolNames.includes('reply_with_files'));
+    const call = async (callId, arguments_) => {
+      const response = await fetch(request.toolSession.endpoint, { method: 'POST', headers: {
+        authorization: `Bearer ${request.toolSession.token}`, 'content-type': 'application/json',
+      }, body: JSON.stringify({ name: 'reply_with_files', arguments: arguments_, callId }) });
+      return { status: response.status, ...(await response.json()) };
+    };
+    assert.equal((await call('empty', { files: [] })).status, 400);
+    assert.equal((await call('wrong-type', { files: [{ name: 'fake.pdf', text: 'not a PDF' }] })).status, 400);
+    const receipt = await call('stage', args);
+    assert.deepEqual(receipt, { status: 200, result: { status: 'staged', files: ['路线.md', 'stops.csv'] } });
+    assert.deepEqual(await call('repeat', args), receipt);
+    const pending = (await f.api(`/threads/${f.chat.id}`)).body;
+    assert.equal(pending.messages.some(message => message.runId === pending.runs.at(-1).id), false);
+    assert.equal(pending.decisions.length, 0);
+    if (interruptReply) throw new Error('synthetic interrupted reply');
+    return { markdown: '路线和停靠点整理好了。', identity: { agent: 'codex' } };
+  } });
+  await f.api(`/threads/${f.chat.id}/messages`, { text: '把路线整理成文件', clientId: key() });
+  const completed = await f.wait(f.chat.id, thread => thread.runs.at(-1)?.status === 'completed');
+  const message = completed.messages.at(-1);
+  assert.equal(message.text, '路线和停靠点整理好了。');
+  assert.deepEqual(message.attachments.map(file => [file.name, file.media.mime]), [
+    ['路线.md', 'text/markdown'], ['stops.csv', 'text/csv'],
+  ]);
+  await f.restart();
+  for (const [index, file] of message.attachments.entries()) {
+    const { status, body } = await f.api(`/threads/${f.chat.id}/attachments/${file.media.id}`);
+    assert.equal(status, 200);
+    assert.equal(Buffer.from(body.data, 'base64').toString('utf8'), args.files[index].text);
+  }
+  interruptReply = true;
+  await f.api(`/threads/${f.chat.id}/messages`, { text: '补发一次路线文件', clientId: key() });
+  const blocked = await f.wait(f.chat.id, thread => thread.runs.at(-1)?.status === 'blocked');
+  assert.equal(blocked.runs.at(-1).error, 'synthetic interrupted reply');
+  assert.equal(blocked.messages.filter(entry => entry.role === 'assistant').length, 1);
+  assert.equal(f.app.store.get('chat_reply_files', blocked.runs.at(-1).id), null);
+});
+
 test('owner-approved Agent file message is delivered through the ordinary attachment endpoint after restart', async t => {
   const inputReady = Promise.withResolvers();
   let requested;

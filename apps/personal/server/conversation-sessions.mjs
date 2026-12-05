@@ -6,7 +6,8 @@ export const canonical = value => JSON.stringify(value, (_key, item) => item && 
 const hash = value => digest(canonical(value));
 const unique = values => [...new Map(values.map(value => [canonical(value), value])).values()];
 const messageBody = message => ({ id:message.id, role:message.role, ...(message.contactId ? {contactId:message.contactId} : {}), text:message.text,
-  attachments:(message.attachments || []).map(source => ({id:source.id,name:source.name,text:source.text,citeAs:source.citeAs || `#source-${source.id}`})) });
+  attachments:(message.attachments || []).map(source => ({id:source.id,name:source.name,
+    ...(source.media ? {} : {text:source.text}),citeAs:source.citeAs || `#source-${source.id}`})) });
 
 function materials(context) {
   const entries = [];

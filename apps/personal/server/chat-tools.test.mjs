@@ -409,7 +409,7 @@ test('attachment reader is scoped to the current accepted message', t => {
   attach(current, 'current', 'a'.repeat(11999) + '你好');
   f.thread.messages.unshift(previous);
   f.store.put('thread', f.thread);
-  assert.deepEqual(f.tools.attachmentTools(f.context).map(tool => tool.name), ['read_message_attachment']);
+  assert.deepEqual(f.tools.attachmentTools(f.context).map(tool => tool.name), ['read_message_attachment', 'reply_with_files']);
   assert.throws(() => f.tools.readMessageAttachment(f.context, { attachmentId: 'old', encoding: 'base64' }), { code: 'attachment_not_found' });
   const first = f.tools.readMessageAttachment(f.context, { attachmentId: 'current', encoding: 'utf8' });
   assert.equal(first.text.length, 11999);

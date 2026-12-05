@@ -36,6 +36,10 @@ export const readMessageAttachmentTool = descriptor('read_message_attachment', '
   attachmentId: str(160), offset: { type: 'integer', minimum: 0, maximum: 20 * 1024 * 1024 },
   encoding: { type: 'string', enum: ['utf8', 'base64'] },
 }, ['attachmentId'], true);
+export const replyWithFilesTool = descriptor('reply_with_files', 'Attach generated UTF-8 Markdown, CSV, JSON, or plain text files to your final reply in this chat. Supply a .md, .csv, .json, or .txt filename and the complete contents. Use this when a standalone file is useful, then finish with a short chat reply. Files are sent only when your final reply is published.', {
+  files: { ...files, minItems: 1 },
+}, ['files']);
+const replyFilesRecord = 'chat_reply_files';
 const reads = new Set(CHAT_TOOLS.filter(tool => tool.annotations.readOnlyHint).map(tool => tool.name));
 const membership = thread => (thread.members || []).map(m => ({ contactId: m.contactId, membershipId: m.membershipId, visibleAfterMessageId: m.visibleAfterMessageId || null })).sort((a, b) => a.contactId.localeCompare(b.contactId));
 const same = (a, b) => canonical(a) === canonical(b);
@@ -428,7 +432,58 @@ export class ChatTools {
     return messagesForRun(thread, run).find(message => message.id === run.messageId)?.attachments?.filter(item => item.media) || [];
   }
   attachmentTools(context) {
-    return this.currentMessageAttachments(this.context(context)).length ? [readMessageAttachmentTool] : [];
+    const active = this.context(context);
+    const tools = this.currentMessageAttachments(active).length ? [readMessageAttachmentTool] : [];
+    if (this.canAttachReplyFiles(active)) tools.push(replyWithFilesTool);
+    return tools;
+  }
+  canAttachReplyFiles({ thread, run }) {
+    return run.mode === 'codex' && !run.agentSchedule && !run.workspaceTrigger && !run.collaboration &&
+      !thread.purpose && !thread.sharedAgent && !thread.federatedAgentScope && thread.memberIds.includes('self');
+  }
+  stageReplyFiles(inputContext, args) {
+    validateArtifactInput(replyWithFilesTool.inputSchema, args);
+    if (!args.files.length) fail('invalid_tool_input', '请选择要随回复发送的文件', 400);
+    const { thread, run } = this.context(inputContext);
+    if (!this.canAttachReplyFiles({ thread, run })) fail('attachment_chat_scope', '当前回复不能发送文件');
+    this.assertFileTarget(thread);
+    this.assertReviewableFiles(undefined, args.files);
+    const files = args.files.map(file => {
+      const name = chatAttachmentName(file.name);
+      const suffix = name.match(/\.(md|csv|json|txt)$/i)?.[1].toLowerCase();
+      if (!suffix || !file.text.trim() || !file.text.isWellFormed() || file.text.includes('\0')) {
+        fail('invalid_tool_input', '请提供带扩展名的文件和有效 UTF-8 文本', 400);
+      }
+      return { name, text: file.text, mime: generatedMime.get(suffix) || 'text/plain' };
+    });
+    if (new Set(files.map(file => file.name.toLowerCase())).size !== files.length) fail('invalid_tool_input', '同一条回复中的文件名不能重复', 400);
+    return this.store.transaction(() => {
+      const previous = this.store.get(replyFilesRecord, run.id);
+      if (previous && !same(previous.files, files)) fail('reply_files_already_staged', '本条回复已有待发送的文件', 409);
+      if (!previous) {
+        this.store.put(replyFilesRecord, { id: run.id, threadId: thread.id, files });
+        this.store.updateThread(thread.id, item => { item.runs.find(entry => entry.id === run.id).chatToolsUsed = true; });
+      }
+      return { status: 'staged', files: files.map(file => file.name) };
+    });
+  }
+  publishReplyFiles(threadId, runId, messageId) {
+    const draft = this.store.get(replyFilesRecord, runId);
+    if (!draft) return [];
+    const { thread, run } = this.context({ threadId, runId });
+    if (draft.threadId !== threadId || !this.canAttachReplyFiles({ thread, run })) fail('attachment_chat_scope', '当前回复不能发送文件');
+    this.assertFileTarget(thread);
+    this.assertReviewableFiles(undefined, draft.files);
+    const attachments = draft.files.map(file => ({
+      ...stageChatAttachment(this.store, threadId, { name: file.name, mime: file.mime, data: Buffer.from(file.text).toString('base64') }),
+      id: id('att'),
+    }));
+    bindChatAttachments(this.store, threadId, { id: messageId, attachments });
+    this.discardReplyFiles(runId);
+    return attachments;
+  }
+  discardReplyFiles(runId) {
+    this.store.delete(replyFilesRecord, runId);
   }
   readMessageAttachment(inputContext, args) {
     validateArtifactInput(readMessageAttachmentTool.inputSchema, args);
@@ -464,6 +519,7 @@ export class ChatTools {
     const attachments = this.attachmentTools({ threadId, runId });
     const session = this.broker.open({ threadId, runId }, [...CHAT_TOOLS, ...attachments, ...(mcp?.tools || []), ...workspace.runTools(threadId, runId)], (context, name, args, callId) => {
       if (name === readMessageAttachmentTool.name) return this.readMessageAttachment(context, args);
+      if (name === replyWithFilesTool.name) return this.stageReplyFiles(context, args);
       if (name === 'workspace_read') return workspace.readRunFile(threadId, runId, args);
       return mcpNames.has(name) ? mcp.call(context, name, args, callId) : this.call(context, name, args, callId);
     }, { validate: context => this.context(context), retainResult: name => name !== readMessageAttachmentTool.name && name !== 'workspace_read' && !reads.has(name) && !mcpNames.has(name) });
