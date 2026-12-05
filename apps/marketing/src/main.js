@@ -1,4 +1,5 @@
 import "./style.css";
+import "./start.css";
 import "./install.css";
 
 const people = {
