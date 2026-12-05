@@ -406,6 +406,13 @@ export async function createPersonalServer(options = {}) {
   };
   const stopProfileWatch = options.discoverLocalAgents ? () => {} : watchAgentProfiles(() => notify({ kind: 'agent_configuration' }), localAgentDeps);
   const presets = options.toolPresets || TOOL_PRESETS;
+  const readToolPresets = () => {
+    const connections = store.list('connection').filter(item => item.type === 'mcp' && !item.credentialRef);
+    return presets.map(({ id, name, description, account, url }) => ({
+      id, name, description, account,
+      connectionId: connections.find(item => item.url === url)?.id ?? null,
+    }));
+  };
   const previews = connectionPreview({ fetch: options.integrationFetch, inspectMCP: (url, token, signal) => inspectMCPEndpoint(store, url, token, signal) });
   const integrationRequests = new Map();
   const agentInfoRequests = new Map();
@@ -425,11 +432,11 @@ export async function createPersonalServer(options = {}) {
     const matching = () => store.list('connection').find(item => item.url === urlValue && item.type === body.type &&
       (token ? item.credentialFingerprint === fingerprint : !item.credentialRef));
     const project = connection => ({ ...publicConnection(connection),
-      ...(mcpSession && { quickBinding: quickMCPBinding(connection) }) });
+      ...((mcpSession || presetId) && { quickBinding: quickMCPBinding(connection) }) });
     const existing = matching();
     // A preview opens its own discovery session. Reusing a saved connection
     // must preserve the session that its existing approvals bind to.
-    if (existing && mcpSession) return project(existing);
+    if (existing && (mcpSession || presetId)) return project(existing);
     let candidate = existing || { id: id('con'), name, url: urlValue, type: body.type, createdAt: now(), credentialVersion: token ? 1 : 0 };
     try {
       if (!existing && token) candidate = { ...candidate, credentialRef: store.vault.create(token, candidate), credentialFingerprint: fingerprint };
@@ -443,6 +450,7 @@ export async function createPersonalServer(options = {}) {
       }
       const make = () => {
         const current = matching();
+        if (presetId && current) return current;
         // Accepted messages and approvals bind to this connection ID.
         if (current?.type === 'a2a' && !sameA2ABinding(current.a2aTransport, a2aTransport)) {
           throw new APIError(409, 'a2a_binding_conflict', '此地址和账号已连接到另一 A2A 接口。请核对原连接和服务提供的地址。');
@@ -1051,8 +1059,7 @@ export async function createPersonalServer(options = {}) {
           ...(quota ? { quota: publicAgentInfo({ quota }).quota } : {}) }));
         return json(response, 200, { ...detected, agents, hostPlatform: process.platform,
           runnerSetupUrl: friends.origin && new URL('/app?view=agents&setup=runner', friends.origin).href, ccSwitch: await ccSwitch(), nodes: remoteNodes.list(), selectedLocalAgentId: store.get('setting', 'local-agent')?.agentId || 'codex',
-          presets: presets.map(({ id: presetId, name, description, account, url: endpoint }) => ({ id: presetId, name, description, account,
-            connectionId: store.list('connection').find(item => item.type === 'mcp' && item.url === endpoint)?.id || null })) });
+          presets: readToolPresets() });
       }
       if (method === 'POST' && path === '/api/nodes/preview') return json(response, 200, await remoteNodes.preview(await readJSON(request, 20_000)));
       if (method === 'POST' && path === '/api/nodes/connect') {
@@ -1353,7 +1360,7 @@ export async function createPersonalServer(options = {}) {
       if (method === 'DELETE' && (match = path.match(/^\/api\/memories\/([^/]+)$/))) {
         store.delete('memory', match[1]); notify(); return json(response, 200, { ok: true });
       }
-      if (method === 'GET' && path === '/api/mcp/access') return json(response, 200, mcpAccess.read());
+      if (method === 'GET' && path === '/api/mcp/access') return json(response, 200, { ...mcpAccess.read(), presets: readToolPresets() });
       if (method === 'GET' && path === '/api/integrations/nango/recovery') return json(response, 200, { records: nango.readRecovery() });
       if (method === 'POST' && (match = path.match(/^\/api\/integrations\/nango\/recovery\/([^/]+)\/retire$/))) {
         const result = await nango.retireRecovery(match[1], await readJSON(request)); notify(); return json(response, 200, result);

@@ -11,7 +11,11 @@
 .im-quick-tool-address { border-top: 1px solid var(--im-line); padding-top: 14px; }
 .im-quick-tool-address .credential-details { margin: 0; }
 .im-quick-tool-preview { display: grid; gap: 6px; overflow-wrap: anywhere; padding: 11px 13px; border: 1px solid var(--im-line); border-radius: 8px; font-size: 13px; }
+.im-quick-tool-row > .im-quick-tool-preview { margin-bottom: 10px; }
+.im-quick-tool-preview .im-quick-tool-agents { margin: 0; }
 .im-quick-tool-preview button { justify-self: start; }
 @media (max-width: 520px) {
+  .im-quick-tool-presets .integration-row { flex-wrap: nowrap; align-items: center; }
+  .im-quick-tool-presets .integration-copy { flex-basis: 0; }
   .im-quick-tool-address input:not([type="checkbox"]) { font-size: 16px; }
 }
