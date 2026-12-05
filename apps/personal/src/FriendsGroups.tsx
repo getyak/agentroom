@@ -5,6 +5,7 @@ import { api, key, RequestError } from "./api";
 import { SyncedAgentAvatar } from "./SyncedAgentAvatar";
 import { Avatar, friendPersonPortrait, type SyncedAgentAppearance } from "./ContactAvatar";
 import { ChatWebLink } from "./ChatWebLink";
+import { abandonFriendMedia } from "./friend-media";
 import { FriendMediaCards, FriendMediaDraftList, FriendMediaPicker, friendMediaParts, useFriendMediaDraft } from "./FriendMedia";
 import { ChatComposer } from "./ChatComposer";
 import { ChatSendButton } from "./ChatMessage";
@@ -225,7 +226,7 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, li
     finally { setBusy(false); }
   };
   const transmit = async (submission: ChatSend) => {
-    if (!showRoom || transmitting.current || pending.current[0]?.clientId !== submission.clientId) return;
+    if (submission.mediaExpired || !showRoom || transmitting.current || pending.current[0]?.clientId !== submission.clientId) return;
     const { clientId, text, target: destination, replyTo, media: files } = submission;
     if (files?.length && friendMediaVersion !== 1 || destination && !targets.some(agent => agent.id === destination) || replyTo && !messageReplies) {
       setError("当前无法发送这条消息，请检查引用或 Agent 权限。");
@@ -249,7 +250,10 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, li
       history.append(message);
       void refresh();
     } catch (failure) {
-      if (pending.current[0]?.clientId === submission.clientId) setError(friendError(failure));
+      if (pending.current[0]?.clientId === submission.clientId) {
+        if (failure instanceof RequestError && failure.code === "friend_media_expired") outbox.markMediaExpired(clientId);
+        setError(friendError(failure));
+      }
     } finally {
       transmitting.current = false;
       setSending(false);
@@ -389,8 +393,25 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, li
         </div>) : !outgoing.length && <p className="friends-muted">还没有消息。</p>}
         {outgoing.map(item => <FriendPendingMessage key={item.clientId} send={item} sending={sending && item === head}
           reply={item.replyTo ? byMessageId.get(item.replyTo) : undefined} jump={id => jumpToFriendMessage(timeline.current, id)}
-          retry={item === head ? () => void transmit(item) : undefined}
-          discard={() => { if (removePending(item.clientId)) setError(""); }} />)}
+          retry={item === head && !item.mediaExpired ? () => void transmit(item) : undefined}
+          recoverMedia={item.mediaExpired ? () => {
+            const quote = item.replyTo ? byMessageId.get(item.replyTo) : undefined;
+            if (draft.trim() || replyTarget || fileDraft.files.length || Boolean(target) || item.replyTo && !quote) {
+              setError("当前输入框有草稿，或原引用暂不可见。请先处理当前草稿或载入原消息。");
+              return;
+            }
+            if (!removePending(item.clientId)) return;
+            abandonFriendMedia(profile.code, item.media);
+            setDraft(item.text);
+            setReplyTarget(quote ?? null);
+            setTarget(item.target ?? "");
+            setError("草稿已恢复，请重新选择附件。");
+          } : undefined}
+          discard={() => {
+            if (!removePending(item.clientId)) return;
+            abandonFriendMedia(profile.code, item.media);
+            setError("");
+          }} />)}
       </div>
       <AccountDraftConflict draft={draftSync} />
       <form className="friends-field" onSubmit={send}>

@@ -774,8 +774,9 @@ class FriendDirectory {
   }
 
   mediaDirectAccess(code, peer) {
-    const pair = this.directImagePair(code, peerCode(peer));
-    return { pair, audience: String(this.row(code, peer).version) };
+    const normalized = peerCode(peer);
+    const pair = this.directImagePair(code, normalized);
+    return { pair, audience: String(this.row(code, normalized).version) };
   }
 
   directImagePair(code, peer) {

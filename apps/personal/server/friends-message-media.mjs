@@ -17,6 +17,7 @@ const mimeTypes = new Set([
 const invalid = () => new APIError(400, 'invalid_friend_media', '无法识别附件内容');
 const denied = () => new APIError(403, 'friend_media_denied', '无法访问此附件');
 const conflict = () => new APIError(409, 'friend_media_changed', '附件或会话已变化');
+const expired = () => new APIError(409, 'friend_media_expired', '附件已过期，请重新选择原件');
 
 export const friendMediaActions = {
   'media-start': ['actorCode', 'code', 'groupId', 'id', 'name', 'mime', 'bytes', 'sha256'],
@@ -136,8 +137,9 @@ export class FriendMessageMedia {
     const content = parts.map(part => {
       if (part.type === 'text') return part;
       const row = this.db.prepare('SELECT * FROM friend_message_media WHERE id=? AND owner=?').get(part.id, owner);
-      if (!row || row.destination !== destination.key || row.audience !== destination.audience || row.received !== row.bytes ||
-          row.message_id || row.expires <= this.directory.clock()) throw denied();
+      if (!row || (!row.message_id && row.expires <= this.directory.clock())) throw expired();
+      if (row.destination !== destination.key || row.audience !== destination.audience ||
+          row.received !== row.bytes || row.message_id) throw denied();
       this.db.prepare('UPDATE friend_message_media SET message_id=? WHERE id=?').run(messageId, row.id);
       return partsDescriptor(row);
     });

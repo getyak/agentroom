@@ -4,7 +4,7 @@ import { friendAction } from "./friend-api";
 import { friendMediaFile, newFriendMediaID, readFriendMedia, uploadFriendMedia, type FriendMediaFile, type FriendMediaTarget } from "./friend-media";
 import type { FriendMessageBody } from "./friend-message-content";
 
-type DraftFile = { file: File; id: string; progress: number; ready: boolean };
+type DraftFile = { file: File; id: string; progress: number };
 
 export function useFriendMediaDraft(actorCode: string, target: FriendMediaTarget) {
   const [files, setFiles] = useState<DraftFile[]>([]);
@@ -20,7 +20,7 @@ export function useFriendMediaDraft(actorCode: string, target: FriendMediaTarget
   const select = (selected: FileList) => {
     if (upload.current || files.length >= 10) return;
     setFiles(previous => [...previous, ...Array.from(selected).slice(0, 10 - previous.length)
-      .map(file => ({ file, id: newFriendMediaID(), progress: 0, ready: false }))]);
+      .map(file => ({ file, id: newFriendMediaID(), progress: 0 }))]);
   };
 
   const remove = (id: string) => {
@@ -37,11 +37,9 @@ export function useFriendMediaDraft(actorCode: string, target: FriendMediaTarget
     try {
       const staged = [];
       for (const entry of files) {
-        staged.push(entry.ready ? { id: entry.id, name: entry.file.name }
-          : await uploadFriendMedia(entry.file, entry.id, actorCode, target, task.signal, progress => {
+        staged.push(await uploadFriendMedia(entry.file, entry.id, actorCode, target, task.signal, progress => {
             if (live.current) setFiles(items => items.map(item => item.id === entry.id ? { ...item, progress } : item));
           }));
-        if (live.current) setFiles(items => items.map(item => item.id === entry.id ? { ...item, ready: true } : item));
       }
       return staged;
     } catch (failure) {

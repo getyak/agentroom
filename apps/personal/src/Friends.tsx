@@ -6,6 +6,7 @@ import { api, key, RequestError } from "./api";
 import { FriendMessageReactions, FriendRoom, FriendRooms, type FriendReaction, type FriendRoomSummary, type SourceAgent } from "./FriendsGroups";
 import { FriendReplyButton, FriendReplyPreview, FriendReplyQuote, jumpToFriendMessage, type FriendReplyTarget } from "./FriendReply";
 import { Avatar, friendPersonPortrait } from "./ContactAvatar";
+import { abandonFriendMedia } from "./friend-media";
 import { FriendMediaCards, FriendMediaDraftList, FriendMediaPicker, friendMediaParts, useFriendMediaDraft } from "./FriendMedia";
 import { ChatComposer } from "./ChatComposer";
 import { ChatSendButton } from "./ChatMessage";
@@ -352,7 +353,7 @@ function FriendChat({ profile, friend, friendshipAt, workspace, social, revision
   };
 
   const transmit = async (submission: ChatSend) => {
-    if (!accessVerified || sending.current || pending.current[0]?.clientId !== submission.clientId || !active.current || (handoff && !handoff.canSend())) return;
+    if (submission.mediaExpired || !accessVerified || sending.current || pending.current[0]?.clientId !== submission.clientId || !active.current || (handoff && !handoff.canSend())) return;
     const { clientId, text, replyTo, image, media: files } = submission;
     if (files?.length && (!canAttachFiles || !media?.isCurrent() || submission.relationshipVersion !== media.relationshipVersion) ||
         replyTo && !messageReplies || image && (!canSendImage || !media?.isCurrent() || submission.relationshipVersion !== media.relationshipVersion)) {
@@ -394,7 +395,10 @@ function FriendChat({ profile, friend, friendshipAt, workspace, social, revision
       }
       void refresh();
     } catch (failure) {
-      if (active.current && pending.current[0]?.clientId === submission.clientId && !upload.current?.signal.aborted) setError(errorText(failure));
+      if (active.current && pending.current[0]?.clientId === submission.clientId && !upload.current?.signal.aborted) {
+        if (failure instanceof RequestError && failure.code === "friend_media_expired") outbox.markMediaExpired(clientId);
+        setError(errorText(failure));
+      }
     } finally {
       upload.current = null;
       sending.current = false;
@@ -508,8 +512,24 @@ function FriendChat({ profile, friend, friendshipAt, workspace, social, revision
       {messages.length === 0 && !welcomeInView && !outgoing.length && <p className="friends-muted">还没有消息。</p>}
       {outgoing.map(item => <FriendPendingMessage key={item.clientId} send={item} sending={busy && item === head}
         reply={item.replyTo ? byMessageId.get(item.replyTo) : undefined} jump={id => jumpToFriendMessage(list.current, id)}
-        retry={item === head ? () => void transmit(item) : undefined}
-        discard={() => { if (removePending(item.clientId)) setError(""); }} />)}
+        retry={item === head && !item.mediaExpired ? () => void transmit(item) : undefined}
+        recoverMedia={item.mediaExpired ? () => {
+          const quote = item.replyTo ? byMessageId.get(item.replyTo) : undefined;
+          if (draft.trim() || replyTarget || fileDraft.files.length || item.replyTo && !quote) {
+            setError("当前输入框有草稿，或原引用暂不可见。请先处理当前草稿或载入原消息。");
+            return;
+          }
+          if (!removePending(item.clientId)) return;
+          abandonFriendMedia(profile.code, item.media);
+          setDraft(item.text);
+          setReplyTarget(quote ?? null);
+          setError("草稿已恢复，请重新选择附件。");
+        } : undefined}
+        discard={() => {
+          if (!removePending(item.clientId)) return;
+          abandonFriendMedia(profile.code, item.media);
+          setError("");
+        }} />)}
     </div>
     {error && <p role="alert" className="friends-error">{error}</p>}
     {imageError && <p role="alert" className="friends-error">{imageError}</p>}

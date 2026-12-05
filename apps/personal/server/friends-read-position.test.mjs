@@ -639,13 +639,23 @@ test('media commits to the exact conversation and survives receipt loss for huma
   const owner = await login('media-owner'), peer = await login('media-peer', true), stranger = await login('media-stranger');
   await befriend(owner, peer);
   async function upload(target, name) {
-    const id = randomUUID(), bytes = Buffer.from(name);
+    const id = randomUUID(), bytes = name === 'second.txt' ? Buffer.alloc(48 * 1024 + 9, 12) : Buffer.from(name);
     const fields = { ...target, actorCode: owner.code, id, name, bytes: bytes.length, mime: 'text/plain',
       sha256: createHash('sha256').update(bytes).digest('hex') };
     assert.deepEqual(await owner.act('media-start', fields), { id, offset: 0 });
-    const part = { actorCode: owner.code, id, offset: 0, base64: bytes.toString('base64') };
-    assert.deepEqual(await owner.act('media-append', part), { id, offset: bytes.length });
-    assert.deepEqual(await owner.act('media-append', part), { id, offset: bytes.length });
+    const chunkSize = 48 * 1024;
+    for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+      const chunk = bytes.subarray(offset, offset + chunkSize);
+      const part = { actorCode: owner.code, id, offset, base64: chunk.toString('base64') };
+      if (offset > 0) {
+        const wrong = Buffer.alloc(chunk.length).toString('base64');
+        assert.equal((await owner.call('media-append', { ...part, base64: wrong })).status, 400);
+        assert.deepEqual(await owner.act('media-start', fields), { id, offset });
+      }
+      const expected = { id, offset: offset + chunk.length };
+      assert.deepEqual(await owner.act('media-append', part), expected);
+      assert.deepEqual(await owner.act('media-append', part), expected);
+    }
     return { type: 'media', id };
   }
   const directTarget = { code: peer.code };
@@ -670,6 +680,11 @@ test('media commits to the exact conversation and survives receipt loss for huma
   const groupFields = { ...groupTarget, actorCode: owner.code, clientId: randomUUID(), receiptVersion: 1 };
   assert.equal((await owner.call('group-send', { ...groupFields, content: { version: 1, parts: [first] } })).status, 403);
   const humanMedia = await upload(groupTarget, 'human.txt');
+  const absentFile = { type: 'media', id: randomUUID() };
+  const atomicFailure = await owner.call('group-send', { ...groupFields, content: { version: 1, parts: [humanMedia, absentFile] } });
+  assert.equal(atomicFailure.status, 409);
+  assert.equal(atomicFailure.body.error.code, 'friend_media_expired');
+  assert.deepEqual((await peer.act('group-view', groupTarget)).messages, []);
   const human = await owner.act('group-send', { ...groupFields, content: { version: 1, parts: [humanMedia] } });
   assert.equal((await peer.act('group-view', groupTarget)).messages[0].content.parts[0].id, humanMedia.id);
   assert.equal(human.receipt.messageId, human.message.id);

@@ -25,5 +25,7 @@ export function useFriendSendQueue(scope: string) {
   const remove = useCallback((id: string) => update(queue.current.filter(send => send.clientId !== id)), [queue, update]);
   const markAttempted = (send: ChatSend) =>
     send.attempted || update(queue.current.map(item => item === send ? { ...item, attempted: true } : item));
-  return { queued, current: queue, enqueue, remove, markAttempted };
+  const markMediaExpired = (clientId: string) =>
+    update(queue.current.map(item => item.clientId === clientId ? { ...item, mediaExpired: true } : item));
+  return { queued, current: queue, enqueue, remove, markAttempted, markMediaExpired };
 }

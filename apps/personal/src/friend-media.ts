@@ -77,3 +77,7 @@ export async function readFriendMedia(
 }
 
 export const newFriendMediaID = key;
+
+export function abandonFriendMedia(actorCode: string, files: FriendMediaRef[] | undefined) {
+  for (const file of files ?? []) void friendAction("media-abandon", { actorCode, id: file.id }).catch(() => {});
+}
