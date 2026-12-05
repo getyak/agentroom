@@ -24,6 +24,7 @@ Agent 资料随消息被保存。能看见消息的成员可以查看同一张�
 - Telegram 在发送前可以选择预览哪条链接、缩略图尺寸和预览位置。[Telegram 链接预览](https://telegram.org/blog/reply-revolution#adjustable-link-previews)
 - Zulip 提供聊天内媒体预览、独立查看器，以及按条隐藏预览。[Zulip 图片、视频和网页预览](https://zulip.com/help/image-video-and-website-previews)
 - Matrix 用明确的消息类型描述内容，每种 `m.room.message` 都保留文本 `body` 供兼容显示。[Matrix 消息事件](https://spec.matrix.org/v1.16/client-server-api/#mroommessage)
+- Telegram 也支持把文件放到长消息的指定位置。Pile In 可以先支持常用的单文件卡片和同条消息附言，再扩展由正文和多个附件组成的消息。[Telegram 内联文件](https://telegram.org/blog/welcome-messages-buttons-TG-13#inline-documents-in-messages)
 - Telegram Desktop 将照片、文档、相册和网页分别交给相应的消息渲染组件。可以复用统一的气泡位置和消息操作，每种内容保留自己的查看方式。[Telegram Desktop 媒体渲染代码](https://github.com/telegramdesktop/tdesktop/tree/dev/Telegram/SourceFiles/history/view/media)
 - Zulip 的上传图片会区分缩略图和原始文件地址，客户端还能读取原始宽高以预留版面。[Zulip 图片实现](https://zulip.com/api/message-formatting#images)
 - Mattermost 的消息预览沿用原频道的访问权限。对于聊天中引用的 Agent 产物，也应让详情入口复用源作品的权限检查。[Mattermost 消息链接](https://docs.mattermost.com/end-user-guide/collaborate/share-links.html)

@@ -226,6 +226,9 @@
 .matrix-media-label { display: grid; gap: 2px; min-width: 0; flex: 1 1 8rem; overflow-wrap: anywhere; }
 .matrix-media-label small { font-size: 11px; opacity: .8; }
 .matrix-media-label small:empty { display: none; }
+.matrix-media-download { width: 100%; padding: 0; color: inherit; text-align: start; cursor: pointer; }
+.matrix-media-download:hover .matrix-media-label strong { text-decoration: underline; }
+.matrix-media-download:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; border-radius: 4px; }
 .matrix-media-message { display: grid; gap: 7px; min-width: min(16rem, 100%); }
 .matrix-media-image-open { justify-self: start; max-width: 100%; padding: 0; border-radius: 8px; cursor: zoom-in; }
 .matrix-media-image-open img { display: block; max-width: min(100%, 340px); max-height: 280px; border-radius: inherit; }

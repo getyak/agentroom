@@ -15,6 +15,7 @@ import { beginMatrixSend, discardMatrixAttempt, finishMatrixSend, matrixAgentMen
 import type { Contact } from "./types";
 
 type MentionMode = "share" | "ask";
+type QueuedCard = Pick<MatrixDraft, "cardSelectionId" | "text" | "replyTo">;
 export type MatrixMentionPerson = MatrixContactCard & { alias?: string };
 type MentionOption = AvatarContact & { id: string; handle: string; agent?: Contact; person?: MatrixMentionPerson };
 
@@ -36,9 +37,9 @@ export function MatrixChatComposer({ inputRef: input, roomId, mxid, deviceId, ag
   const pending = useRef(false);
   const cardLookup = useRef(0);
   const [preparingCard, setPreparingCard] = useState(false);
-  const [queuedCard, setQueuedCard] = useState<string>();
+  const [queuedCard, setQueuedCard] = useState<QueuedCard>();
   useEffect(() => () => { cardLookup.current++; }, []);
-  const { text, agentId, agentCard, contactCard, replyTo, attempt } = draft;
+  const { text, agentId, agentCard, contactCard, cardSelectionId, replyTo, attempt } = draft;
   const agent = agents?.find(contact => contact.id === agentId);
   const includeHistory = Boolean(agent && draft.includeHistory);
   const mention = matrixAgentMentionAt(text, caret);
@@ -109,7 +110,7 @@ export function MatrixChatComposer({ inputRef: input, roomId, mxid, deviceId, ag
       if (!card) return;
       const selectionId = crypto.randomUUID();
       save({ text: next, agentCard: card, cardContactId: contact.id, cardSelectionId: selectionId });
-      if (sendStandalone && !next.trim() && !attempt && !draft.recoveryError && !sending) setQueuedCard(selectionId);
+      if (sendStandalone && !next.trim() && !attempt && !draft.recoveryError && !sending) setQueuedCard({ cardSelectionId: selectionId, text: next, replyTo });
       const lookup = ++cardLookup.current;
       const canAttachPublication = contactRoom && contact.binding?.type === "local" && ["codex", "pi"].includes(contact.binding.localAgentId);
       if (canAttachPublication || contact.avatarDataUrl) {
@@ -143,7 +144,7 @@ export function MatrixChatComposer({ inputRef: input, roomId, mxid, deviceId, ag
   async function send(retry = false) {
     if (pending.current || !(retry ? retryAllowed && !sending && !draft.recoveryError : canSend)) return;
     if (!retry && preparingCard) {
-      setQueuedCard(draft.cardSelectionId);
+      setQueuedCard({ cardSelectionId, text, replyTo });
       return;
     }
     const request = beginMatrixSend(draftKey, deviceId);
@@ -179,8 +180,9 @@ export function MatrixChatComposer({ inputRef: input, roomId, mxid, deviceId, ag
   useEffect(() => {
     if (!queuedCard || preparingCard) return;
     setQueuedCard(undefined);
-    if (queuedCard === draft.cardSelectionId && canSend) sendQueuedCard();
-  }, [queuedCard, preparingCard, draft.cardSelectionId, canSend]);
+    if (canSend && queuedCard.cardSelectionId === cardSelectionId && queuedCard.text === text && queuedCard.replyTo === replyTo)
+      sendQueuedCard();
+  }, [queuedCard, preparingCard, cardSelectionId, text, replyTo, canSend]);
 
   function keyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.nativeEvent.isComposing || event.keyCode === 229 || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return;
