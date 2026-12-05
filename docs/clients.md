@@ -21,7 +21,7 @@ Native acceptance uses SwiftUI accessibility identifiers and the actual target s
 | Agent Markdown blocks | `room-agent-markdown-heading`, `room-agent-markdown-list-item`, `room-agent-markdown-quote`, `room-agent-markdown-code` |
 | Friends message history | `room-chat-load-older`, `room-chat-load-older-error` |
 | Friends direct photos | `room-friend-photo-picker`, `room-friend-photo-draft`, `room-friend-photo-remove`, `room-friend-photo-error`, `room-friend-photo-open-<messageId>`, `room-friend-photo-preview`, `room-friend-photo-retry`, `room-friend-photo-share` |
-| Friends message replies | `room-message-reply`, `room-reply-preview`, `room-cancel-reply`, `room-reply-quote` |
+| Friends message replies | `room-message-reply`, `room-reply-preview`, `room-cancel-reply`, `room-reply-quote`, `room-reply-load-<messageId>` |
 | Friends message reactions | `room-friend-reactions-<messageId>`, `room-friend-reaction-choice-<emoji>`, `room-friend-reaction-remove`, `room-friend-reaction-retry` |
 | Workspace and Agent | `room-source-address`, `room-source-code`, `room-source-submit`, `room-agent-list`, `room-agent-<id>`, `room-open-agent-chat` |
 | Agent list filters | `room-agent-filter`, `room-agent-scope-<all\|mine\|shared>`, `room-agent-status-<status>`, `room-agent-filter-reset`, `room-agent-filter-empty` |
@@ -39,7 +39,7 @@ Native acceptance uses SwiftUI accessibility identifiers and the actual target s
 | Group Agent targeting | `room-group-agent-picker`, `room-group-agent-everyone`, `room-group-agent-<agentId>` |
 | Matrix account and recovery | `room-matrix-account`, `room-matrix-connect-managed`, `room-matrix-homeserver`, `room-matrix-user`, `room-matrix-password`, `room-matrix-login`, `room-matrix-recovery-key`, `room-matrix-recover` |
 | Encrypted Matrix rooms | `room-matrix-chats`, `room-matrix-room-list`, `room-matrix-chat-<id>`, `room-matrix-message-composer`, `room-matrix-message-send`, `room-matrix-send-unknown`, `room-matrix-load-earlier` |
-| Matrix reply references | `room-matrix-reply-jump-<messageId>`, `room-matrix-reply-unavailable-<messageId>` |
+| Matrix reply references | `room-matrix-reply-jump-<messageId>`, `room-matrix-reply-load-<messageId>`, `room-matrix-reply-unavailable-<messageId>` |
 | iPhone Matrix reply draft | `room-matrix-reply-to-<eventId>`, `room-matrix-reply-draft`, `room-matrix-reply-draft-remove`, `room-matrix-reply-draft-unavailable` |
 | Unsupported encrypted Matrix attachment | `room-matrix-unsupported-attachment-<messageId>` |
 | Matrix encrypted text file preview | `room-matrix-text-file-<messageId>`, `room-matrix-text-file-preview`, `room-matrix-text-file-content` |

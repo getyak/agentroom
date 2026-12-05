@@ -102,6 +102,7 @@ struct RoomChatView: View {
 
     private struct OlderHistoryRequest: Equatable {
         let context: RoomFriendsHistoryContext
+        let replyID: String?
         let attempt = UUID()
     }
 
@@ -741,8 +742,7 @@ struct RoomChatView: View {
     private func olderHistoryControl(_ context: RoomFriendsHistoryContext, loading: Bool) -> some View {
         VStack(spacing: 4) {
             Button {
-                olderHistoryError = nil
-                olderHistoryRequest = OlderHistoryRequest(context: context)
+                requestOlderHistory(context)
             } label: {
                 Group {
                     if loading {
@@ -764,6 +764,12 @@ struct RoomChatView: View {
             }
         }
         .frame(maxWidth: .infinity)
+    }
+
+    private func requestOlderHistory(_ context: RoomFriendsHistoryContext, replyID: String? = nil) {
+        guard historyContext == context, activeHistoryRequest == nil else { return }
+        olderHistoryError = nil
+        olderHistoryRequest = OlderHistoryRequest(context: context, replyID: replyID)
     }
 
     private func loadOlderHistory(_ request: OlderHistoryRequest) async {
@@ -845,6 +851,7 @@ struct RoomChatView: View {
     private func messageRow(_ message: RoomMessage, previous: RoomMessage?, scroll: ScrollViewProxy) -> some View {
         let startsGroup = previous.map { !message.hasSameAuthor(as: $0) } ?? true
         let quote = message.replyTo.flatMap { target in messages.first { $0.id == target } }
+        let quoteHistory = quote == nil && message.replyTo != nil ? historyContext : nil
         let reactions = reactionControls(for: message)
         let request = RoomChatShareRequest(messageID: message.id, sessionID: store.accountSessionID, text: message.text)
         RoomChatTimestampRow(date: message.time, reveal: timestampReveal) {
@@ -879,7 +886,10 @@ struct RoomChatView: View {
                     photoViewer = RoomChatPhotoViewer(scope: photoScope, messageID: message.id)
                 } : nil, onOpenMedia: store.friendMediaScope(in: chat) != nil ? { file in
                     openMedia(file, for: message)
-                } : nil)
+                } : nil, quoteHistory: quoteHistory.map { context in
+                    .init(isLoading: activeHistoryRequest?.replyID == message.id, isBusy: activeHistoryRequest != nil,
+                          load: { requestOlderHistory(context, replyID: message.id) })
+                })
                 .accessibilityIdentifier("room-message-\(message.id)")
         }
         if let reactions, reactions.summary.total > 0 || reactions.unconfirmed {
@@ -1639,6 +1649,12 @@ private struct RoomReplyExcerpt: View {
 }
 
 private struct RoomMessageBubble: View {
+    struct QuoteHistory {
+        let isLoading: Bool
+        let isBusy: Bool
+        let load: () -> Void
+    }
+
     let message: RoomMessage
     let showsSender: Bool
     let quote: RoomMessage?
@@ -1653,6 +1669,7 @@ private struct RoomMessageBubble: View {
     let reactions: RoomFriendReactionMenu?
     let onOpenPhoto: (() -> Void)?
     var onOpenMedia: ((RoomFriendMediaFile) -> Void)? = nil
+    var quoteHistory: QuoteHistory? = nil
 
     @ScaledMetric(relativeTo: .body) private var oppositeInset = 39
 
@@ -1751,6 +1768,21 @@ private struct RoomMessageBubble: View {
                     .accessibilityHint("Go to the quoted message")
                     .accessibilityValue(timestampAccessibilityValue, isEnabled: onOpenPhoto == nil && message.time != nil)
                     .accessibilityIdentifier("room-reply-quote")
+            } else if let quoteHistory {
+                Button(action: quoteHistory.load) {
+                    Group {
+                        if quoteHistory.isLoading {
+                            ProgressView().accessibilityLabel("Loading earlier messages")
+                        } else {
+                            Label("Find quoted message", systemImage: "arrow.up")
+                        }
+                    }
+                    .frame(minHeight: 44, alignment: .leading)
+                }
+                .buttonStyle(.plain)
+                .font(.caption)
+                .disabled(quoteHistory.isBusy)
+                .accessibilityIdentifier("room-reply-load-\(message.id)")
             } else if message.replyTo != nil {
                 Text("Replied to an earlier message")
                     .font(.caption)

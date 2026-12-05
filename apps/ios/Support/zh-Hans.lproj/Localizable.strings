@@ -100,7 +100,8 @@
 "Replying" = "正在回复";
 "Replying to message" = "正在回复消息";
 "Remove reply" = "移除引用";
-"Reply unavailable. Select the original again or remove the reply." = "无法回复这条消息。请重新选择原消息，或移除引用。";
+"This quote is unavailable. Your draft is still here." = "这条引用无法使用，草稿已保留。";
+"Continue without quote" = "取消引用并继续";
 "Message reactions" = "消息回应";
 "Reaction unconfirmed" = "回应尚未确认";
 "Retry reaction" = "重试回应";
@@ -115,6 +116,7 @@
 "Check mark" = "确认";
 "Replied to an earlier message" = "回复了较早的消息";
 "Quoted message" = "引用消息";
+"Find quoted message" = "查找引用的消息";
 "Quoted message unavailable" = "引用消息不可用";
 "Remove quote" = "取消引用";
 "Go to the quoted message" = "跳转到引用的消息";

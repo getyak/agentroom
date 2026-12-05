@@ -605,7 +605,7 @@ control = createServer(async (request, response) => {
       const { relationship } = await friend({ action: 'lookup', code: phone.profile.code }, peerAuth);
       return responseJSON(response, { ok: relationship?.state === 'accepted' });
     }
-    if (command === 'prepare-im') {
+    if (command === 'prepare-im' || command === 'prepare-im-older-quote') {
       timeOffset += 60_001; // Each isolated app signs in with the same test email.
       const phoneAuth = { bearer: phone.sessionToken };
       const lookup = await friend({ action: 'lookup', code: phone.profile.code }, peerAuth);
@@ -618,6 +618,13 @@ control = createServer(async (request, response) => {
       const { draft } = await friend({ action: 'conversation-draft', ...scope }, phoneAuth);
       if (draft.text) {
         await friend({ action: 'conversation-draft-set', ...scope, version: draft.version, text: '' }, phoneAuth);
+      }
+      if (command === 'prepare-im-older-quote') {
+        const send = (text, replyTo) => friend({ action: 'send', code: phone.profile.code,
+          text, replyTo, clientId: randomUUID() }, peerAuth);
+        const { message: original } = await send('An original outside the latest Friends history page.');
+        for (let index = 1; index < 100; index++) await send('History filler ' + index);
+        await send('A recent reply to the earlier original.', original.id);
       }
       return responseJSON(response, { ok: true });
     }
