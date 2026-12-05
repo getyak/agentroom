@@ -1037,9 +1037,8 @@ function Messenger() {
     setMobileDetail(false);
   };
 
-  const activePage = screen === "chats" && agentActivityOpen ? "agent-activity" : screen;
   const switchRailScreen = (value: Screen) => {
-    if (value === "chats" && activePage === "agent-activity") {
+    if (value === "chats" && screen === "chats" && agentActivityOpen) {
       closeAgentActivity();
       setListHidden(false);
     } else {
@@ -1493,16 +1492,14 @@ function Messenger() {
     <span className="workspace-mode-indicator" data-testid="workspace-mode" data-test-mode={desktop?.testMode || false} hidden={!desktop?.testMode} role="status">测试模式 · 独立资料</span>
     <a className="skip-link" data-testid="im-skip" href="#im-main">跳到聊天内容</a>
 
-    <NavigationRail ownerContact={ownerContact} page={activePage} owner={data?.workspace?.displayName || ownerContact?.name || "我"}
+    <NavigationRail ownerContact={ownerContact} page={screen} owner={data?.workspace?.displayName || ownerContact?.name || "我"}
       pending={pendingCount} unread={(data?.threads || []).reduce((sum, item) => sum +
         (conversationReading.unreadCount(item.conversationPreferenceKey, item.readSequence, item.readBaseline, item.unreadCount) ?? 0), 0)}
       friendsUnread={directInbox.some(item => item.unread) || Boolean(friendsState?.friendInbox?.groupUnread.length) ||
         Boolean(conversationReading.enabled && friendsState?.conversationReads?.some(item => item.manualUnread)) ||
         Boolean(data?.threads.some(item => localReading.marks.has(item.id))) ||
         [...receivedConversations, ...ownedConversations].some(item => item.unread || item.unreadCount)}
-      onScreen={switchRailScreen} onAgentActivity={desktop && matrixAccount ? () => {
-        if (activePage !== "agent-activity") openAgentActivity();
-      } : undefined} onProfile={() => setMeOpen(true)} onSettings={() => setPreferences(true)} onRefresh={() => void refreshContacts()} updateControl={desktop && <DesktopUpdateControl desktop={desktop} canApply={() => {
+      onScreen={switchRailScreen} onProfile={() => setMeOpen(true)} onSettings={() => setPreferences(true)} onRefresh={() => void refreshContacts()} updateControl={desktop && <DesktopUpdateControl desktop={desktop} canApply={() => {
       if (draftWarning) return false;
       if (!currentId.current || write(`draft.${currentId.current}`, draftRef.current)) return true;
       setDraftWarning(true);
@@ -1608,7 +1605,7 @@ function Messenger() {
         key={JSON.stringify([matrixAccount.mxid, matrixAccount.deviceId, currentAgentActivity.conversationId])} bridge={desktop} account={matrixAccount}
         initialConversationId={currentAgentActivity.conversationId}
         friendNames={new Map(matrixContacts.map(room => [room.id, matrixRoomName(room)]))} toolbar={focusControl}
-        onBack={closeAgentActivity} />
+        onBack={() => { closeAgentActivity(); if (!currentAgentActivity.conversationId) setMeOpen(true); }} />
         : screen === "library" && materialId ? <LibraryMaterialView key={materialId} id={materialId} refreshKey={libraryRefreshKey} toolbar={focusControl} onBack={() => setMobileDetail(false)} onOpenSource={openMaterialSource} onReadReport={setReading} onOpenArtifact={openArtifact} onChanged={refreshLibrary} />
         : screen === "library" && artifactId ? <ArtifactWorkspace key={`${artifactId}:${artifactRevision || "delivered"}:${artifactOpenCount}`} artifactId={artifactId} initialRevisionId={artifactRevision || undefined} contacts={contacts} threads={data?.threads || []} toolbar={focusControl} onBack={() => setMobileDetail(false)} onOpenThread={openThread} onOpenSource={openMaterialSource} onDiscuss={draftArtifactDiscussion} onChanged={async () => { await refresh(); refreshLibrary(); }} /> : screen === "contacts" && selectedMatrixContact ? <>
         <header className="im-header im-contact-header"><IconButton label="返回联系人" testId="im-back" onClick={() => setMobileDetail(false)}><ArrowLeft size={19} /></IconButton>{focusControl}<strong>联系人</strong></header>
@@ -1838,6 +1835,7 @@ function Messenger() {
       onAddAgent={() => { setMeOpen(false); setLocalPicker("local"); }}
       onAddFriend={() => { cancelNotificationRouting(); setMeOpen(false); setFriendsOpen("add"); }}
       onAccountSettings={() => { setMeOpen(false); setPreferences("account"); }}
+      onAgentSharing={desktop && matrixAccount ? () => { setMeOpen(false); openAgentActivity(); } : undefined}
       onApprovals={() => { setMeOpen(false); switchScreen("approvals"); }} />}
     {quickToolsThread && localChatId === quickToolsThread && <QuickChatTools key={quickToolsThread} threadId={quickToolsThread}
       onClose={() => { setQuickToolsThread(undefined); requestAnimationFrame(() => input.current?.focus()); }}

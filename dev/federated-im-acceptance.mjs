@@ -1277,10 +1277,14 @@ async function verifyAgentRequest(a, b) {
           await bob.screenshot({ path: join(artifact, 'friend-agent-repeat-denied.png') });
           await alice.getByTestId('im-nav-chats').click();
           assert.equal(await alice.getByTestId('im-list-scroll').getByTestId('matrix-agent-chat-row').count(), 0);
-          const activityNav = alice.getByTestId('im-rail').getByTestId('im-nav-agent-activity');
-          await activityNav.click();
+          assert.equal(await alice.getByTestId('im-rail').getByTestId('im-nav-agent-activity').count(), 0);
+          await alice.getByTestId('im-profile').click();
+          await alice.getByTestId('im-me-agent-sharing').click();
+          const sharingTab = alice.getByTestId('owner-agent-activity-sharing');
+          await sharingTab.waitFor();
+          assert.equal(await sharingTab.getAttribute('aria-pressed'), 'true');
+          await alice.getByTestId('owner-agent-activity-conversations').click();
           await alice.getByTestId('owner-agent-activity-row').filter({ hasText: friendAgentName }).click();
-          assert.equal(await activityNav.getAttribute('aria-current'), 'page');
           const ownerHistory = alice.getByTestId('owner-agent-activity-history');
           await ownerHistory.getByTestId('im-message').filter({ hasText: purpose }).waitFor();
           const ownerReply = ownerHistory.getByTestId('im-message-content')
@@ -1306,6 +1310,9 @@ async function verifyAgentRequest(a, b) {
           await sharingFriend.getByTestId('owner-agent-activity-grant-history').click();
           await exhausted.waitFor();
           await alice.getByTestId('owner-agent-activity-back').click();
+          await alice.getByTestId('im-me-agent-sharing').waitFor();
+          await alice.keyboard.press('Escape');
+          await alice.getByTestId('im-me').waitFor({ state: 'hidden' });
           await alice.getByTestId('im-list-scroll').getByTestId('matrix-room-row').filter({ hasText: '小河' }).click();
           await alice.getByTestId('matrix-contact-agents-open').click();
           await defaultCard.waitFor();

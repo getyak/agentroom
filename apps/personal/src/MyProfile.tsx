@@ -1,4 +1,4 @@
-import { ChevronRight, Plus, ShieldCheck } from "lucide-react";
+import { ChevronRight, Plus, Share2, ShieldCheck } from "lucide-react";
 import { useState } from "react";
 import { Avatar } from "./ContactAvatar";
 import { agentDirectoryGroup, compareDirectoryContacts, contactDisplayName } from "./contact-directory.mjs";
@@ -10,7 +10,7 @@ import type { MatrixAction } from "./MatrixConversations";
 import type { Contact } from "./types";
 import "./my-profile.css";
 
-export function MyProfile({ owner, agents, pending, matrix, matrixPending, startSignIn, onClose, onOpenAgent, onAddAgent, onAddFriend, onAccountSettings, onApprovals }: {
+export function MyProfile({ owner, agents, pending, matrix, matrixPending, startSignIn, onClose, onOpenAgent, onAddAgent, onAddFriend, onAccountSettings, onAgentSharing, onApprovals }: {
   owner: Contact;
   agents: Contact[];
   pending: number;
@@ -19,6 +19,7 @@ export function MyProfile({ owner, agents, pending, matrix, matrixPending, start
   startSignIn?: boolean;
   onAddFriend: () => void;
   onAccountSettings: () => void;
+  onAgentSharing?: () => void;
   onClose: () => void;
   onOpenAgent: (id: string) => void;
   onAddAgent: () => void;
@@ -105,6 +106,9 @@ export function MyProfile({ owner, agents, pending, matrix, matrixPending, start
           <button type="button" className="im-text-button" onClick={onAccountSettings} data-testid="im-me-matrix-settings">账号与设备<ChevronRight size={15} /></button>
         </div>
         {matrix && <ShareField label="Matrix 账号" value={matrix.account} testId="im-me-matrix-id" onCopied={setNotice} copyOnClick />}
+        {onAgentSharing && <button className="im-my-row" type="button" onClick={onAgentSharing} data-testid="im-me-agent-sharing">
+          <Share2 size={19} aria-hidden="true" /><span><strong>Agent 共享</strong></span><ChevronRight size={16} aria-hidden="true" />
+        </button>}
         {notice && <small role="status">{notice}</small>}
       </section>}
       <button className="im-my-row im-my-approvals" type="button" onClick={onApprovals} data-testid="im-me-approvals">

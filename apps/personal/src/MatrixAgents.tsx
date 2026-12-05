@@ -556,7 +556,7 @@ export function MatrixAgentChat({ target, groupTitle, owner, callerAccount, call
         </label>}
       </div>}
       {!groupRoomId && card?.availability === "ready" && !sharedDirect && <p className="im-composer-hint">
-        这台设备暂不支持共享 Agent 活动。需要授权时，好友可以在审批中查看发出的请求。
+        这台设备暂不支持共享 Agent 对话。需要授权时，好友可以在审批中查看发出的请求。
       </p>}
       {card?.availability === "ready" ? <>
         {canPickChecklist && checklist && <section className="matrix-agent-checklist" data-testid="matrix-agent-checklist-preview">
