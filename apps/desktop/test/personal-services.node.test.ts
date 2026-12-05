@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createServer, request as httpRequest } from "node:http";
-import { PersonalServices, type PersonalServicesManager } from "../src/main/personal-services";
+import { PersonalServices, syncDirectory, type PersonalServicesManager } from "../src/main/personal-services";
 import { ConnectorHost } from "../src/main/connectors/host";
 import type { AgentEvent, InboundMessage } from "../src/main/connectors/protocol";
 import type { Connector, ConnectorSummary, DirectConnectorEvent, Emitter, LoginProgress, ServiceId } from "../src/main/connectors/types";
@@ -772,4 +772,11 @@ it("exposes only the original public Grok start link and distinguishes an expire
  expect(await f.services.publicProgress("flow_grokbot")).not.toHaveProperty("link");
  f.manager().nextProgress={state:"failed",message:"Grok sign-in timed out; the old login link has expired"};
  expect((await f.services.publicProgress("flow_grokbot")) as any).toMatchObject({state:"failed",message:expect.stringContaining("已超时")});
+});
+
+it("skips directory fsync on Windows, where fsync on a directory handle fails with EPERM", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "personal-services-sync-"));
+  cleanups.push(() => rm(directory, { recursive: true, force: true }));
+  expect(() => syncDirectory(directory, "win32")).not.toThrow();
+  if (process.platform !== "win32") expect(() => syncDirectory(directory)).not.toThrow();
 });

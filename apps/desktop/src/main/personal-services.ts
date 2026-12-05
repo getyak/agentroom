@@ -47,6 +47,13 @@ const validId = /^[A-Za-z0-9_-]{1,160}$/;
 const now = () => new Date().toISOString();
 const digest = (text: string) => createHash("sha256").update(text).digest("hex");
 const unresolved = (task: TaskRecord) => !["completed", "failed"].includes(task.state);
+// Directory fsync is a POSIX durability step. Windows opens a directory but rejects fsync on it
+// (EPERM), which would fail every save and make a relaunch report native_restore_failed.
+export const syncDirectory = (directory: string, platform = process.platform) => {
+  if (platform === "win32") return;
+  const handle = openSync(directory, "r");
+  try { fsyncSync(handle); } finally { closeSync(handle); }
+};
 
 /** No network, keychain access or directory creation until restore/list/begin. */
 export class PersonalServices {
@@ -215,7 +222,7 @@ export class PersonalServices {
     try {
       fd = openSync(temporary, "wx", 0o600); writeFileSync(fd, JSON.stringify(this.manifest)); fsyncSync(fd); closeSync(fd); fd = undefined;
       renameSync(temporary, this.manifestPath); chmodSync(this.manifestPath, 0o600);
-      const dir = openSync(this.directory, "r"); try { fsyncSync(dir); } finally { closeSync(dir); }
+      syncDirectory(this.directory);
     } catch (error) { this.storageFault = true; throw error; }
     finally { if (fd !== undefined) closeSync(fd); try { unlinkSync(temporary); } catch { /* renamed */ } }
   }
