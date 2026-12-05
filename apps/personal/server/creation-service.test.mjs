@@ -45,8 +45,14 @@ function fixture(t, options) {
     return service.context(thread.id, run.id);
   };
   const finish = ctx => service.runtime.finish(ctx.threadId, ctx.runId, { markdown: 'PRIVATE_WORK_REPLY_DO_NOT_BROADCAST', identity: { id: ctx.localAgentId } });
-  const contribute = (ctx, path, text) => { call(ctx, 'artifact_write', { path, text, expectedHash: null }); call(ctx, 'artifact_submit', { summary: '合成贡献' }); call(ctx, 'task_complete', { summary: '已完成本步骤' }); finish(ctx); };
-  return { directory, store, messenger, service, group, send, context, call, prepare, begin, finish, contribute };
+  const contribute = (ctx, path, text, entryPath) => {
+    call(ctx, 'artifact_write', { path, text, expectedHash: null });
+    call(ctx, 'artifact_submit', { summary: '合成贡献', ...(entryPath ? { entryPath } : {}) });
+    call(ctx, 'task_complete', { summary: '已完成本步骤' });
+    finish(ctx);
+  };
+  const deliver = (ctx, path, text) => contribute(ctx, path, text, path);
+  return { directory, store, messenger, service, group, send, context, call, prepare, begin, finish, contribute, deliver };
 }
 const errorCode = wanted => error => error.code === wanted;
 
@@ -95,7 +101,7 @@ test('approved steps create genuinely attributed revisions without broadcasting 
   const pi = f.begin(collaboration.id); assert.equal(pi.contactId, 'agent_pi');
   f.contribute(pi, 'design.md', 'Pi designed the reading flow.');
   const codex = f.begin(collaboration.id); assert.equal(codex.contactId, 'agent_codex');
-  f.contribute(codex, 'implementation.md', 'Codex implemented the reading flow.');
+  f.deliver(codex, 'implementation.md', 'Codex implemented the reading flow.');
   const work = f.store.require('collaboration', collaboration.id);
   assert.equal(work.status, 'completed');
   const actual = f.store.list('artifact_contribution').filter(c => ['agent_pi', 'agent_codex'].includes(c.contactId));
@@ -107,7 +113,7 @@ test('approved steps create genuinely attributed revisions without broadcasting 
 test('pinned cross-group sharing cannot read a future head or bypass an ungranted recipient', t => {
   const f = fixture(t), proposal = f.prepare(), { collaboration } = f.service.decide(proposal.id, { choice: 'approve', version: proposal.version, clientId: 'approved-share-test' });
   const pi = f.begin(collaboration.id); f.contribute(pi, 'design.md', 'First design');
-  const codex = f.begin(collaboration.id); f.contribute(codex, 'implementation.md', 'First implementation');
+  const codex = f.begin(collaboration.id); f.deliver(codex, 'implementation.md', 'First implementation');
   const work = f.store.require('collaboration', collaboration.id), artifact = f.store.require('workspace_artifact', work.artifactId);
   const second = f.messenger.createChat({ kind: 'group', title: '另一个群', memberIds: ['agent_codex', 'agent_pi'] });
   f.service.share(artifact.id, { threadId: second.id, revisionId: artifact.headRevisionId, follow: false });
@@ -300,7 +306,7 @@ test('an extra file scope stays blocked until a version-bound owner permission d
 test('cached file results are denied when a shared path is revoked', t => {
   const f = fixture(t), proposal = f.prepare(), { collaboration } = f.service.decide(proposal.id, { choice: 'approve', version: proposal.version, clientId: 'cache-scope-plan' });
   const pi = f.begin(collaboration.id); f.contribute(pi, 'design.md', 'Design');
-  const codex = f.begin(collaboration.id); f.contribute(codex, 'implementation.md', 'Implementation');
+  const codex = f.begin(collaboration.id); f.deliver(codex, 'implementation.md', 'Implementation');
   f.send(); const ctx = f.context('agent_codex'), work = f.store.require('collaboration', collaboration.id), artifact = f.store.require('workspace_artifact', work.artifactId);
   const args = { artifactId: artifact.id, revisionId: artifact.headRevisionId, paths: ['design.md'] };
   f.service.call(ctx, 'artifact_read', args, 'cached-private-read');
@@ -327,7 +333,8 @@ test('concurrent conversation reads use native tools while approved creation ste
       }
       await call('artifact_read');
       await call('artifact_write', { path: `${input.id}.md`, text: `${input.id} 的实际文件`, expectedHash: null });
-      await call('artifact_submit', { summary: '已提交自己的文件' }); await call('task_complete', { summary: '已完成' });
+      await call('artifact_submit', { summary: '已提交自己的文件', ...(input.id === 'codex' ? { entryPath: 'codex.md' } : {}) });
+      await call('task_complete', { summary: '已完成' });
       return { markdown: 'PRIVATE_WORK_TEXT', identity: { id: input.id } };
     } finally { active--; }
   };
@@ -400,7 +407,7 @@ test('denying extra scope resumes within the original grant and rejoining does n
   f.service.decidePermission(request.requestId, { choice: 'reject', version: 1, clientId: 'deny-extra-scope' });
   const resumed = f.begin(collaboration.id); assert.ok(resumed);
   assert.throws(() => f.call(resumed, 'artifact_write', { path: 'extra.md', text: 'Denied', expectedHash: null }), errorCode('permission_required'));
-  f.contribute(resumed, 'design.md', 'Within original scope'); f.contribute(f.begin(collaboration.id), 'implementation.md', 'Implementation');
+  f.contribute(resumed, 'design.md', 'Within original scope'); f.deliver(f.begin(collaboration.id), 'implementation.md', 'Implementation');
   let thread = f.store.require('thread', f.group.id); f.messenger.updateChat(thread.id, { version: thread.version, memberIds: ['agent_codex'] }); f.service.reconcileMembership(thread.id);
   thread = f.store.require('thread', f.group.id); f.messenger.updateChat(thread.id, { version: thread.version, memberIds: ['agent_codex', 'agent_pi'] }); f.service.reconcileMembership(thread.id);
   f.send(); assert.equal(f.call(f.context('agent_codex'), 'artifact_list').artifacts.length, 0);
@@ -415,7 +422,7 @@ test('an agent joins an existing website plan without reclassifying its Markdown
 function completedFixtureArtifact(f) {
   const proposal = f.prepare(), { collaboration } = f.service.decide(proposal.id, { choice: 'approve', version: proposal.version, clientId: `seed-${proposal.id}` });
   f.contribute(f.begin(collaboration.id), 'design.md', 'PRIVATE_SOURCE_VALUE');
-  f.contribute(f.begin(collaboration.id), 'implementation.md', 'Implementation');
+  f.deliver(f.begin(collaboration.id), 'implementation.md', 'Implementation');
   return f.store.require('workspace_artifact', f.store.require('collaboration', collaboration.id).artifactId);
 }
 function proposedWork(f, threadId, artifactId = null, kind = 'document') {
@@ -441,7 +448,7 @@ test('remaining contributors cannot restore a removed member in a later link upd
   const f = fixture(t), proposal = f.prepare(), { collaboration } = f.service.decide(proposal.id, { choice: 'approve', version: proposal.version, clientId: 'permanent-audience-reduction' });
   f.contribute(f.begin(collaboration.id), 'design.md', 'Design');
   let thread = f.store.require('thread', f.group.id); f.messenger.updateChat(thread.id, { version: thread.version, memberIds: ['agent_codex'] }); f.service.reconcileMembership(thread.id);
-  f.contribute(f.begin(collaboration.id), 'implementation.md', 'Implementation');
+  f.deliver(f.begin(collaboration.id), 'implementation.md', 'Implementation');
   thread = f.store.require('thread', f.group.id); f.messenger.updateChat(thread.id, { version: thread.version, memberIds: ['agent_codex', 'agent_pi'] }); f.service.reconcileMembership(thread.id);
   f.send(); assert.equal(f.call(f.context('agent_codex'), 'artifact_list').artifacts.length, 0);
 });
@@ -615,7 +622,7 @@ test('owner local-file coordination resumes a finished work without launching an
   const f = fixture(t), work = proposedWork(f, f.group.id), first = f.begin(work.id);
   const artifactId = f.store.require('collaboration', work.id).artifactId;
   const { writeFileSync, readFileSync } = await import('node:fs'); writeFileSync(join(f.directory, 'artifacts', artifactId, 'current', '.DS_Store'), Buffer.from([0, 0xff, 0x81]));
-  f.contribute(first, 'implementation.md', 'Implementation'); f.contribute(f.begin(work.id), 'design.md', 'Design');
+  f.deliver(first, 'implementation.md', 'Implementation'); f.contribute(f.begin(work.id), 'design.md', 'Design');
   assert.equal(f.store.require('collaboration', work.id).status, 'waiting_local_changes');
   const runCount = f.store.require('thread', f.group.id).runs.length;
   f.service.artifacts.resolveLocal(artifactId, 'preserve-and-update', { owner: true }); f.service.runtime.resumeAfterLocal(artifactId);
@@ -626,7 +633,7 @@ test('owner local-file coordination resumes a finished work without launching an
 test('a later owner share choice supersedes automatic output publication', t => {
   const f = fixture(t), artifact = completedFixtureArtifact(f); f.send(); const work = proposedWork(f, f.group.id, artifact.id), first = f.begin(work.id);
   f.service.share(artifact.id, { threadId: f.group.id, revisionId: artifact.headRevisionId, paths: ['design.md'], follow: false });
-  f.contribute(first, 'new-implementation.md', 'New'); f.contribute(f.begin(work.id), 'new-design.md', 'New');
+  f.deliver(first, 'new-implementation.md', 'New'); f.contribute(f.begin(work.id), 'new-design.md', 'New');
   const link = f.store.list('artifact_link').find(link => link.threadId === f.group.id && link.artifactId === artifact.id);
   assert.equal(link.revisionId, artifact.headRevisionId); assert.deepEqual(link.paths, ['design.md']);
 });

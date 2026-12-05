@@ -8,6 +8,10 @@ const fail = (status, code, message) => { throw new APIError(status, code, messa
 const validId = value => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,160}$/.test(value);
 const same = isDeepStrictEqual;
 const mediaType = path => path.endsWith('.html') ? 'text/html' : path.endsWith('.css') ? 'text/css' : path.endsWith('.js') ? 'text/javascript' : path.endsWith('.svg') ? 'image/svg+xml' : 'text/plain';
+function documentPaths(files, setupBriefHash) {
+  const paths = Object.keys(files).filter(path => path !== 'brief.md' || files[path].sha256 !== setupBriefHash);
+  return paths.length === 1 ? paths : paths.filter(path => files[path].mediaType === 'text/plain');
+}
 
 function directory(path) {
   if (!existsSync(path)) mkdirSync(path, { mode: 0o700 });
@@ -101,6 +105,17 @@ export class ArtifactStore {
     const manifest = JSON.parse(readFileSync(safePath(join(this.root(artifactId), 'revisions', revisionId), 'manifest.json'), 'utf8'));
     if (digest(JSON.stringify(manifest)) !== revision.manifestHash) fail(500, 'artifact_corrupted', '作品版本清单校验失败');
     return { ...revision, ...manifest };
+  }
+  legacySetupBriefHash(artifactId) {
+    return this.store.list('artifact_contribution').find(item => item.artifactId === artifactId && item.state === 'integrated'
+      && !item.baseRevisionId && item.contactId === 'self' && item.runId?.startsWith('initial_collaboration_'))?.changes['brief.md']?.after?.sha256 ?? null;
+  }
+  documentPresentation(revision, legacyBriefHash) {
+    const setupBriefHash = revision.setupBriefHash ?? (revision.setupBriefHash === undefined && revision.files['brief.md']
+      ? (legacyBriefHash === undefined ? this.legacySetupBriefHash(revision.artifactId) : legacyBriefHash) : null);
+    const paths = documentPaths(revision.files, setupBriefHash);
+    const entryPath = revision.entryPath === undefined && revision.setupBriefHash === undefined && paths.length === 1 ? paths[0] : revision.entryPath;
+    return { entryPath: paths.includes(entryPath) ? entryPath : null, paths };
   }
   object(artifactId, hash) {
     if (!/^[a-f0-9]{64}$/.test(hash || '')) fail(500, 'artifact_corrupted', '作品文件指纹无效');
@@ -204,8 +219,18 @@ export class ArtifactStore {
     const files = scan(stage.directory);
     return { path, file: files[path] || null };
   }
-  submit(stageId, context) {
+  submit(stageId, context, { entryPath } = {}) {
     const stage = this.ownStage(stageId, context), files = scan(stage.directory), base = this.revision(stage.artifactId, stage.baseRevisionId), changes = {};
+    if (entryPath !== undefined) {
+      if (this.store.require('workspace_artifact', stage.artifactId).kind !== 'document') fail(400, 'invalid_document_entry', '网页入口为 index.html');
+      if (entryPath !== null) {
+        validateArtifactPath(entryPath);
+        entryPath = entryPath.normalize('NFC');
+        const proposed = this.documentPresentation({ ...base, files, entryPath });
+        if (!proposed.entryPath) fail(400, 'invalid_document_entry', '请选择本版本中可预览的正文文件');
+        this.authorize(context, 'write', stage.artifactId, entryPath);
+      }
+    }
     for (const path of new Set([...Object.keys(base.files), ...Object.keys(files)])) if (!same(base.files[path], files[path])) {
       this.authorize(context, 'write', stage.artifactId, path);
       changes[path] = { before: base.files[path]?.sha256 || null, after: files[path] || null };
@@ -215,11 +240,13 @@ export class ArtifactStore {
         this.bytes(stage.artifactId, files[path]);
       }
     }
-    if (!Object.keys(changes).length) fail(409, 'empty_contribution', '没有可提交的文件修改');
+    if (!Object.keys(changes).length && (entryPath === undefined || entryPath === this.documentPresentation(base).entryPath)) fail(409, 'empty_contribution', '没有可提交的文件或正文入口修改');
     return this.store.put('artifact_contribution', { id: id('con'), artifactId: stage.artifactId, stageId, baseRevisionId: stage.baseRevisionId, changes,
+      ...(entryPath === undefined ? {} : { entryPath, entryHash: entryPath === null ? null : files[entryPath].sha256 }),
+      ...(context.owner && !context.internalWorkBootstrap ? { ownerDelivery: true } : {}),
       readSet: stage.readSet, mandatoryInputs: stage.mandatoryInputs, contactId: context.contactId, runId: context.runId, state: 'submitted', createdAt: now() });
   }
-  candidate(contributionId, context) {
+  candidate(contributionId, context, { resolveDocumentEntry = true } = {}) {
     const contribution = this.store.require('artifact_contribution', contributionId), artifact = this.store.require('workspace_artifact', contribution.artifactId);
     this.authorize(context, 'merge', artifact.id);
     if (contribution.state !== 'submitted') fail(409, 'contribution_quarantined', '这份贡献当前不能合成，请核对原授权与提交状态');
@@ -234,6 +261,26 @@ export class ArtifactStore {
     const sorted = Object.fromEntries(Object.entries(files).sort(([a], [b]) => a.localeCompare(b)));
     if (Object.keys(sorted).length > 256 || Object.values(sorted).reduce((sum, file) => sum + file.size, 0) > 33_554_432) fail(413, 'artifact_limit', '合成后作品超过大小上限');
     const revisionId = id('rev'), manifest = { id: revisionId, artifactId: artifact.id, parentRevisionId: artifact.headRevisionId, files: sorted, contributionIds: [contributionId] };
+    if (artifact.kind === 'document') {
+      const setupBriefHash = context.internalWorkBootstrap ? sorted['brief.md']?.sha256 ?? null : head.setupBriefHash === undefined
+        ? (sorted['brief.md'] || head.files['brief.md'] ? this.legacySetupBriefHash(artifact.id) : null) : head.setupBriefHash;
+      const paths = documentPaths(sorted, setupBriefHash);
+      // An inferred entry from a legacy working revision was never promised to readers.
+      const inheritedEntry = version => version.entryPath !== undefined || version.deliveredAt || artifact.deliveredRevisionId === version.id
+        ? this.documentPresentation(version, setupBriefHash).entryPath : null;
+      const previous = inheritedEntry(head);
+      const requested = contribution.entryPath;
+      if (requested !== undefined) {
+        if (requested !== null) {
+          this.authorize(context, 'write', artifact.id, requested);
+          if (!paths.includes(requested) || sorted[requested].sha256 !== contribution.entryHash) fail(409, 'stale_revision', '指定的正文文件已变化，请重新核对后提交');
+        }
+        const base = this.revision(artifact.id, contribution.baseRevisionId);
+        if (previous !== inheritedEntry(base) && previous !== requested) fail(409, 'stale_revision', '其他参与者已更改正文入口，请重新核对');
+      }
+      manifest.setupBriefHash = setupBriefHash;
+      manifest.entryPath = requested !== undefined ? requested : paths.includes(previous) ? previous : resolveDocumentEntry && paths.length === 1 ? paths[0] : null;
+    }
     const revision = { ...manifest, manifestHash: digest(JSON.stringify(manifest)), state: 'candidate', createdAt: now() };
     const root = join(this.root(artifact.id), 'revisions'); directory(root); const revisionRoot = join(root, revisionId); directory(revisionRoot);
     atomic(join(revisionRoot, 'manifest.json'), JSON.stringify(manifest)); this.store.put('artifact_revision', revision); return revision;
@@ -284,27 +331,36 @@ export class ArtifactStore {
       }
     });
     if (context.deferMaterialization) { const artifact = this.store.require('workspace_artifact', revision.artifactId); artifact.materializationState = 'pending_delivery'; this.store.put('workspace_artifact', artifact); this.project(artifact); return artifact; }
-    const artifact = this.materialize(revision.artifactId);
-    if (context.owner && !context.internalWorkBootstrap && artifact.kind === 'document' && artifact.materializationState === 'clean') return this.markDelivered(artifact.id, revisionId);
-    return artifact;
+    return this.materialize(revision.artifactId);
   }
-  integrate(contributionId, context) {
+  integrate(contributionId, context, { resolveDocumentEntry = true, validateCandidate } = {}) {
     const previous = this.store.require('artifact_contribution', contributionId);
     this.authorize(context, 'merge', previous.artifactId);
     if (previous.state === 'integrated') return { artifact: this.store.require('workspace_artifact', previous.artifactId), revision: this.revision(previous.artifactId, previous.revisionId), checks: this.store.require('artifact_check', `check_${previous.revisionId}`) };
-    const revision = this.candidate(contributionId, context), checks = this.check(revision.id, context);
+    const revision = this.candidate(contributionId, context, { resolveDocumentEntry });
+    validateCandidate?.(revision);
+    const checks = this.check(revision.id, context);
     const artifact = this.commit(revision.id, revision.parentRevisionId, context);
     return { artifact, revision: this.store.require('artifact_revision', revision.id), checks };
   }
   markDelivered(artifactId, revisionId) {
     const artifact = this.store.require('workspace_artifact', artifactId), revision = this.revision(artifactId, revisionId);
     if (artifact.headRevisionId !== revisionId || artifact.currentRevisionId !== revisionId || artifact.materializationState !== 'clean' || revision.state !== 'committed') fail(409, 'version_conflict', '只能交付已核验并物化的当前版本');
+    if (artifact.deliveredRevisionId === revisionId) return artifact;
     artifact.deliveredRevisionId = revisionId; artifact.version++; revision.deliveredAt ||= now();
     this.store.put('artifact_revision', revision); this.store.put('workspace_artifact', artifact); this.project(artifact); return artifact;
   }
   materialize(artifactId, options = {}) {
-    try { return this.materializeTree(artifactId, options); }
+    try { return this.deliverOwnerDocument(this.materializeTree(artifactId, options)); }
     catch (error) { const artifact = this.store.require('workspace_artifact', artifactId); artifact.materializationState = 'unknown'; artifact.materializationError = error.code || 'materialization_failed'; this.store.put('workspace_artifact', artifact); try { this.project(artifact); } catch {} return artifact; }
+  }
+  deliverOwnerDocument(artifact) {
+    if (artifact.kind !== 'document' || artifact.materializationState !== 'clean' || !artifact.currentRevisionId ||
+        artifact.currentRevisionId !== artifact.headRevisionId || artifact.currentRevisionId === artifact.deliveredRevisionId) return artifact;
+    const revision = this.revision(artifact.id, artifact.currentRevisionId);
+    return this.documentPresentation(revision).entryPath &&
+      revision.contributionIds.some(id => this.store.get('artifact_contribution', id)?.ownerDelivery)
+      ? this.markDelivered(artifact.id, revision.id) : artifact;
   }
   materializeTree(artifactId, { preserve = false } = {}) {
     const artifact = this.store.require('workspace_artifact', artifactId), root = this.root(artifactId), current = join(root, 'current'); directory(current);
@@ -351,12 +407,19 @@ export class ArtifactStore {
       else artifact.status = input.action === 'archive' ? 'archived' : 'active';
       artifact.version++; artifact.updatedAt = now(); artifact.lastOwnerOperation = { id: context.runId, action: input.action, revisionId: input.revisionId, expectedVersion: input.expectedVersion }; this.store.put('workspace_artifact', artifact); this.project(artifact); return artifact;
     }
-    if (!['edit', 'restore', 'import-local'].includes(input.action)) fail(400, 'invalid_action', '请选择编辑、接受、恢复或归档');
+    if (!['edit', 'restore', 'import-local', 'set-entry'].includes(input.action)) fail(400, 'invalid_action', '请选择编辑、接受、恢复、设置正文入口或归档');
     const baseId = input.action === 'import-local' ? artifact.currentRevisionId : artifact.headRevisionId;
     const stage = this.stage(artifactId, context.runId, baseId, context), base = this.revision(artifactId, baseId);
+    let entryPath;
     if (input.action === 'edit') this.write(stage.id, { path: input.path, text: input.text, expectedHash: input.expectedHash }, context);
-    else {
-      const local = input.action === 'import-local', target = local ? scan(join(this.root(artifactId), 'current')) : this.revision(artifactId, input.revisionId).files;
+    else if (input.action === 'set-entry') {
+      validateArtifactPath(input.path);
+      entryPath = input.path;
+    } else {
+      const local = input.action === 'import-local';
+      const restored = local ? null : this.revision(artifactId, input.revisionId);
+      const target = local ? scan(join(this.root(artifactId), 'current')) : restored.files;
+      if (restored && artifact.kind === 'document') entryPath = this.documentPresentation(restored).entryPath;
       for (const path of new Set([...Object.keys(base.files), ...Object.keys(target)])) {
         if (base.files[path]?.sha256 === target[path]?.sha256) continue;
         const text = target[path] ? local ? readFileSync(safePath(join(this.root(artifactId), 'current'), path), 'utf8') : this.bytes(artifactId, target[path]).toString('utf8') : null;
@@ -364,7 +427,9 @@ export class ArtifactStore {
         this.write(stage.id, { path, text, expectedHash: base.files[path]?.sha256 || null }, context);
       }
     }
-    const contribution = this.submit(stage.id, context); contribution.summary = input.action === 'import-local' ? '导入人的本地修改' : input.action === 'restore' ? `恢复版本 ${input.revisionId}` : '人编辑文件'; this.store.put('artifact_contribution', contribution);
+    const contribution = this.submit(stage.id, context, { entryPath });
+    contribution.summary = ({ 'import-local': '导入人的本地修改', restore: `恢复版本 ${input.revisionId}`, 'set-entry': '设置正文入口', edit: '人编辑文件' })[input.action];
+    this.store.put('artifact_contribution', contribution);
     const result = this.integrate(contribution.id, context);
     return input.action === 'import-local' ? this.materialize(artifactId, { preserve: true }) : result.artifact;
   }
@@ -381,14 +446,20 @@ export class ArtifactStore {
         if (existsSync(current) && same(scan(current), revision.files)) {
           artifact.currentRevisionId = revision.id; artifact.materializationState = 'clean';
           this.store.put('workspace_artifact', artifact); this.store.put('artifact_materialization', { ...operation, state: 'completed' }); this.project(artifact);
+          this.deliverOwnerDocument(artifact);
         }
       } catch {
         const artifact = this.store.get('workspace_artifact', operation.artifactId);
         if (artifact) this.store.put('workspace_artifact', { ...artifact, materializationState: 'unknown' });
       }
     }
-    for (const artifact of this.store.list('workspace_artifact').filter(item => item.materializationState === 'pending')) {
-      try { this.materialize(artifact.id); }
+    for (const artifact of this.store.list('workspace_artifact')) {
+      try {
+        if (artifact.materializationState === 'pending') this.materialize(artifact.id);
+        else if (artifact.kind === 'document' && artifact.materializationState === 'clean' && artifact.headRevisionId !== artifact.deliveredRevisionId) {
+          this.deliverOwnerDocument(this.inspectLocal(artifact.id));
+        }
+      }
       catch { this.store.put('workspace_artifact', { ...artifact, materializationState: 'unknown' }); }
     }
   }

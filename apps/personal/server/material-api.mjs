@@ -65,7 +65,7 @@ const visibleMaterials = `WITH chat AS (
     AND COALESCE(json_extract(contact.body,'$.externalGuest'),0)=0
 ), works AS (
   SELECT w.id,w.body,
-    json_extract(w.body,'$.headRevisionId') AS revision_id,
+    COALESCE(json_extract(w.body,'$.deliveredRevisionId'),json_extract(w.body,'$.headRevisionId')) AS revision_id,
     json_extract(w.body,'$.origin') AS origin,
     c.thread_id AS collaboration_thread_id,
     json_extract(c.body,'$.messageId') AS collaboration_message_id,
@@ -110,7 +110,7 @@ const visibleMaterials = `WITH chat AS (
 // of original bytes per item is enough to search most headings and excerpts.
 const contentPrefix = `CASE
   WHEN json_extract(metadata,'$.type')='artifact' THEN (
-    SELECT library_work_prefix(json_extract(metadata,'$.artifactId'),json_extract(r.body,'$.files'))
+    SELECT library_work_prefix(json_extract(metadata,'$.artifactId'),json_extract(r.body,'$.files'),json_extract(r.body,'$.entryPath'))
     FROM documents r WHERE r.kind='artifact_revision' AND r.id=json_extract(metadata,'$.revisionId')
   )
   WHEN json_extract(metadata,'$.reportId') IS NOT NULL THEN (
@@ -136,7 +136,7 @@ export class MaterialAPI {
     this.db.function('library_utf8_prefix', { deterministic: true }, value => value ? decodePrefix(value) : null);
     this.db.function('library_text_mime', { deterministic: true }, (name, mime) => Number(editableText(name, mime)));
     this.db.function('library_fold', { deterministic: true }, fold);
-    this.db.function('library_work_prefix', (artifactId, fileJSON) => this.workPrefix(artifactId, fileJSON));
+    this.db.function('library_work_prefix', (artifactId, fileJSON, entryPath) => this.workPrefix(artifactId, fileJSON, entryPath));
     this.byId = this.db.prepare(`${visibleMaterials} SELECT * FROM library WHERE id=?`);
     this.threads = this.db.prepare(`${visibleMaterials} SELECT thread_id AS id,MAX(thread_title) AS title FROM library
       WHERE thread_id IS NOT NULL AND thread_title IS NOT NULL GROUP BY thread_id ORDER BY title,id`);
@@ -147,13 +147,14 @@ export class MaterialAPI {
     this.reportPreview = this.db.prepare(`SELECT substr(json_extract(body,'$.body'),1,?) AS text FROM documents WHERE kind='artifact' AND id=?`);
   }
 
-  workPrefix(artifactId, fileJSON) {
+  workPrefix(artifactId, fileJSON, entryPath) {
     if (!fileJSON) return null;
     const files = Object.entries(JSON.parse(fileJSON));
-    const authorFiles = files.filter(([path]) => !['brief.md', 'decisions.md'].includes(path));
+    const authorFiles = files.filter(([path]) => path === entryPath || !['brief.md', 'decisions.md'].includes(path));
+    const preferred = authorFiles.sort(([left], [right]) => Number(right === entryPath) - Number(left === entryPath));
     let remaining = previewBytes;
     const parts = [];
-    for (const [path, file] of (authorFiles.length ? authorFiles : files).slice(0, 4)) {
+    for (const [path, file] of (preferred.length ? preferred : files).slice(0, 4)) {
       if (remaining <= 0) break;
       try {
         const bytes = this.creation.artifacts.readPreviewBytes(artifactId, file, remaining);

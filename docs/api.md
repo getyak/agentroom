@@ -78,13 +78,13 @@ These personal owner routes are allowlisted in native IPC. Agents use scoped nat
 | Method | Path | Body / result |
 | --- | --- | --- |
 | GET | `/api/library/artifacts` | Workspace artifact metadata; stable `aw_…` IDs |
-| GET | `/api/library/artifacts/:id` | Artifact, chronological committed revisions, contributions, group links, private work/permissions and owner operations |
+| GET | `/api/library/artifacts/:id` | Artifact, chronological committed revisions, contributions, group links, private work/permissions and owner operations. Document revisions include `documentPresentation: {entryPath, paths}` |
 | POST | `/api/library/artifacts/:id/files` | `{revisionId, path?}`; verified UTF-8 files and hashes, never arbitrary filesystem paths |
 | POST | `/api/library/artifacts/:id/preview` | `{revisionId}`; opaque, expiring, checked revision capability |
 | GET | `/api/library/previews/:opaqueId` | Exact file mapping; only available in the owning utility lifetime |
 | GET | `/api/library/previews/:opaqueId/files/:fileId` | Verified single file and host MIME type |
 | POST | `/api/library/artifacts/:id/share` | `{threadId, revisionId, paths, follow:false, clientId}`; snapshot current audience; `{threadId,revoke:true,expectedVersion,clientId}` withdraws a link |
-| POST | `/api/library/artifacts/:id/change` | `{action,expectedVersion,clientId,…}`; `edit` adds `path,text,expectedHash`, `restore/accept` add `revisionId`, plus `import-local/archive/unarchive`; `reconcile-owner` requires `operationId,confirmedReviewed:true` to abandon an unconfirmed receipt after review |
+| POST | `/api/library/artifacts/:id/change` | `{action,expectedVersion,clientId,…}`; `edit` adds `path,text,expectedHash`, `set-entry` adds the document `path`, `restore/accept` add `revisionId`, plus `import-local/archive/unarchive`; `reconcile-owner` requires `operationId,confirmedReviewed:true` to abandon an unconfirmed receipt after review |
 | POST | `/api/library/artifacts/:id/resolve-local` | `{action:"preserve-and-update",clientId}`; retain local backup before adopting head |
 | GET | `/api/threads/:id/creation` | Audience-safe proposals, fixed work/request status, authorized links and up to 100 indexed tool receipts; no private work free text |
 | POST | `/api/creation-proposals/:id/decision` | `{version,choice:"approve|reject",clientId}`; approve requires `ready`; reject accepts `ready` or `needs_input` without starting work |

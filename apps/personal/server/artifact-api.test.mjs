@@ -6,22 +6,36 @@ import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
 import { createPersonalServer } from './index.mjs';
 
-async function fixture(t) {
+async function fixture(t, kind = 'website') {
   const directory = mkdtempSync(join(tmpdir(), 'artifact-api-')), events = new EventEmitter(); let n = 0;
   const profile = { agentId: 'codex', defaults: { provider: 'synthetic', model: 'test', thinking: 'off' }, providers: ['synthetic'], models: [], thinkingLevels: ['off'], version: 'fixture' };
   const app = await createPersonalServer({ dataDir: directory, port: 0,
     discoverLocalAgents: async () => ({ agents: [{ id: 'codex', name: 'Codex', installed: true, auth: { status: 'configured' }, execution: { supported: true }, profile }] }),
     executeLocalAgent: async input => {
-      const call = async (name, args = {}) => {
+      const call = async (name, args = {}, status = 200) => {
         const response = await fetch(input.toolSession.endpoint, { method: 'POST', headers: { authorization: `Bearer ${input.toolSession.token}`, 'content-type': 'application/json' }, body: JSON.stringify({ name, arguments: args, callId: `api-tool-${++n}` }) });
-        const value = await response.json(); assert.equal(response.status, 200, JSON.stringify(value)); return value.result;
+        const value = await response.json(); assert.equal(response.status, status, JSON.stringify(value)); return status === 200 ? value.result : value;
       };
       if (input.toolSession.toolNames.includes('creation_propose')) {
-        await call('creation_propose', { title: 'API website', kind: 'website', goal: 'Make one real immutable page', task: 'Create the page', writePaths: ['index.html'] });
+        await call('creation_propose', kind === 'website'
+          ? { title: 'API website', kind, goal: 'Make one real immutable page', task: 'Create the page', writePaths: ['index.html'] }
+          : { title: '春节尼泊尔旅行计划', kind, goal: '交付路线和参考资料', task: '写正文', writePaths: ['travel-plan.md', 'references.md'] });
         return { markdown: JSON.stringify({ action: 'reply', text: '建议做一个清晰的页面。' }), identity: { id: 'codex' } };
       }
-      await call('artifact_read'); await call('artifact_write', { path: 'index.html', text: '<!doctype html><h1>Verified page</h1>', expectedHash: null });
-      await call('artifact_submit', { summary: 'Page' }); await call('task_complete', { summary: 'Done' });
+      await call('artifact_read');
+      if (kind === 'website') {
+        await call('artifact_write', { path: 'index.html', text: '<!doctype html><h1>Verified page</h1>', expectedHash: null });
+        await call('artifact_submit', { summary: 'Page' });
+      } else {
+        await call('artifact_write', { path: 'references.md', text: '# 参考资料', expectedHash: null });
+        await call('artifact_write', { path: 'travel-plan.md', text: '## 9 天参考路线', expectedHash: null });
+        await call('artifact_submit', { summary: '没有指定正文的提交' }, 409);
+        const work = app.store.list('collaboration')[0];
+        assert.equal(app.store.require('workspace_artifact', work.artifactId).headRevisionId, app.store.list('artifact_revision').find(item => !item.parentRevisionId).id);
+        await call('artifact_submit', { summary: '选错范围', entryPath: 'brief.md' }, 409);
+        await call('artifact_submit', { summary: '交付路线', entryPath: 'travel-plan.md' });
+      }
+      await call('task_complete', { summary: 'Done' });
       return { markdown: 'Done', identity: { id: 'codex' } };
     }, onChange: () => events.emit('change') });
   await app.listen();
@@ -34,6 +48,23 @@ async function fixture(t) {
   await wait(() => app.store.require('thread', chat.id).runs.every(run => run.status === 'completed'));
   return { app, api, wait, chat };
 }
+
+test('document delivery retries an ambiguous submission and pins the same body in chat and library', async t => {
+  const f = await fixture(t, 'document');
+  const proposal = f.app.store.list('creation_proposal')[0];
+  assert.equal((await f.api(`/creation-proposals/${proposal.id}/decision`, { choice: 'approve', version: proposal.version, clientId: 'deliver-document' })).status, 200);
+  await f.wait(() => f.app.store.list('collaboration')[0]?.status === 'completed');
+  const work = (await f.api(`/threads/${f.chat.id}/creation`)).body.collaborations[0];
+  const detail = (await f.api(`/library/artifacts/${work.artifactId}`)).body;
+  assert.equal(detail.artifact.deliveredRevisionId, work.finalRevisionId);
+  assert.equal(detail.artifact.origin.threadId, f.chat.id);
+  assert.equal(detail.revisions.length, 2);
+  assert.deepEqual(detail.revisions[0].documentPresentation, { entryPath: null, paths: [] });
+  const { entryPath } = detail.revisions[1].documentPresentation;
+  assert.equal(entryPath, 'travel-plan.md');
+  const result = await f.api(`/library/artifacts/${work.artifactId}/files`, { revisionId: work.finalRevisionId, path: entryPath });
+  assert.equal(result.body.files[0].text, '## 9 天参考路线');
+});
 
 test('owner routes approve one plan, expose checked immutable preview and preserve legacy artifacts', async t => {
   const f = await fixture(t);

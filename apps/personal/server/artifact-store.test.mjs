@@ -23,6 +23,95 @@ function seed(f, files, kind = 'website') {
   const contribution = f.artifacts.submit(stage.id, actor);
   return f.artifacts.integrate(contribution.id, actor);
 }
+function legacyRevision(f, revision) {
+  const path = join(f.directory, 'artifacts', revision.artifactId, 'revisions', revision.id, 'manifest.json');
+  const manifest = JSON.parse(readFileSync(path, 'utf8'));
+  delete manifest.entryPath;
+  delete manifest.setupBriefHash;
+  const json = JSON.stringify(manifest);
+  writeFileSync(path, json);
+  const body = { ...revision, manifestHash: digest(json) };
+  delete body.entryPath;
+  delete body.setupBriefHash;
+  f.store.put('artifact_revision', body);
+}
+
+test('an immutable document entry is explicit, survives reopening and follows the selected version', t => {
+  const f = fixture(t);
+  const bootstrap = { ...actor, contactId: 'self', runId: 'initial_collaboration_test', internalWorkBootstrap: true };
+  const artifact = f.artifacts.create({ title: '春节尼泊尔旅行计划', kind: 'document' }, actor);
+  const brief = f.artifacts.stage(artifact.id, 'bootstrap', null, bootstrap);
+  f.artifacts.write(brief.id, { path: 'brief.md', text: '# 春节尼泊尔旅行计划\n\n本轮分工', expectedHash: null }, bootstrap);
+  const first = f.artifacts.integrate(f.artifacts.submit(brief.id, bootstrap).id, bootstrap).revision;
+  assert.deepEqual(f.artifacts.documentPresentation(first), { entryPath: null, paths: [] });
+
+  const stage = f.artifacts.stage(artifact.id, 'draft', first.id, actor);
+  f.artifacts.write(stage.id, { path: 'references.md', text: '# 参考资料', expectedHash: null }, actor);
+  f.artifacts.write(stage.id, { path: 'travel-plan.md', text: '## 9 天参考路线', expectedHash: null }, actor);
+  assert.throws(() => f.artifacts.submit(stage.id, actor, { entryPath: 'brief.md' }), code('invalid_document_entry'));
+  const second = f.artifacts.integrate(f.artifacts.submit(stage.id, actor, { entryPath: 'travel-plan.md' }).id, actor).revision;
+  f.restart();
+  const saved = f.artifacts.revision(artifact.id, second.id);
+  assert.equal(saved.entryPath, 'travel-plan.md');
+  assert.equal(f.artifacts.documentPresentation(saved).entryPath, 'travel-plan.md');
+  assert.equal(f.artifacts.read(artifact.id, second.id, actor, [saved.entryPath]).files[0].text, '## 9 天参考路线');
+  assert.equal(f.artifacts.documentPresentation(f.artifacts.revision(artifact.id, first.id)).entryPath, null);
+
+  const edit = f.artifacts.stage(artifact.id, 'update', second.id, actor);
+  f.artifacts.write(edit.id, { path: 'references.md', text: '# 已更新的参考资料', expectedHash: digest('# 参考资料') }, actor);
+  assert.equal(f.artifacts.integrate(f.artifacts.submit(edit.id, actor).id, actor).revision.entryPath, 'travel-plan.md');
+});
+
+test('legacy collaboration previews exclude the unchanged system brief but preserve user files with that name', t => {
+  const f = fixture(t);
+  const bootstrap = { ...actor, contactId: 'self', runId: 'initial_collaboration_legacy', internalWorkBootstrap: true };
+  const artifact = f.artifacts.create({ title: 'Legacy trip', kind: 'document' }, actor);
+  const stage = f.artifacts.stage(artifact.id, 'legacy-initial', null, bootstrap);
+  f.artifacts.write(stage.id, { path: 'brief.md', text: 'Generated brief', expectedHash: null }, bootstrap);
+  const first = f.artifacts.integrate(f.artifacts.submit(stage.id, bootstrap).id, bootstrap).revision;
+  const secondStage = f.artifacts.stage(artifact.id, 'legacy-output', first.id, actor);
+  f.artifacts.write(secondStage.id, { path: 'nepal-spring-festival-travel-plan.md', text: '## 9 天参考路线', expectedHash: null }, actor);
+  const second = f.artifacts.integrate(f.artifacts.submit(secondStage.id, actor).id, actor).revision;
+  for (const revision of [first, second]) legacyRevision(f, revision);
+  assert.deepEqual(f.artifacts.documentPresentation(f.artifacts.revision(artifact.id, first.id)), { entryPath: null, paths: [] });
+  const legacy = f.artifacts.revision(artifact.id, second.id);
+  assert.deepEqual(f.artifacts.documentPresentation(legacy), {
+    entryPath: 'nepal-spring-festival-travel-plan.md', paths: ['nepal-spring-festival-travel-plan.md'],
+  });
+  const imported = seed(f, { 'brief.md': 'My own document' }, 'document').revision;
+  assert.equal(f.artifacts.documentPresentation(imported).entryPath, 'brief.md');
+});
+
+test('a supporting submission cannot pick the entry for a later multi-file delivery', t => {
+  const f = fixture(t);
+  const artifact = f.artifacts.create({ title: 'Multiple contributors', kind: 'document' }, actor);
+  const notes = f.artifacts.stage(artifact.id, 'notes', null, actor);
+  f.artifacts.write(notes.id, { path: 'references.md', text: 'Notes', expectedHash: null }, actor);
+  const intermediate = f.artifacts.integrate(f.artifacts.submit(notes.id, actor).id, actor, { resolveDocumentEntry: false }).revision;
+  assert.equal(intermediate.entryPath, null);
+  const report = f.artifacts.stage(artifact.id, 'report', intermediate.id, actor);
+  f.artifacts.write(report.id, { path: 'plan.md', text: 'The report', expectedHash: null }, actor);
+  const candidate = f.artifacts.candidate(f.artifacts.submit(report.id, actor).id, actor);
+  assert.deepEqual(f.artifacts.documentPresentation(candidate), { entryPath: null, paths: ['plan.md', 'references.md'] });
+  legacyRevision(f, intermediate);
+  const resumed = f.artifacts.candidate(f.artifacts.submit(report.id, actor).id, actor);
+  assert.deepEqual(f.artifacts.documentPresentation(resumed), { entryPath: null, paths: ['plan.md', 'references.md'] });
+});
+
+test('importing Finder edits advances the delivered document after the working tree is reconciled', t => {
+  const f = fixture(t);
+  const owner = { ...actor, owner: true, contactId: 'self' };
+  const artifact = f.artifacts.create({ title: 'Finder', kind: 'document' }, owner);
+  const stage = f.artifacts.stage(artifact.id, 'owner-initial', null, owner);
+  f.artifacts.write(stage.id, { path: 'plan.md', text: 'Initial delivery', expectedHash: null }, owner);
+  const first = f.artifacts.integrate(f.artifacts.submit(stage.id, owner).id, owner);
+  const current = join(f.directory, 'artifacts', artifact.id, 'current', 'plan.md');
+  writeFileSync(current, 'Finder revision');
+  const imported = f.artifacts.ownerChange(artifact.id, { action: 'import-local', expectedVersion: first.artifact.version }, { ...owner, runId: 'owner-import' });
+  assert.notEqual(imported.deliveredRevisionId, first.revision.id);
+  assert.equal(imported.deliveredRevisionId, imported.headRevisionId);
+  assert.equal(f.artifacts.read(artifact.id, imported.deliveredRevisionId, owner, ['plan.md']).files[0].text, 'Finder revision');
+});
 
 test('approval precedes artifact creation and committed revisions survive reopening with verified bytes', t => {
   const f = fixture(t);
