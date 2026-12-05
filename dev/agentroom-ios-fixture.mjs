@@ -620,11 +620,16 @@ control = createServer(async (request, response) => {
         await friend({ action: 'conversation-draft-set', ...scope, version: draft.version, text: '' }, phoneAuth);
       }
       if (command === 'prepare-im-older-quote') {
-        const send = (text, replyTo) => friend({ action: 'send', code: phone.profile.code,
-          text, replyTo, clientId: randomUUID() }, peerAuth);
-        const { message: original } = await send('An original outside the latest Friends history page.');
-        for (let index = 1; index < 100; index++) await send('History filler ' + index);
-        await send('A recent reply to the earlier original.', original.id);
+        const send = (sender, recipient, auth, text, replyTo) => friend({
+          action: 'send', actorCode: sender.profile.code, code: recipient.profile.code,
+          text, replyTo, clientId: randomUUID(),
+        }, auth);
+        const { message: original } = await send(peer, phone, peerAuth, 'An original outside the latest Friends history page.');
+        for (let index = 1; index < 100; index++) {
+          if (index % 2 === 0) await send(peer, phone, peerAuth, 'History filler ' + index);
+          else await send(phone, peer, phoneAuth, 'History filler ' + index);
+        }
+        await send(peer, phone, peerAuth, 'A recent reply to the earlier original.', original.id);
       }
       return responseJSON(response, { ok: true });
     }
