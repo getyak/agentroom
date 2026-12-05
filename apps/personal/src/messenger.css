@@ -7,6 +7,7 @@
   --im-outgoing: var(--pile-fill); --im-hover: color-mix(in srgb, var(--im-blue) 7%, transparent);
   --im-incoming: #f2f2f2; --im-sidebar: #f3f5f7;
   --im-well: color-mix(in srgb, var(--im-ink) 5%, transparent); --im-selection: var(--im-paper);
+  --im-small-avatar-size: 31px; --im-message-column-gap: 12px;
   --im-row-shadow: 0 1px 3px rgb(25 30 43 / 6%), inset 0 0 0 1px rgb(25 30 43 / 3%);
   --attention: #86580b; --attention-soft: #fff0d6; --porch: #f2a93b; --danger: var(--pile-danger);
   --glass: var(--im-sidebar); --glass-strong: var(--im-paper);
@@ -123,7 +124,7 @@
 .im-attachment { display: flex; align-items: center; gap: 8px; padding: 8px 0; color: var(--im-blue); font-size: 12px; }
 .im-attachment > svg { flex: none; }
 .im-attachment > strong { min-width: 0; overflow-wrap: anywhere; text-align: start; font-weight: 550; }
-.im-file-avatar-space { flex: 0 0 30px; }
+.im-file-avatar-space { flex: 0 0 var(--im-small-avatar-size); }
 .im-run-status { display: flex; align-items: center; gap: 10px; margin: 10px 0 10px 44px; padding: 5px 0; font-size: 11px; color: var(--im-muted); }
 .im-run-status > span { display: block; flex: 1; }
 .im-run-status svg { margin-right: 5px; }
@@ -386,7 +387,7 @@
 .im-agent-options-footer { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 8px; }
 .im-agent-options-footer .im-text-button { font-size: 12px; white-space: nowrap; }
 .im-timeline { padding-top: 26px; }
-.im-message { margin-bottom: 24px; gap: 12px; }
+.im-message { margin-bottom: 24px; gap: var(--im-message-column-gap); }
 .im-message > :is(.im-bubble, .im-bubble-stack) { max-width: min(680px, 84%); }
 .im-bubble-stack { display: grid; justify-items: start; align-self: end; gap: 4px; min-width: 0; }
 .im-message.outgoing .im-bubble-stack { justify-items: end; }
@@ -531,8 +532,9 @@
   .im-conversation-header .im-chat-identity > .im-avatar { width: 32px; height: 32px; }
 }
 @media (hover: none) {
-  .im-message { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px 10px; }
-  .im-message.im-group-message.incoming { grid-template-columns: 31px minmax(0, 1fr); }
+  .im-app { --im-message-column-gap: 10px; }
+  .im-message { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px var(--im-message-column-gap); }
+  .im-message.im-group-message.incoming { grid-template-columns: var(--im-small-avatar-size) minmax(0, 1fr); }
   .im-message.outgoing { grid-template-columns: minmax(0, 1fr); }
   .im-message :is(.im-bubble, .im-bubble-stack) { width: fit-content; max-width: 100%; }
   .im-message.outgoing > :is(.im-bubble, .im-bubble-stack) { justify-self: end; max-width: 91%; }
