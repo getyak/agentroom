@@ -8,7 +8,7 @@ import type { Connection } from "./types";
 import "./quick-chat-tools.css";
 
 type Agent = Catalog["contacts"][number];
-type Preview = {
+type AddressPreview = {
   type: "mcp" | "a2a";
   url: string;
   name: string;
@@ -18,6 +18,7 @@ type Preview = {
   paymentDeclared?: boolean;
   previewKey: string;
 };
+type Preview = AddressPreview | { type: "preset"; presetId: string; connectionId?: string; quickBinding?: string };
 
 const describeError = (error: unknown) => error instanceof Error ? error.message : "工具暂时无法使用。";
 
@@ -95,6 +96,8 @@ export function QuickChatTools({ threadId, onClose, onSaved }: {
   const thread = catalog?.threads.find(item => item.id === threadId);
   const agents = thread?.quickAttach ? catalog?.contacts.filter(agent => thread.memberIds.includes(agent.id)) ?? [] : [];
   const connections = catalog?.connections ?? [];
+  const selectedPreset = preview?.type === "preset" ? preview.presetId : null;
+  const presets = (catalog?.presets ?? []).filter(item => !item.connectionId || item.id === selectedPreset);
   const preferred = connections.find(connection => connection.id === recent);
   const orderedConnections = preferred ? [preferred, ...connections.filter(connection => connection !== preferred)] : connections;
   const locked = Boolean(busy);
@@ -122,30 +125,36 @@ export function QuickChatTools({ threadId, onClose, onSaved }: {
     }
   }
 
-  async function inspectAddress(value = address) {
-    const input = parseDiscoveryInput(value);
-    if (input.kind !== "url") throw new Error("请输入 MCP 服务的地址。");
-    const result = await api<Preview>("/integrations/preview", { url: input.url, ...(token ? { token } : {}) });
-    if (!mounted.current) return;
-    setPreview(result);
+  function review(candidate: Preview) {
+    setPreview(candidate);
     setPreviewAgentIds([]);
     connectClientId.current = key();
   }
 
+  async function inspectAddress(value = address) {
+    const input = parseDiscoveryInput(value);
+    if (input.kind !== "url") throw new Error("请输入 MCP 服务的地址。");
+    const result = await api<AddressPreview>("/integrations/preview", { url: input.url, ...(token ? { token } : {}) });
+    if (mounted.current) review(result);
+  }
+
   async function confirmConnection() {
-    const input = parseDiscoveryInput(address);
-    if (input.kind !== "url" || preview?.type !== "mcp" || !requestedAgents.length) return;
+    if (!preview || preview.type === "a2a" || !requestedAgents.length) return;
     let connectionId = preview.connectionId;
     let reviewedBinding = preview.quickBinding;
     if (!connectionId) {
+      const input = preview.type === "mcp" ? parseDiscoveryInput(address) : null;
+      if (input && input.kind !== "url") return;
+      const connectInput = preview.type === "preset" ? { presetId: preview.presetId }
+        : { url: input?.url, ...(token ? { token } : {}), previewKey: preview.previewKey };
       const saved = await api<Connection & { quickBinding: string }>("/integrations/connect", {
-        url: input.url, ...(token ? { token } : {}), previewKey: preview.previewKey, clientId: connectClientId.current,
+        ...connectInput, clientId: connectClientId.current,
       });
       connectionId = saved.id;
       reviewedBinding = saved.quickBinding;
       if (!mounted.current) return;
       setPreview({ ...preview, connectionId, quickBinding: reviewedBinding });
-      setToken("");
+      if (preview.type === "mcp") setToken("");
       setNotice(`${saved.name} 已连接，正在保存聊天范围…`);
       onSaved?.();
     }
@@ -164,8 +173,10 @@ export function QuickChatTools({ threadId, onClose, onSaved }: {
       await attach(connection, requestedAgents, reviewedBinding);
     } else setNotice(`${connection.name} 已用于当前聊天。`);
     if (!mounted.current) return;
-    setAddress("");
-    setToken("");
+    if (preview.type === "mcp") {
+      setAddress("");
+      setToken("");
+    }
     setPreview(null);
   }
 
@@ -200,6 +211,24 @@ export function QuickChatTools({ threadId, onClose, onSaved }: {
     return true;
   };
   const updateToken = (value: string) => { setToken(value); setPreview(null); setError(""); };
+  const confirmation = preview && preview.type !== "a2a" && <div className="im-quick-tool-preview" data-testid="im-quick-chat-tool-preview-result">
+    {preview.type === "mcp" && <>
+      <strong>{preview.name}</strong>
+      <p className="field-help">MCP · {preview.url}</p>
+      {preview.skills.length > 0 && <p className="field-help">工具 · {preview.skills.slice(0, 3).map(skill => skill.name).join("、")}</p>}
+      {preview.paymentDeclared && <p className="field-help">此服务声明有付费项目。</p>}
+    </>}
+    {agents.length > 1 && <fieldset className="im-quick-tool-agents" disabled={locked}>
+      <legend>可使用此工具的 Agent</legend>
+      {agents.map(agent => <label className="mcp-access-check" key={agent.id}>
+        <input type="checkbox" checked={previewAgentIds.includes(agent.id)} data-testid={`im-quick-chat-tool-preview-agent-${agent.id}`}
+          onChange={() => setPreviewAgentIds(current => current.includes(agent.id) ? current.filter(id => id !== agent.id) : [...current, agent.id])} />
+        <span>{agent.name}</span>
+      </label>)}
+    </fieldset>}
+    <button type="button" className="integration-button" data-testid="im-quick-chat-tool-confirm" disabled={locked || !requestedAgents.length}
+      onClick={() => void perform("connect", confirmConnection)}>{busy === "connect" ? "正在保存…" : preview.connectionId ? "用于当前聊天" : "连接并用于当前聊天"}</button>
+  </div>;
 
   return <Modal title="聊天工具" className="im-dialog" onClose={onClose}>
     <section className="im-quick-chat-tools im-form" data-testid="im-quick-chat-tools" aria-busy={locked || (!catalog && !error)}>
@@ -213,11 +242,31 @@ export function QuickChatTools({ threadId, onClose, onSaved }: {
         : "快捷工具支持本机 Agent 所在的私聊和未公开的群聊。"}</p>}
       {catalog && agents.length > 0 && <>
         <div className="im-quick-tool-heading integration-section-heading">
-          <h3>已连接的工具</h3>
+          <h3>{presets.length ? "内置 MCP 工具" : "已连接的工具"}</h3>
           <button type="button" className="text-button" disabled={locked} data-testid="im-quick-chat-tool-refresh"
             onClick={() => void perform("refresh", reload)}><RefreshCw size={14} />刷新</button>
         </div>
         <p className="field-help">授权范围仅用于当前聊天。每次调用仍需审批。</p>
+        {presets.length > 0 && <>
+          <ul className="im-quick-tool-list">{presets.map(preset => {
+            const selected = preset.id === selectedPreset;
+            return <li key={preset.id} className="im-quick-tool-row">
+              <div className="integration-row">
+                <span className="integration-symbol" aria-hidden="true"><Plug size={17} /></span>
+                <div className="integration-copy"><strong>{preset.name}</strong><p>{preset.description}</p></div>
+                <button type="button" className="integration-button" data-testid={`im-quick-chat-tool-preset-${preset.id}`}
+                  aria-expanded={selected} aria-label={`${selected ? "取消选择" : "选择"} ${preset.name}`} disabled={locked} onClick={() => {
+                    setError("");
+                    setNotice("");
+                    if (selected) setPreview(null);
+                    else review({ type: "preset", presetId: preset.id });
+                  }}>{selected ? "取消选择" : "选择"}</button>
+              </div>
+              {selected && confirmation}
+            </li>;
+          })}</ul>
+          <div className="im-quick-tool-heading integration-section-heading"><h3>已连接的工具</h3></div>
+        </>}
         {orderedConnections.length
           ? <ul className="im-quick-tool-list">{orderedConnections.map(connection => <ChatToolRow connection={connection} agents={agents}
             threadId={threadId} key={connection.id} busy={locked} saving={busy === connection.id}
@@ -225,9 +274,9 @@ export function QuickChatTools({ threadId, onClose, onSaved }: {
           : <p className="field-help">暂无已连接的 MCP 工具。</p>}
         <form className="im-quick-tool-address integration-flow-input" onSubmit={event => {
           event.preventDefault();
-          if (!preview) void perform("preview", inspectAddress);
+          if (!preview || preview.type === "preset") void perform("preview", inspectAddress);
         }}>
-          <label>连接 MCP 工具
+          <label>连接自定义 MCP 工具
             <input type="text" inputMode="url" autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="off"
               placeholder="粘贴 MCP 服务地址" data-testid="im-quick-chat-tool-address"
               maxLength={2048} value={address} disabled={locked} onChange={event => updateAddress(event.target.value)}
@@ -241,26 +290,11 @@ export function QuickChatTools({ threadId, onClose, onSaved }: {
                 maxLength={8000} value={token} disabled={locked} onChange={event => updateToken(event.target.value)} />
             </label>
           </details>
-          {!preview && <button className="integration-button" data-testid="im-quick-chat-tool-preview" disabled={locked || !address.trim()}>
+          {(!preview || preview.type === "preset") && <button className="integration-button" data-testid="im-quick-chat-tool-preview" disabled={locked || !address.trim()}>
             {busy === "preview" ? "正在识别…" : "识别地址"}
           </button>}
           {preview?.type === "a2a" && <p className="field-help" role="status">此地址是 A2A Agent，可在连接设置中添加。</p>}
-          {preview?.type === "mcp" && <div className="im-quick-tool-preview" data-testid="im-quick-chat-tool-preview-result">
-            <strong>{preview.name}</strong>
-            <p className="field-help">MCP · {preview.url}</p>
-            {preview.skills.length > 0 && <p className="field-help">工具 · {preview.skills.slice(0, 3).map(skill => skill.name).join("、")}</p>}
-            {preview.paymentDeclared && <p className="field-help">此服务声明有付费项目。</p>}
-            {agents.length > 1 && <fieldset className="im-quick-tool-agents" disabled={locked}>
-              <legend>可使用此工具的 Agent</legend>
-              {agents.map(agent => <label className="mcp-access-check" key={agent.id}>
-                <input type="checkbox" checked={previewAgentIds.includes(agent.id)} data-testid={`im-quick-chat-tool-preview-agent-${agent.id}`}
-                  onChange={() => setPreviewAgentIds(current => current.includes(agent.id) ? current.filter(id => id !== agent.id) : [...current, agent.id])} />
-                <span>{agent.name}</span>
-              </label>)}
-            </fieldset>}
-            <button type="button" className="integration-button" data-testid="im-quick-chat-tool-confirm" disabled={locked || !requestedAgents.length}
-              onClick={() => void perform("connect", confirmConnection)}>{busy === "connect" ? "正在保存…" : preview.connectionId ? "用于当前聊天" : "连接并用于当前聊天"}</button>
-          </div>}
+          {preview?.type === "mcp" && confirmation}
         </form>
       </>}
     </section>

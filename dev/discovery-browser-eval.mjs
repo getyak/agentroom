@@ -102,7 +102,8 @@ async function fixture(request, response) {
       message: { role: 'ROLE_AGENT', messageId: 'discovery-eval-reply', parts: [{ text: trialReply }] },
     } });
   }
-  if (method === 'POST' && url === '/mcp') {
+  if (method === 'POST' && ['/mcp', '/mcp/search'].includes(url)) {
+    if (url === '/mcp/search') assert.equal(request.headers.authorization, undefined);
     let size = 0;
     const chunks = [];
     for await (const chunk of request) {
@@ -194,6 +195,10 @@ try {
   app = await createPersonalServer({
     dataDir, staticDir, port: 0, friendsOrigin: '', assistantManager: false,
     codexCommand: process.execPath,
+    toolPresets: [
+      { id: 'deepwiki', name: 'DeepWiki', description: '合成公开文档', type: 'mcp', url: `${providerOrigin}/mcp` },
+      { id: 'exa', name: 'Exa 搜索', description: '合成公开搜索', type: 'mcp', url: `${providerOrigin}/mcp/search` },
+    ],
     discoverLocalAgents: async () => ({ agents: [{
       id: 'codex', name: 'Codex', installed: true, auth: { status: 'configured' }, execution: { supported: true },
     }] }),
@@ -322,8 +327,10 @@ try {
   await localOpen.click();
   assert.equal(await openedChat(page, localContact.name), localChatId);
   const otherFriend = await api('/contacts', { kind: 'human', name: '对照成员', handle: 'discovery_control' });
+  const otherAgent = await api('/contacts', { kind: 'agent', name: '合成编辑', handle: 'discovery_editor',
+    binding: { type: 'local', localAgentId: 'codex' } });
   const otherChat = await api('/chats', {
-    kind: 'group', title: '工具范围对照会话', memberIds: [localContact.id, otherFriend.id],
+    kind: 'group', title: '工具范围对照会话', memberIds: [localContact.id, otherFriend.id, otherAgent.id],
   });
   const draft = '比较这两条路线，暂时不要发送。';
   const editor = page.getByTestId('im-message-input');
@@ -331,6 +338,8 @@ try {
   await page.getByTestId('im-open-quick-chat-tools').click();
   const tools = page.getByTestId('im-quick-chat-tools');
   await expect(tools).toBeVisible();
+  await expect(tools.getByTestId('im-quick-chat-tool-preset-deepwiki')).toBeVisible();
+  await expect(tools.getByTestId('im-quick-chat-tool-preset-exa')).toBeVisible();
   await paste(tools.getByTestId('im-quick-chat-tool-address'), `${providerOrigin}/mcp`);
   await expect(tools.getByTestId('im-quick-chat-tool-preview-result')).toContainText(toolName);
   const toolConfirm = tools.getByTestId('im-quick-chat-tool-confirm');
@@ -349,6 +358,7 @@ try {
   assert.ok(!accessPolicy.threadIds.includes(otherChat.id));
   const enabled = tools.getByTestId(`im-quick-chat-tool-enabled-${mcp.id}`);
   await expect(enabled).toBeVisible();
+  await expect(tools.getByTestId('im-quick-chat-tool-preset-deepwiki')).toHaveCount(0);
   await screenshot('desktop-chat-tools');
   const dialog = page.getByTestId('personal-modal').filter({ has: tools });
   await dialog.getByTestId('personal-modal-close').click();
@@ -366,6 +376,7 @@ try {
   await page.getByTestId('im-open-quick-chat-tools').click();
   await paste(tools.getByTestId('im-quick-chat-tool-address'), `${providerOrigin}/mcp`);
   await expect(tools.getByTestId('im-quick-chat-tool-preview-result')).toContainText(toolName);
+  await tools.getByTestId(`im-quick-chat-tool-preview-agent-${localContact.id}`).check();
   const originalTool = app.store.require('connection', mcp.id);
   app.store.put('connection', { ...originalTool, url: `${providerOrigin}/mcp-replaced`,
     credentialVersion: (originalTool.credentialVersion || 0) + 1 });
@@ -377,6 +388,29 @@ try {
     app.store.put('connection', originalTool);
   }
   check('authorizing an already discovered tool rejects an endpoint or credential change after preview');
+
+  step = 'select a built-in MCP preset and attach it to one Agent in the current group';
+  await page.setViewportSize({ width: 390, height: 844 });
+  await tools.getByTestId('im-quick-chat-tool-token-toggle').click();
+  await tools.getByTestId('im-quick-chat-tool-token').fill('synthetic-custom-only-token');
+  const beforePreset = mcpMethods.length;
+  await tools.getByTestId('im-quick-chat-tool-preset-exa').click();
+  await expect(toolConfirm).toBeDisabled();
+  assert.equal(mcpMethods.length, beforePreset);
+  await tools.getByTestId(`im-quick-chat-tool-preview-agent-${otherAgent.id}`).check();
+  await expect(toolConfirm).toBeEnabled();
+  await screenshot('narrow-chat-tool-preset');
+  await toolConfirm.click();
+  const presetConnection = () => app.store.list('connection').find(connection => connection.url === `${providerOrigin}/mcp/search`);
+  await expect.poll(() => app.store.get('mcp_access', presetConnection()?.id || '')?.threadContactIds).toEqual({
+    [otherChat.id]: [otherAgent.id],
+  });
+  const presetEnabled = tools.getByTestId(`im-quick-chat-tool-enabled-${presetConnection().id}`);
+  await expect(presetEnabled).toBeVisible();
+  await expect(tools.getByTestId('im-quick-chat-tool-preset-exa')).toHaveCount(0);
+  assert.deepEqual(mcpMethods.slice(beforePreset), ['initialize', 'notifications/initialized', 'tools/list']);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+  check('built-in presets require no URL or token and save only the selected Agent in the current group after confirmation');
 
   step = 'check the narrow dark discovery layout';
   page = await workspacePage({ viewport: { width: 390, height: 844 }, colorScheme: 'dark', hasTouch: true });

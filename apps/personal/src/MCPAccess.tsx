@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { api, key, RequestError } from "./api";
+import type { Integrations } from "./types";
 
 export type Access = {
   id: string;
@@ -15,6 +16,7 @@ export type Access = {
 export type AccessConnection = { id: string; name: string; quickAddress: string; quickBinding: string; access: Access };
 export type Catalog = {
   connections: AccessConnection[];
+  presets: Integrations["presets"];
   contacts: { id: string; name: string; localAgentId: string }[];
   threads: { id: string; title: string; kind: string; memberIds: string[]; quickAttach: boolean }[];
 };

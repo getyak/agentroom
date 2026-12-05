@@ -888,9 +888,17 @@ test('concurrent identical quick connects share discovery and never execute an M
     else { calls++; response.writeHead(400).end(); }
   });
   const { request, app } = await fixture(t, { toolPresets: [{ id: 'deepwiki', name: 'Synthetic docs', type: 'mcp', url: endpoint + '/mcp' }] });
+  const catalog = () => request('/mcp/access').then(result => result.body);
+  assert.deepEqual((await catalog()).presets.map(({ id, connectionId }) => [id, connectionId]), [['deepwiki', null]]);
   const body = { presetId: 'deepwiki', clientId: 'preset-same-click-double' };
   const results = await Promise.all([request('/integrations/connect', body), request('/integrations/connect', body)]);
   assert.ok(results.every(result => result.status === 201)); assert.equal(results[0].body.id, results[1].body.id);
+  const { id, quickBinding } = results[0].body;
+  const { presets, connections } = await catalog();
+  assert.equal(presets[0].connectionId, id);
+  assert.ok(quickBinding);
+  assert.equal(connections[0].quickBinding, quickBinding);
+  assert.equal((await request('/integrations/connect', { presetId: 'deepwiki', clientId: 'stale-preset-catalog' })).body.id, id);
   assert.deepEqual([initializes, tools, calls], [1, 1, 0]); assert.equal(app.store.list('connection').length, 1);
   assert.equal((await request('/integrations/connect', { presetId: 'deepwiki', url: 'https://example.com/' })).status, 400);
 });
