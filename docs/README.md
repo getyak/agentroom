@@ -14,6 +14,7 @@
 | 接入助手 | [连接设计](personal/connection-design.md)、[连接器](connectors.md) |
 | 网页、好友与邀请 | [独立 Web 工作区](personal/web-workspace.md)、[使用和部署好友服务](personal/friends.md) |
 | 自己的设备 | [两台 Mac](personal/peer-devices.md)、[服务器节点](personal/remote-nodes.md) |
+| Windows | [Windows 使用说明](personal/windows.md) |
 | 共同作品 | [操作与权限](personal/artifact-coauthoring.md) |
 
 ## 系统与设计

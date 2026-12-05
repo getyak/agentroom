@@ -1,0 +1,64 @@
+# Windows 使用说明
+
+Pile In 在 Windows 上的支持范围是：**网页聊天可用，本机 Agent 通过 WSL 2 运行**。原生 Windows 的桌面端与运行器尚未支持。本页说明可用路径、当前限制和排查方法。
+
+## 支持范围
+
+| 能力 | 状态 | 说明 |
+| --- | --- | --- |
+| 网页工作区（好友、群聊、请求、远程 Agent） | 可用 | 任何 Windows 浏览器 |
+| 本机 Agent（运行器） | 可用，需 WSL 2 | 见[配对运行器](paired-runner.md) |
+| 本机助手发现（网页工作区） | 部分可用 | 能发现 `.exe` / `.cmd` / `.bat`；执行 `.cmd` / `.bat` 仍受限，见下文 |
+| 原生 Windows 桌面端 | 未支持 | 桌面端是 macOS 形态，没有 Windows 的打包、更新与通知 |
+| 原生 Windows 运行器 | 未支持 | 运行器只接受 Linux、Windows（WSL 2）和 macOS |
+
+## 在 Windows 上使用网页工作区
+
+用现有 Pile In 账号登录 Web 工作区即可，好友、群聊、请求、远程 Agent 和本机 Agent 的入口与 Mac 端一致。同一个已验证邮箱在 Mac、iPhone 和网页看到同一张名片与好友关系。参见[独立 Web 工作区](web-workspace.md)。
+
+从源码在本机启动时使用 Node.js 22.13+ 和 `package.json` 锁定的 pnpm 版本：
+
+```sh
+pnpm install --frozen-lockfile
+pnpm build:personal
+pnpm start:personal
+```
+
+### 本机助手发现
+
+发现逻辑按 Windows 的 `PATHEXT` 展开命令名（`.COM` / `.EXE` / `.BAT` / `.CMD`），接受带引号的 `PATH` 项，并补充 `%APPDATA%\npm`、`%LOCALAPPDATA%\pnpm` 与 `NPM_CONFIG_PREFIX`。显式的 `AGENTSTUDIO_*_BIN` 覆盖仍然是权威来源，不会回退到 `PATH`。
+
+**执行限制**：Node 在 Windows 上不能用 `shell: false` 启动 `.cmd` / `.bat`（会抛 `EINVAL`）。因此发现到 npm 启动脚本时，受控执行会失败并报告 `spawn_failed`。请把 `AGENTSTUDIO_CODEX_BIN`（或对应助手的变量）指向原生 `.exe`，或在 WSL 2 中运行助手。
+
+## 在 WSL 2 中运行 Agent
+
+1. 确认发行版为版本 2：`wsl --list --verbose`
+2. 在该发行版的 Linux 文件系统内安装 Node.js 22.13+ 和运行器要求的助手版本（Codex 0.163.0 或 Pi 0.85.1），并完成登录
+3. 在网页「Agent → 本机 Agent → 接入主机」选择 Windows (WSL 2) 与助手，生成五分钟内有效的配对码
+4. 在 WSL 中下载并校验运行器，依次执行 `doctor`、`pair`、`run`
+
+Node、助手、运行器和私有状态目录都应放在同一个发行版内，不要放在 `/mnt/c`。完整步骤、状态目录与撤销说明见[配对运行器](paired-runner.md)。
+
+运行器按**精确版本**校验助手。npm 上没有运行器要求的版本时，该助手无法用于配对（截至 2026-12-05，`@mariozechner/pi-coding-agent` 的最高版本为 0.73.1，低于运行器要求的 0.85.1）。
+
+## 原生 Windows 的现状
+
+- **桌面端**：`apps/desktop` 是 macOS 形态的 Electron 应用，窗口、通知、更新器、麦克风授权与打包脚本都按 macOS 分支。保存个人服务清单时不对目录执行 `fsync`（Windows 上该操作返回 `EPERM`，会让再次启动报告 `native_restore_failed`）。除此之外，Windows 上没有桌面端的打包、更新与验收。
+- **运行器**：`pairedRunnerPlatform()` 只接受 `darwin`、`linux` 和 WSL 2 内核，原生 `win32` 会拒绝启动。原生 Windows 需要的凭据与状态目录独占、整棵进程树回收和真实模型验收尚未实现，参见[配对运行器的注册设计](paired-runner.md#注册设计)。
+- **访客隔离**：`codex-isolation` 在 `win32` 上不提供隔离的访客认证。
+- **进程树**：Windows 上没有进程组，取消、断线、撤销与退出时的进程树回收未做原生验收。
+
+## 排查
+
+| 现象 | 原因 | 处理 |
+| --- | --- | --- |
+| 设置里显示助手「尚未安装」，但终端能运行 | 命令名未按 `PATHEXT` 展开，或不在 `PATH` 中 | 已按 `PATHEXT` 展开；仍失败时把 `AGENTSTUDIO_*_BIN` 设为绝对路径 |
+| 助手已发现但发送失败 | `.cmd` / `.bat` 不能以 `shell: false` 启动 | 指向原生 `.exe`，或改用 WSL 2 |
+| 运行器拒绝启动 | 原生 Windows 不在支持范围 | 在 WSL 2 内运行 |
+| 桌面端再次启动返回 503 | 目录 `fsync` 在 Windows 上 `EPERM` | 已跳过目录 `fsync`；桌面端在 Windows 上仍属未支持范围 |
+
+## 验证范围
+
+- WSL 2 与 Linux 的真实模型验收由 `.github/workflows/agentroom-web-wsl.yml` 覆盖。
+- 本机助手发现的 Windows 分支由 `apps/personal/server/local-agents.test.mjs` 的单元测试覆盖（注入平台，不依赖宿主系统）。
+- 原生 Windows 尚未进入 CI；本页描述的原生行为以单元测试和 issue 复现为准。

@@ -74,6 +74,7 @@ Your private Mac workspace stores its conversations and artifact files locally. 
 
 1. **Mac · Alpha.** Download the Apple Silicon archive, move Pile In to Applications, and open Roo's first conversation. Open Releases to find the signed, notarized builds, checksums, and release notes. [Mac releases](https://github.com/getyak/pile-in/releases) · [Installation guide](https://getyak.github.io/pile-in/#download)
 2. **iPhone and Web.** See the iPhone build and pairing guide or sign in to the Web workspace with your Pile In account. [iPhone guide](apps/ios/README.md) · [Open Web](https://agentroom-friends.roamorrow.com/app) · [Web guide](docs/personal/web-workspace.md)
+3. **Windows.** Chat on Web, and run an Agent on your own machine through WSL 2. [Windows guide](docs/personal/windows.md)
 
 <details>
 <summary><strong>Run from source</strong></summary>
