@@ -16,7 +16,7 @@ function descriptor(row) {
 }
 
 export function chatAttachmentName(name) {
-  return name.replace(/[\\/:*?"<>|\p{Cc}\u202a-\u202e\u2066-\u2069]/gu, '_').trim().replace(/^\.+/, '') || '附件';
+  return name.replace(/[\\/:*?"<>|\p{Cc}\u202a-\u202e\u2066-\u2069]/gu, '_').replace(/^[\s.]+/u, '').trimEnd() || '附件';
 }
 
 export function stageChatAttachment(store, threadId, { name, mime, data, uploadId }) {
@@ -84,14 +84,16 @@ export function captureChatAttachment(store, threadId, messageId, id) {
 
 export function copyChatAttachment(store, sourceThreadId, sourceMessageId, source, threadId, messageId) {
   const row = store.db.prepare(`
-    INSERT INTO chat_attachments (id,thread_id,message_id,name,mime,kind,size,sha,bytes,created_at)
-    SELECT ?,?,?,name,mime,kind,size,sha,bytes,? FROM chat_attachments
+    SELECT name,mime,kind,size,bytes FROM chat_attachments
       WHERE thread_id=? AND message_id=? AND id=? AND sha=? AND name=? AND size=? AND mime=? AND kind=?
-    RETURNING id,thread_id,name,mime,kind,size
-  `).get(randomUUID(), threadId, messageId, Date.now(), sourceThreadId, sourceMessageId,
-    source.id, source.sha, source.name, source.size, source.mime, source.kind);
-  if (!row) throw new APIError(409, 'attachment_source_changed', '审批中的原附件已经变化，请重新确认要发送的文件');
-  return descriptor(row);
+  `).get(sourceThreadId, sourceMessageId, source.id, source.sha, source.name, source.size, source.mime, source.kind);
+  if (!row || row.bytes.byteLength !== source.size || createHash('sha256').update(row.bytes).digest('hex') !== source.sha) {
+    throw new APIError(409, 'attachment_source_changed', '审批中的原附件已经变化，请重新确认要发送的文件');
+  }
+  const id = randomUUID();
+  store.db.prepare('INSERT INTO chat_attachments (id,thread_id,message_id,name,mime,kind,size,sha,bytes,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)')
+    .run(id, threadId, messageId, row.name, row.mime, row.kind, row.size, source.sha, row.bytes, Date.now());
+  return descriptor({ id, thread_id: threadId, name: row.name, mime: row.mime, kind: row.kind, size: row.size });
 }
 
 export function runChatAttachments(store, threadId, message) {

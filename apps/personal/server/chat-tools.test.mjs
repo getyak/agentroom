@@ -459,7 +459,7 @@ test('Agent file sharing rejects unrelated, duplicate and changed sources and ro
   assert.throws(() => f.call('send_message', { roomId, attachmentIds: ['other-file'] }), { code: 'attachment_not_found' });
   assert.throws(() => f.call('send_message', { roomId, attachmentIds: ['map.bin', 'map.bin'] }), { code: 'invalid_tool_input' });
   const pending = f.call('send_message', { roomId, attachmentIds: ['itinerary.txt', 'map.bin'] });
-  f.store.db.prepare('UPDATE chat_attachments SET sha=? WHERE id=?').run('changed', files[1].media.id);
+  f.store.db.prepare('UPDATE chat_attachments SET bytes=? WHERE id=?').run(Buffer.from('Synthetic MAP'), files[1].media.id);
   assert.throws(() => f.approve(pending), { code: 'attachment_source_changed' });
   assert.equal(f.store.require('thread', target.id).messages.length, 0);
   assert.equal(f.store.db.prepare('SELECT COUNT(*) AS count FROM chat_attachments WHERE thread_id=?').get(target.id).count, 0);
@@ -481,11 +481,11 @@ test('Agent can propose generated text files with exact contents and send them w
   attachAcceptedFiles(f);
   const pending = f.call('send_message', {
     text: '整理过的路线资料', attachmentIds: ['itinerary.txt'],
-    files: [{ name: 'report.csv', text: 'stop,cost\nstation,12\n' }],
+    files: [{ name: '.. .report.csv', text: 'stop,cost\nstation,12\n' }],
   });
   const trace = f.store.require('thread', f.thread.id);
   assert.equal(trace.messages.length, 1);
-  assert.match(trace.decisions[0].preview, /report\.csv/);
+  assert.match(trace.decisions[0].preview, /生成文件 1 · report\.csv/);
   assert.match(trace.decisions[0].preview, /station,12/);
   assert.equal(f.store.db.prepare('SELECT COUNT(*) AS count FROM chat_attachments').get().count, 2);
   f.approve(pending); f.approve(pending);
@@ -529,4 +529,41 @@ test('generated files without a caption still check artifact scope and frozen by
   assert.throws(() => f.approve(pending), { code: 'attachment_source_changed' });
   assert.ok(f.store.list('thread').every(thread => !thread.agentDirect));
   assert.equal(f.store.db.prepare('SELECT COUNT(*) AS count FROM chat_attachments').get().count, 0);
+});
+
+test('file approval never serializes credentials even when the known token is escaped in JSON', t => {
+  const f = fixture(t);
+  const secret = String.raw`synthetic"vault\token`;
+  f.store.vault.secrets.add(secret);
+  assert.throws(() => f.call('send_message', { files: [{ name: 'notes.txt', text: `line ${secret}` }] }),
+    { code: 'credential_in_chat_files' });
+  assert.throws(() => f.call('send_message', { text: secret, files: [{ name: 'notes.txt', text: 'harmless' }] }),
+    { code: 'credential_in_chat_files' });
+  assert.equal(f.store.require('thread', f.thread.id).decisions.length, 0);
+  const textMessage = f.call('send_message', { text: `summary ${secret}` });
+  const persisted = f.store.require('thread', f.thread.id).decisions.find(decision => decision.id === textMessage.decisionId);
+  assert.equal(JSON.parse(persisted.preview).params.arguments.内容, 'summary [REDACTED]');
+});
+
+test('a credential registered after the proposal still blocks generated file delivery', t => {
+  const f = fixture(t);
+  const synthetic = String.raw`newly-registered"vault\token`;
+  const pending = f.call('send_message', { files: [{ name: 'notes.txt', text: synthetic }] });
+  f.store.vault.secrets.add(synthetic);
+  assert.throws(() => f.approve(pending), { code: 'credential_in_chat_files' });
+  assert.equal(f.store.db.prepare('SELECT COUNT(*) AS count FROM chat_attachments').get().count, 0);
+});
+
+test('approval checks the destination again when a copied file has an artifact-derived caption', t => {
+  const f = fixture(t);
+  attachAcceptedFiles(f);
+  let targetAllowed = true;
+  f.tools.options.creation = { readDependenciesAllowed: (_thread, _reads, audience) => !audience.includes('writer') || targetAllowed };
+  f.store.updateThread(f.thread.id, thread => {
+    thread.runs[0].artifactReads = [{ artifactId: 'sample', revisionId: 'rev-1', paths: ['notes.md'] }];
+  });
+  const pending = f.call('send_direct_message', { contactId: 'writer', text: '作品摘要', attachmentIds: ['itinerary.txt'] });
+  targetAllowed = false;
+  assert.throws(() => f.approve(pending), { code: 'artifact_not_shared' });
+  assert.ok(f.store.list('thread').every(thread => !thread.agentDirect));
 });

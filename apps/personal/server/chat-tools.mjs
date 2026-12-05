@@ -228,6 +228,12 @@ export class ChatTools {
     });
     return sources;
   }
+  assertReviewableFiles(text, files) {
+    const payload = { text: text ?? '', files: files.map(file => ({ name: file.name, ...(file.text === undefined ? {} : { text: file.text }) })) };
+    if (!same(payload, this.store.vault.redact(payload))) {
+      fail('credential_in_chat_files', '这条消息或附件包含已保存的凭据，请移除后再发送', 400);
+    }
+  }
   assertFileTarget(target) {
     if (!target.memberIds.includes('self') || target.purpose || target.sharedAgent || target.federatedAgentScope || this.publicRoom(target.id)) {
       fail('attachment_chat_scope', '附件只能发给本机普通聊天');
@@ -243,6 +249,7 @@ export class ChatTools {
         (context.run.mode !== 'codex' || context.thread.sharedAgent || context.thread.federatedAgentScope)) {
       fail('attachment_chat_scope', '仅本机普通聊天可申请发送文件');
     }
+    if (args.attachmentIds?.length || args.files?.length) this.assertReviewableFiles(args.text, args.files || []);
     const fileSources = args.attachmentIds ? this.captureFileSources(context, args.attachmentIds) : [];
     const generatedFiles = (args.files || []).map(file => {
       const name = chatAttachmentName(file.name), bytes = Buffer.from(file.text);
@@ -253,6 +260,7 @@ export class ChatTools {
     if (fileList.length > chatMessageFileLimit || fileList.reduce((size, file) => size + file.size, 0) > chatAttachmentLimit) {
       fail('invalid_tool_input', `每条消息最多附 ${chatMessageFileLimit} 份文件，合计 20 MiB`, 400);
     }
+    if (fileList.length) this.assertReviewableFiles(undefined, fileList);
     if (fileList.length && target) this.assertFileTarget(target);
     if ((name === 'send_message' || name === 'send_direct_message') && !args.text?.trim() && !fileList.length) {
       fail('invalid_tool_input', '请输入消息或选择附件', 400);
@@ -312,7 +320,7 @@ export class ChatTools {
       const decision = { id: decisionId, kind: 'chat_action', runId: context.run.id, version: 1,
         ...(action.task ? { taskTeamDraft: action.task } : {}),
         title: `${action.actorName}申请${action.preview.params.arguments.操作}`, summary: action.task ? '确认后建立任务群并派发列出的分工。' : '批准后由 Pile In 完成这项本机聊天操作。消息以申请者身份发送，不会自动唤醒其他助手。',
-        preview: JSON.stringify(action.preview), choices: [{ key: 'approve', label: action.task ? '建群并开始' : '允许' }, { key: 'reject', label: '不执行' }], state: 'pending', decision: null,
+        preview: JSON.stringify(this.store.vault.redact(action.preview)), choices: [{ key: 'approve', label: action.task ? '建群并开始' : '允许' }, { key: 'reject', label: '不执行' }], state: 'pending', decision: null,
         createdAt: now(), deliveryState: 'not_sent', actionState: 'not_started', verificationState: 'not_provided' };
       const thread = this.store.require('thread', context.thread.id); thread.decisions.push(decision); this.store.put('thread', thread);
       return { status: 'pending_approval', decisionId, notice: '已提交确认卡；尚未创建群聊、修改成员或发送消息。请等待本人批准。' };
@@ -364,8 +372,11 @@ export class ChatTools {
       else if (action.input.text || action.fileSources?.length || action.generatedFiles?.length) {
         messageId = id('msg');
         this.store.put('chat_action', { ...action, share: this.snapshot(target) });
-        if (action.fileSources?.length || action.generatedFiles?.length) this.assertFileTarget(target);
-        if (action.generatedFiles?.length && action.artifactReads.length &&
+        if (action.fileSources?.length || action.generatedFiles?.length) {
+          this.assertFileTarget(target);
+          this.assertReviewableFiles(action.input.text, [...(action.fileSources || []), ...(action.generatedFiles || [])]);
+        }
+        if ((action.input.text || action.generatedFiles?.length) && action.artifactReads.length &&
             !this.options.creation?.readDependenciesAllowed(thread.id, action.artifactReads, target.memberIds)) {
           fail('artifact_not_shared', '请先将引用的作品向全部目标成员共享');
         }
@@ -391,7 +402,7 @@ export class ChatTools {
     Object.assign(selected, { state: 'decided', version: selected.version + 1, decision: { choice: command.choice, basis: 'owner', decidedAt: now() },
       actionState: receipt ? 'completed' : 'not_started', deliveryState: receipt ? 'delivered' : 'not_sent', verificationState: receipt ? 'verified' : 'not_provided',
       ...(receipt ? { result: receipt, verificationScope: 'local_workspace_transaction' } : {}),
-      ...(receipt && task ? { taskTeamDraft: task, preview: JSON.stringify(preview) } : {}) });
+      ...(receipt && task ? { taskTeamDraft: task, preview: JSON.stringify(this.store.vault.redact(preview)) } : {}) });
     if (receipt) fresh.messages.push({ id: id('msg'), role: 'assistant', text: `${action.actorName}已完成：${receipt.title}${receipt.messageId ? '，消息已保存在该聊天' : ''}。`,
       attachments: [], contactId: action.actorId, contactSnapshot: { id: action.actorId, name: action.actorName }, recipientIds: [...fresh.memberIds], createdAt: now(), chatActionReceipt: receipt });
     return this.store.put('thread', fresh);
