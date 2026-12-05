@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { extname } from 'node:path';
 import { APIError, digest } from './store.mjs';
 import { libraryVisibleAfterFederatedReview } from './federated-agent-artifacts.mjs';
-import { materialPromotionVisible } from './library-material-index.mjs';
+import { materialPromotionVisible, ownerMaterialThread } from './library-material-index.mjs';
 
 const types = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.mjs': 'text/javascript', '.svg': 'image/svg+xml', '.json': 'application/json', '.md': 'text/plain', '.txt': 'text/plain' };
 const fail = (status, code, message) => { throw new APIError(status, code, message); };
@@ -13,11 +13,22 @@ export class ArtifactAPI {
   constructor(service, kick) { this.service = service; this.store = service.store; this.kick = kick; this.previews = new Map(); this.recoverOwnerOperations(); }
   detail(artifactId) {
     const artifact = this.service.artifacts.inspectLocal(artifactId);
-    return { artifact, revisions: this.store.list('artifact_revision').filter(item => item.artifactId === artifactId && item.state === 'committed').reverse(),
-      contributions: this.store.list('artifact_contribution').filter(item => item.artifactId === artifactId),
+    const contributions = this.store.list('artifact_contribution').filter(item => item.artifactId === artifactId);
+    const collaborations = this.store.list('collaboration').filter(item => item.artifactId === artifactId);
+    const firstWork = collaborations[0];
+    const thread = !artifact.origin && firstWork && this.store.get('thread', firstWork.threadId);
+    const origin = thread && ownerMaterialThread(thread) && thread.messages.some(message => message.id === firstWork.messageId)
+      ? { threadId: thread.id, messageId: firstWork.messageId, threadTitle: thread.title } : artifact.origin;
+    const revisions = this.store.list('artifact_revision').filter(item => item.artifactId === artifactId && item.state === 'committed').reverse();
+    const legacyBriefHash = artifact.kind === 'document' && revisions.some(item => item.setupBriefHash === undefined && item.files['brief.md'])
+      ? this.service.artifacts.legacySetupBriefHash(artifactId) : null;
+    return { artifact: { ...artifact, origin }, revisions: artifact.kind === 'document' ? revisions.map(item => ({ ...item,
+      documentPresentation: this.service.artifacts.documentPresentation(item, legacyBriefHash),
+    })) : revisions,
+      contributions,
       links: this.store.list('artifact_link').filter(item => item.artifactId === artifactId),
       permissions: this.store.list('capability_request').filter(item => item.artifactId === artifactId), ownerOperations: this.store.list('artifact_owner_operation').filter(item => item.artifactId === artifactId),
-      collaborations: this.store.list('collaboration').filter(item => item.artifactId === artifactId) };
+      collaborations };
   }
   preview(artifactId, revisionId) {
     const checks = this.service.artifacts.check(revisionId, { owner: true }, { final: true });
