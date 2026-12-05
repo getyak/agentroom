@@ -23,6 +23,18 @@ function seed(f, files, kind = 'website') {
   const contribution = f.artifacts.submit(stage.id, actor);
   return f.artifacts.integrate(contribution.id, actor);
 }
+function legacyRevision(f, revision) {
+  const path = join(f.directory, 'artifacts', revision.artifactId, 'revisions', revision.id, 'manifest.json');
+  const manifest = JSON.parse(readFileSync(path, 'utf8'));
+  delete manifest.entryPath;
+  delete manifest.setupBriefHash;
+  const json = JSON.stringify(manifest);
+  writeFileSync(path, json);
+  const body = { ...revision, manifestHash: digest(json) };
+  delete body.entryPath;
+  delete body.setupBriefHash;
+  f.store.put('artifact_revision', body);
+}
 
 test('an immutable document entry is explicit, survives reopening and follows the selected version', t => {
   const f = fixture(t);
@@ -60,17 +72,7 @@ test('legacy collaboration previews exclude the unchanged system brief but prese
   const secondStage = f.artifacts.stage(artifact.id, 'legacy-output', first.id, actor);
   f.artifacts.write(secondStage.id, { path: 'nepal-spring-festival-travel-plan.md', text: '## 9 天参考路线', expectedHash: null }, actor);
   const second = f.artifacts.integrate(f.artifacts.submit(secondStage.id, actor).id, actor).revision;
-  for (const revision of [first, second]) {
-    const path = join(f.directory, 'artifacts', artifact.id, 'revisions', revision.id, 'manifest.json');
-    const manifest = JSON.parse(readFileSync(path, 'utf8'));
-    delete manifest.entryPath;
-    delete manifest.setupBriefHash;
-    const json = JSON.stringify(manifest);
-    writeFileSync(path, json);
-    delete revision.entryPath;
-    delete revision.setupBriefHash;
-    f.store.put('artifact_revision', { ...revision, manifestHash: digest(json) });
-  }
+  for (const revision of [first, second]) legacyRevision(f, revision);
   assert.deepEqual(f.artifacts.documentPresentation(f.artifacts.revision(artifact.id, first.id)), { entryPath: null, paths: [] });
   const legacy = f.artifacts.revision(artifact.id, second.id);
   assert.deepEqual(f.artifacts.documentPresentation(legacy), {
@@ -91,6 +93,9 @@ test('a supporting submission cannot pick the entry for a later multi-file deliv
   f.artifacts.write(report.id, { path: 'plan.md', text: 'The report', expectedHash: null }, actor);
   const candidate = f.artifacts.candidate(f.artifacts.submit(report.id, actor).id, actor);
   assert.deepEqual(f.artifacts.documentPresentation(candidate), { entryPath: null, paths: ['plan.md', 'references.md'] });
+  legacyRevision(f, intermediate);
+  const resumed = f.artifacts.candidate(f.artifacts.submit(report.id, actor).id, actor);
+  assert.deepEqual(f.artifacts.documentPresentation(resumed), { entryPath: null, paths: ['plan.md', 'references.md'] });
 });
 
 test('importing Finder edits advances the delivered document after the working tree is reconciled', t => {

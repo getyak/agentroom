@@ -265,7 +265,10 @@ export class ArtifactStore {
       const setupBriefHash = context.internalWorkBootstrap ? sorted['brief.md']?.sha256 ?? null : head.setupBriefHash === undefined
         ? (sorted['brief.md'] || head.files['brief.md'] ? this.legacySetupBriefHash(artifact.id) : null) : head.setupBriefHash;
       const paths = documentPaths(sorted, setupBriefHash);
-      const previous = this.documentPresentation(head, setupBriefHash).entryPath;
+      // An inferred entry from a legacy working revision was never promised to readers.
+      const inheritedEntry = version => version.entryPath !== undefined || version.deliveredAt || artifact.deliveredRevisionId === version.id
+        ? this.documentPresentation(version, setupBriefHash).entryPath : null;
+      const previous = inheritedEntry(head);
       const requested = contribution.entryPath;
       if (requested !== undefined) {
         if (requested !== null) {
@@ -273,7 +276,7 @@ export class ArtifactStore {
           if (!paths.includes(requested) || sorted[requested].sha256 !== contribution.entryHash) fail(409, 'stale_revision', '指定的正文文件已变化，请重新核对后提交');
         }
         const base = this.revision(artifact.id, contribution.baseRevisionId);
-        if (previous !== this.documentPresentation(base, setupBriefHash).entryPath && previous !== requested) fail(409, 'stale_revision', '其他参与者已更改正文入口，请重新核对');
+        if (previous !== inheritedEntry(base) && previous !== requested) fail(409, 'stale_revision', '其他参与者已更改正文入口，请重新核对');
       }
       manifest.setupBriefHash = setupBriefHash;
       manifest.entryPath = requested !== undefined ? requested : paths.includes(previous) ? previous : resolveDocumentEntry && paths.length === 1 ? paths[0] : null;
