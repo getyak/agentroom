@@ -126,9 +126,11 @@ private enum MatrixContactPreferenceField: String, CaseIterable {
 
     private func normalizedText(_ text: String) -> String? {
         let note = self == .note
+        let limit = note ? 512 : 80
+        guard text.utf16.count <= limit * 2 + 2 else { return nil }
         let normalized = (note ? text.replacingOccurrences(of: "\r\n", with: "\n") : text)
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard normalized.unicodeScalars.count <= (note ? 512 : 80),
+        guard normalized.unicodeScalars.count <= limit,
               Self.isSafeText(normalized, allowsLineFeed: note) else { return nil }
         return normalized
     }
@@ -138,9 +140,11 @@ private enum MatrixContactPreferenceField: String, CaseIterable {
         var labels: [String] = []
         var keys = Set<String>()
         for value in values {
-            let label = value.precomposedStringWithCompatibilityMapping.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !label.isEmpty, label.unicodeScalars.count <= 24, isSafeText(label) else { return nil }
-            if keys.insert(RoomContactPreference.labelKey(label)).inserted { labels.append(label) }
+            let normalized = value.precomposedStringWithCompatibilityMapping
+            let label = normalized.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard normalized.utf16.count <= 50, !label.isEmpty, label.unicodeScalars.count <= 24,
+                  isSafeText(label), keys.insert(RoomContactPreference.labelKey(label)).inserted else { return nil }
+            labels.append(label)
         }
         return labels
     }
