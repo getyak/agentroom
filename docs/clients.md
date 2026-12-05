@@ -653,7 +653,7 @@ The same card appears in its original chat beside the relevant run, or as a stan
 
 ### Shared artifact coauthoring (personal desktop)
 
-The `im-nav-library` entry opens the independent artifact library. `library-artifact-<artifactId>` opens the same work across chats. Discussion cards use host-owned records, with `creation-card`, `creation-scope`, `creation-approve`, `creation-adjust`, `creation-edit-goal`, `creation-save` and `creation-reject`. A decision binds the displayed version; approving an old card fails rather than executing a changed plan.
+The `im-nav-library` entry opens the independent artifact library. `library-artifact-<artifactId>` opens the same work across chats. Discussion cards use host-owned records and share the incoming message alignment. The `creation-card` shows the title, status, goal preview and available actions. `creation-show-details` expands the full goal, assignments and authorization limits in `creation-scope`. The decision controls are `creation-approve`, `creation-adjust`, `creation-edit-goal`, `creation-save` and `creation-reject`. A decision binds the displayed version; approving an old card fails rather than executing a changed plan.
 
 `library-empty` distinguishes an empty library from no search matches. `library-clear-search` clears the query and restores search focus; `library-start-group` opens an unselected group editor when the library is empty. `library-welcome` explains creating a first work or selecting an existing one; its empty-library action is `library-welcome-start`. A new group from the library does not inherit the last private chat's participant.
 

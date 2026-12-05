@@ -1,9 +1,11 @@
-.creation-cards { width: min(100%, 700px); margin: 20px auto; display: grid; gap: 16px; }
+.creation-cards { max-inline-size: 480px; margin-block: 0 12px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.creation-cards.in-group { margin-inline-start: calc(var(--im-small-avatar-size) + var(--im-message-column-gap)); }
+.creation-cards:empty { display: none; }
 .creation-card { border: 1px solid var(--im-line); border-radius: 16px; padding: 22px; background: var(--im-paper); box-shadow: 0 4px 20px rgb(30 50 60 / 3%); }
 .creation-card > header { display: flex; gap: 12px; align-items: center; margin-bottom: 14px; }
 .creation-card header small { color: var(--im-muted); font-size: 12px; }
 .creation-card h3 { font-size: 17px; font-weight: 600; }
-.creation-symbol, .library-symbol { display: grid; place-items: center; flex-shrink: 0; width: 42px; height: 46px; border: 1px solid var(--im-line); border-radius: 9px; color: var(--im-blue); background: var(--im-blue-soft); }
+.library-symbol { display: grid; place-items: center; flex-shrink: 0; width: 42px; height: 46px; border: 1px solid var(--im-line); border-radius: 9px; color: var(--im-blue); background: var(--im-blue-soft); }
 .creation-roles { margin: 18px 0; padding-left: 20px; display: grid; gap: 14px; }
 .creation-roles li > strong, .creation-roles li > span, .creation-roles li > small { display: block; }
 .creation-roles li::marker { color: var(--im-muted); font-size: 12px; }
@@ -15,13 +17,42 @@
 .creation-card dt { color: var(--im-muted); }.creation-card dd { margin: 0; }
 .creation-card footer { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 20px; }
 .creation-card footer button { min-height: 36px; }
+.creation-card.creation-proposal {
+  padding: 12px 14px;
+  border-radius: 12px;
+  box-shadow: none;
+  overflow-wrap: anywhere;
+}
+.creation-proposal > header { gap: 7px; align-items: flex-start; margin-bottom: 4px; }
+.creation-proposal > header > svg { flex: none; margin-top: 2px; color: var(--im-blue); }
+.creation-proposal > header > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; min-width: 0; }
+.creation-proposal h3 { margin: 0; font-size: 14px; }
+.creation-proposal .creation-goal { margin: 0; font-size: 13px; }
+.creation-proposal .creation-goal-preview {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.creation-proposal:has(> details[open]) > .creation-goal-preview { display: none; }
+.creation-proposal > details { margin-top: 4px; padding-top: 0; border: 0; }
+.creation-proposal summary { width: fit-content; max-width: 100%; padding-block: 4px; }
+.creation-proposal summary:hover { color: var(--im-blue); }
+.creation-proposal h4 { margin: 10px 0 4px; font-size: 12px; }
+.creation-proposal .creation-roles { margin-block: 6px 10px; gap: 8px; }
+.creation-proposal dl { margin: 0; gap: 6px 10px; }
+.creation-proposal footer { gap: 8px; margin-top: 8px; }
+.creation-proposal footer button { min-height: 32px; }
+.creation-proposal footer :is(.im-primary, .im-secondary) { padding: 6px 10px; }
 .creation-edit { margin-top: 15px; display: grid; gap: 12px; }
 .creation-edit label { display: grid; gap: 6px; font-size: 12px; color: var(--im-muted); }
+.creation-edit, .creation-edit label { grid-template-columns: minmax(0, 1fr); }
+.creation-edit :is(input, select) { width: 100%; min-width: 0; }
 .creation-edit textarea { width: 100%; min-height: 75px; border: 1px solid var(--im-line); border-radius: 7px; padding: 10px; background: var(--im-paper); color: var(--im-ink); resize: vertical; }
 .creation-result { background: var(--im-sidebar); box-shadow: none; }
 .creation-linked { display: flex; align-items: center; gap: 12px; padding: 16px; border: 1px solid var(--im-line); border-radius: 12px; text-align: left; overflow-wrap: anywhere; }
 .creation-linked small { display: block; color: var(--im-muted); }
-.creation-activity { color: var(--im-muted); font-size: 12px; padding: 0 10px; }
+.creation-activity { color: var(--im-muted); font-size: 12px; overflow-wrap: anywhere; }
 .creation-activity p { display: flex; flex-wrap: wrap; gap: 12px; padding: 5px 0; }.creation-activity code { flex: 1; }
 .library-row .im-row-copy strong { overflow-wrap: anywhere; }
 .artifact-workspace { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; height: 100%; }
