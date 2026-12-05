@@ -600,7 +600,7 @@ final class RoomMatrixTransport {
         guard let peer = entry.peer, draft.code.utf8.elementsEqual(peer.utf8), original.code.utf8.elementsEqual(peer.utf8),
               let client, let verifier = contactVerifier else { throw CancellationError() }
         let currentEpoch = epoch
-        let scopeIsCurrent = {
+        func scopeIsCurrent() -> Bool {
             !Task.isCancelled && self.epoch == currentEpoch && isCurrent()
                 && self.permitsContactPreferences(entry, owner: owner, account: account)
         }
