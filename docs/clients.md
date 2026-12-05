@@ -224,7 +224,7 @@ The existing native window and traffic lights remain. Closing hides it while wor
 | Pending plain text in an existing local direct chat | `im-pending-chat-send` inside its outgoing `im-message`. The pending row disappears after a confirmed local write or a definitive rejection. An unconfirmed submission keeps its original request for retry. Drafts from before this feature continue to show `im-send-recovery`. |
 | Emoji insertion / individual choice | `im-composer-emoji`, `im-composer-emoji-<emoji>` |
 | Draft attachment list / item / preview / remove (zero-based index) | `im-draft-files`, `im-draft-file`, `im-draft-preview-<index>`, `im-draft-remove-<index>` |
-| Record voice / stop / cancel / attachment preview and download | `im-record`, `im-record-stop`, `im-record-cancel`, `im-attachment-image`, `im-attachment-audio`, `im-attachment-save`, `im-message-attachment` |
+| Record voice / stop / cancel / attachment preview and download | `im-record`, `im-record-stop`, `im-record-cancel`, `im-attachment-image`, `im-attachment-audio`, `im-attachment-save`, `im-message-attachment`. With a text caption, each file is shown in its own `im-file-message` below the caption. |
 | Approvals / return | `im-pending-bar`, `im-approval-open-chat`, `im-approval-receipt`, `im-approval-receipt-history` |
 | Relationship approval rows / detail | `im-approval-relationship-people`, `im-approval-relationship-groups`, `im-approval-relationship-agents`, `im-approval-relationship-detail` |
 | Relationship actions / failure | `im-approval-accept`, `im-approval-decline`, `im-approval-withdraw`, `im-approval-error`, `im-approval-agent-identity`, `im-approval-agent-outgoing` |
@@ -237,7 +237,7 @@ The existing native window and traffic lights remain. Closing hides it while wor
 | Matrix identity on relationship approvals | `im-approval-matrix-id`, `im-approval-matrix-id-toggle` |
 | Related request / expand and collapse | `im-approval-request-text`, `im-approval-request-toggle` |
 | History / scratch / mode / recovery | `im-new-notes`, `im-send-options-toggle`, `im-task-mode`, `im-task-connection`, `im-send-recovery` |
-| Results / records / artifacts | `im-results`, `im-conversation-details`, `im-artifact`, `im-execution-record`, `im-message-artifact` for an output linked to its original reply |
+| Results / records / artifacts | `im-results`, `im-conversation-details`, `im-artifact`, `im-execution-record`, `im-message-artifact` for a separate Markdown card on explicit tasks and reports |
 | Standalone website addresses | `im-web-link-card` in personal, Friends and shared Agent chats. Desktop Matrix retains `matrix-web-link-card`. The isolated shared-Agent Mac window reveals the selectable URL as `im-web-link-address`. |
 | Rail / list / skip | `im-rail`, `im-list-panel`, `im-skip` |
 | List scroll surface | `im-list-scroll` (a fresh surface when switching sections) |

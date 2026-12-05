@@ -154,13 +154,19 @@ export function ConversationTimeline({ thread, contacts, serviceAvatars, service
     const reactions = message.reactions ?? [];
     const selected = (emoji: string) => reactions.some(reaction => reaction.contactId === viewerId && reaction.emoji === emoji);
     const chooseReaction = (emoji: string, active: boolean) => onReaction(message, emoji, active);
-    const artifact = !preview && message.artifactId ? resultArtifacts?.get(message.artifactId) : undefined;
+    const taskResult = !thread.kind || run?.groupTask || run?.mode === "local";
+    const artifact = !preview && taskResult && message.artifactId ? resultArtifacts?.get(message.artifactId) : undefined;
+    const fileCards = (message.attachments || []).map((source, i) => <button type="button" className="im-attachment" key={source.id || i}
+      data-testid="im-message-attachment" onClick={() => onSource(source)}><FileText size={18} aria-hidden="true" /><strong dir="auto">{source.name}</strong></button>);
+    if (artifact && onReadArtifact) fileCards.push(<button type="button" className="im-attachment" key={artifact.id} data-testid="im-message-artifact"
+      onClick={() => onReadArtifact(artifact)}><FileText size={18} aria-hidden="true" /><strong dir="auto">{artifact.title}.md</strong></button>);
+    const fileOnly = !message.text.trim() && fileCards.length > 0;
     const body = <RichText text={message.text} onSource={sourceId => {
       const found = thread.messages.flatMap(item => item.attachments || []).find(source => source.id === sourceId);
       if (found) onSource(found);
       else onError("找不到这处引用的原始资料");
     }} />;
-    return <ChatBubble incoming={incoming} label={incoming ? `${sender?.name || "助手"}的回复` : "你的消息"}
+    return <><ChatBubble incoming={incoming} label={incoming ? `${sender?.name || "助手"}的回复` : "你的消息"}
       testId={preview ? "im-streaming-message" : "im-message"} contactId={message.contactId} messageId={message.id} group={group} streaming={preview}
       avatar={incoming && group && <button className="im-message-avatar" aria-label={`查看${sender?.name || "助手"}`} title={sender?.name || "助手"} data-testid="im-message-avatar" disabled={!sender} onClick={() => sender && onContact(sender.id)}><Avatar contact={sender ? { ...sender, id: message.contactId || sender.id } : undefined} size="small" /></button>}
       actions={!preview && <div className="im-message-actions" data-testid="im-message-actions">
@@ -187,23 +193,24 @@ export function ConversationTimeline({ thread, contacts, serviceAvatars, service
         </button> : <div className="im-reply-quote" data-testid="im-reply-quote-unavailable">原消息当前不可见</div>)}
         {message.noteStatistics
           ? <NoteStatisticsCard stats={message.noteStatistics} />
-          : preview ? body : <ChatWebLink text={message.text}>{body}</ChatWebLink>}
-        {artifact && onReadArtifact && <button type="button" className="im-result-row im-message-result" data-testid="im-message-artifact"
-          onClick={() => onReadArtifact(artifact)}><FileText size={18} aria-hidden="true" /><span><strong dir="auto">{artifact.title}</strong>
-            <small>{artifact.verifiedAt ? "已核验成果" : "成果"} · {artifact.size.toLocaleString()} 字节</small></span></button>}
+          : fileOnly ? fileCards[0] : preview ? body : <ChatWebLink text={message.text}>{body}</ChatWebLink>}
         {message.tormieNoteSaved && ownerControls && viewerId === "self" && thread.kind === "direct" &&
           <div className="im-note-statistics-meta" data-testid="im-tormie-note-saved">
             <a href={message.tormieNoteSaved.url} target="_blank" rel="noopener noreferrer" data-testid="im-tormie-note-open">在 Tormie 打开版本 {message.tormieNoteSaved.recordVersion}</a>
           </div>}
         {message.roomieObservation && <details data-testid="roomie-advice-sources"><summary className="im-field-hint">主动建议 · 采样于 {new Date(message.roomieObservation.sampledAt).toLocaleString("zh-CN")}</summary>{message.roomieObservation.sources.map((source, index) => source.environment ? <p className="im-field-hint" key={index}>本机环境与配置 · {new Date(source.sampledAt).toLocaleString("zh-CN")}</p> : <button className="im-attachment" data-testid="roomie-advice-source" key={index} disabled={!onOpenChat} onClick={() => source.roomId && onOpenChat?.(source.roomId)}>{source.roomName || "来源群聊"} · {source.messageId?.slice(-8)}</button>)}</details>}
-        {message.attachments?.map((source, i) => <button className="im-attachment" key={source.id || i} data-testid="im-message-attachment" onClick={() => onSource(source)}><FileText size={17} />{source.name}</button>)}
         {message.skippedContacts?.map(contact => <p className="im-field-hint" key={contact.id}>{contact.name} 未参与回复：{contact.reason}</p>)}
         {(incomplete || message.deliveryState === "local_only" || noDispatch) && <p className="im-message-notice" role="status">
           {incomplete ? "未完成的回复" : noDispatch
             ? message.deliveryState === "local_only" ? "已保存，未派发给 Agent" : "未派发给 Agent"
             : "仅保存在本机"}
         </p>}
-    </ChatBubble>;
+    </ChatBubble>
+      {fileCards.slice(fileOnly ? 1 : 0).map(file => <ChatBubble key={file.key} incoming={incoming} label={incoming ? `${sender?.name || "助手"}的文件` : "你的文件"}
+        testId="im-file-message" group={group} avatar={incoming && group && <span className="im-file-avatar-space" aria-hidden="true" />}>
+        {file}
+      </ChatBubble>)}
+    </>;
   };
   return <>
     {allRows.length > rows.length && <button className="im-load-more" data-testid="im-load-more" onClick={() => onMore()}>查看更早的消息</button>}

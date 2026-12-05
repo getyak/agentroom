@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { createPersonalServer } from './index.mjs';
 
-test('source worker shares the normal tool catalog within the shared conversation', async t => {
+test('source worker uses chat tools in its shared conversation without local reply files', async t => {
   const root = await mkdtemp(join(tmpdir(), 'shared-agent-runtime-'));
   const calls = [];
   const app = await createPersonalServer({
@@ -31,6 +31,7 @@ test('source worker shares the normal tool catalog within the shared conversatio
           results.read = await tool('read_messages', {}, 'read-current');
           results.other = await tool('read_messages', { roomId: privateThread }, 'read-private');
           results.contacts = await tool('list_contacts', {}, 'contacts');
+          results.file = await tool('reply_with_files', { files: [{ name: 'test.md', text: '# Test' }] }, 'local-reply-file');
         }
       }
       calls.push({ catalog, results, shared: Boolean(input.assertDeviceAccess), deviceAccess: input.deviceAccess });
@@ -64,11 +65,13 @@ test('source worker shares the normal tool catalog within the shared conversatio
   assert.equal(posted.status, 200);
   const task = app.store.list('shared_task')[0];
   await waitFor(() => calls.length === 2 || app.store.require('thread', task.threadId).runs[0].status === 'blocked');
-  assert.deepEqual(calls[1]?.catalog, calls[0].catalog);
+  assert.ok(calls[0].catalog.includes('reply_with_files'));
+  assert.deepEqual(calls[1]?.catalog, calls[0].catalog.filter(name => name !== 'reply_with_files'));
   assert.ok(calls[1].catalog.includes('mcp_search'));
   assert.equal(calls[1].deviceAccess, undefined);
   assert.equal(calls[1].results.read.status, 200);
   assert.equal(calls[1].results.other.status, 403);
+  assert.equal(calls[1].results.file.status, 403);
   assert.equal(calls[1].results.contacts.body.result.contacts.some(entry => entry.handle === 'privatecontact'), false);
   await waitFor(() => app.store.require('thread', task.threadId).runs[0].status === 'completed');
 });
