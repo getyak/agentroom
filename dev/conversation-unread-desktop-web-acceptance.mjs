@@ -233,6 +233,41 @@ try {
   await openedCard;
   await watchMarked(`shared/${invitation.conversationId}`, false);
   check('Opening the verified Mac Agent card clears the exact reminder through its isolated window');
+
+  await macDirect.click();
+  const composer = mac.getByTestId('friends-message-input');
+  const desktopText = 'Confirmed once from the Mac composer';
+  await composer.fill(desktopText);
+  await composer.press('Enter');
+  await expect(mac.getByTestId('friends-message').filter({ hasText: desktopText })).toHaveCount(1, timeout);
+  const peerHistory = await peerAction('messages', { code: owner.code, includeOutgoingReceipts: true });
+  const directSent = peerHistory.messages.filter(message => message.text === desktopText);
+  assert.equal(directSent.length, 1);
+  assert.deepEqual(directSent[0].content, { version: 1, parts: [{ type: 'text', text: desktopText }] });
+  assert.equal(directSent[0].receipt, undefined);
+  const ownHistory = await webAction('messages', { code: peer.code, includeOutgoingReceipts: true });
+  const readback = ownHistory.messages.find(message => message.id === directSent[0].id);
+  assert.equal(readback.receipt.messageId, directSent[0].id);
+  assert.equal(readback.receipt.state, 'committed');
+  check('A Mac compose action commits once, and the authenticated Web session can recover the same receipt');
+
+  const destination = service.origin + '/privacy?source=mac-card';
+  const { message: address } = await sendDirect(destination);
+  const link = mac.locator(`[data-friend-message-id="${address.id}"]`).getByTestId('im-web-link-card');
+  await expect(link).toHaveAttribute('href', destination, timeout);
+  const senderView = await mac.evaluate(() => window.location.href);
+  await app.evaluate(({ BrowserWindow }, url) => {
+    const window = BrowserWindow.getAllWindows().find(window => window.webContents.getURL() === url);
+    window.webContents.setWindowOpenHandler(({ url }) => {
+      window.__friendCardDestination = url;
+      return { action: 'deny' };
+    });
+  }, senderView);
+  await link.focus();
+  await link.press('Enter');
+  await expect.poll(() => app.evaluate(({ BrowserWindow }, url) => BrowserWindow.getAllWindows()
+    .find(window => window.webContents.getURL() === url)?.__friendCardDestination, senderView), timeout).toBe(destination);
+  check('The native Mac link card asks Electron to open the exact destination with the keyboard');
   assert.deepEqual(pageErrors, []);
 } finally {
   await app?.close();

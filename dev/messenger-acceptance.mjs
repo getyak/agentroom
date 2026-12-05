@@ -193,7 +193,8 @@ try {
       await expect(page.getByTestId('friends-message')).toContainText(reply.text.split('\n')[0]);
       expect(sent).toHaveLength(1);
       expect(sent[0].request).toMatchObject({ actorCode: owner.code, expectedProfileCode: owner.code,
-        code: recipient.code, text: reply.text.trim(), clientId: expect.any(String) });
+        code: recipient.code, receiptVersion: 1, clientId: expect.any(String),
+        content: { version: 1, parts: [{ type: 'text', text: reply.text.trim() }] } });
 
       await page.keyboard.press('Escape');
       await page.getByTestId('im-message').last().hover();
@@ -229,7 +230,8 @@ try {
       await page.getByTestId(`friends-draft-select-${sameNamed[0].code}`).click();
       await expect.poll(() => sent.length).toBe(2);
       expect(sent[1].request).toMatchObject({ actorCode: owner.code, expectedProfileCode: owner.code,
-        code: sameNamed[0].code, text: draftedReply.text.trim(), clientId: `agent-draft-${draftedReply.id}` });
+        code: sameNamed[0].code, receiptVersion: 1, clientId: `agent-draft-${draftedReply.id}`,
+        content: { version: 1, parts: [{ type: 'text', text: draftedReply.text.trim() }] } });
       await expect(page.getByTestId('friends-message-input')).toHaveJSProperty('readOnly', true);
       const pendingHandoff = page.getByTestId('friends-pending-message');
       const retryHandoff = pendingHandoff.getByTestId('friends-pending-retry');
