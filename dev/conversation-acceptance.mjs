@@ -163,7 +163,11 @@ try {
   const sharedUrl = 'https://example.org/walks/kyoto?day=1#start';
   await request(`/threads/${first.id}/messages`, { text: sharedUrl, mode: 'local', clientId: 'history-web-card' });
   await open(first.id);
-  await expect(page.getByTestId('im-message').getByTestId('im-web-link-card')).toHaveAttribute('href', sharedUrl);
+  const website = page.getByTestId('im-message').getByTestId('im-web-link-card');
+  await expect(website).toHaveAttribute('href', sharedUrl);
+  expect(await website.evaluate(card => getComputedStyle(card).backgroundColor.startsWith('rgb('))).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: join(output, 'website-card.png') });
   check('the original URL sent by a person is a clickable website card after reload');
   expect(errors).toEqual([]);
   await writeFile(join(output, 'receipt.json'), JSON.stringify({ synthetic: true, native, checks, errors }, null, 2));

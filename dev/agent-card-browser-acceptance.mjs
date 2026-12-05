@@ -228,14 +228,16 @@ try {
   assert.match(new URLSearchParams(desktopLink.hash.slice(1)).get('handoff'), /^[A-Za-z0-9_-]{43}$/);
   const macWindow = await newPage({ userAgent: `${macUserAgent} AgentRoomCardWindow/1` });
   await macWindow.goto(`${publicShare.url.split('#')[0]}${desktopLink.hash}`);
-  await expect(macWindow.getByTestId('agent-share-message-agent').getByTestId('im-web-link-card')).toHaveAttribute('href', firstReply);
+  await macWindow.getByTestId('agent-share-message-agent').getByTestId('im-web-link-card').click();
+  await expect(macWindow.getByTestId('im-web-link-address')).toHaveText(firstReply);
   await expect(macWindow.getByTestId('agent-share-timeline')).toBeVisible();
   const desktopChat = await macWindow.getByTestId('agent-share-conversation').boundingBox();
   assert.ok(desktopChat.width > 800 && desktopChat.height > 680, 'desktop IM uses the main conversation pane');
   await expect(macWindow).toHaveURL(publicShare.url);
   await expect(macWindow.getByTestId('agent-share-open-mac')).toHaveCount(0);
   await macWindow.reload();
-  await expect(macWindow.getByTestId('agent-share-message-agent').getByTestId('im-web-link-card')).toHaveAttribute('href', firstReply);
+  await macWindow.getByTestId('agent-share-message-agent').getByTestId('im-web-link-card').click();
+  await expect(macWindow.getByTestId('im-web-link-address')).toHaveText(firstReply);
   const macAction = (action, fields = {}) => macWindow.request.post(endpoint, {
     headers: { Origin: service.origin },
     data: { action, token: publicShare.card.token, ...fields },
