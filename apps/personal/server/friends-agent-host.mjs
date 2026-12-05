@@ -27,7 +27,9 @@ const same = (left, right) => JSON.stringify(left) === JSON.stringify(right);
 const account = /^AR-(?:[0-9A-F]{4}-){2}[0-9A-F]{4}$/;
 const retryable = error => error.status === 429 || error.status >= 500;
 
-function generatedFilesStillSafe(store, payload) {
+function sealedReplyStillSafe(store, payload) {
+  const body = payload?.text ?? payload?.content?.parts?.find(part => part.type === 'text')?.text ?? '';
+  if (store.vault.redact(body) !== body) return false;
   return (payload?.generatedFiles ?? []).every(file => {
     const text = Buffer.from(file.base64, 'base64').toString('utf8');
     return store.vault.redact(file.name) === file.name && store.vault.redact(text) === text;
@@ -608,7 +610,7 @@ export class FriendsAgentHost {
               ...this.store.require(sourceWork, job.id), answer, finishPayload,
             }));
           }
-          if (!generatedFilesStillSafe(this.store, finishPayload)) {
+          if (!sealedReplyStillSafe(this.store, finishPayload)) {
             const status = await this.friends.call({ action: 'group-reply-status', jobId: job.id, claim }, signal);
             if (status.state === 'running') {
               await this.friends.call({ action: 'group-finish', jobId: job.id, claim, failed: true }, signal);

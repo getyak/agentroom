@@ -110,4 +110,13 @@ test('a Friends Agent publishes the same verified reply attachment when its comp
   });
   assert.equal(attempts.length, 1);
   assert.equal(statusReads, 1);
+
+  attempts.length = 0;
+  lateCredential = 'SYNTHETIC_VALUE_IN_THE_SEALED_CAPTION';
+  host.executor.execute = async () => ({ markdown: lateCredential });
+  await host.executeJob({ groupId, agentId, id: jobId }, {
+    sessionRef: credentialRef, controller: new AbortController(), messageReceiptVersion: 1, friendMediaVersion: 1,
+  });
+  assert.equal(attempts.length, 1);
+  assert.equal(statusReads, 2);
 });
