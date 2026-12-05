@@ -246,7 +246,7 @@ function AccountInvitations({ actorCode, revision, owner, onOpen, scope, reloadV
     const { status, action, expiresAt, shareExpired, waitsForFirstApproval } = receivedAgentAccess(invitation, accessTime);
     const sameOriginLink = action && url && !onOpen && readFriendShareUrl(url, location.origin)?.kind === "card"
       ? receivedAgentResumeHref(invitation.conversationId, action, url, receivedAgentResume) : undefined;
-    const actionLabel = action === "chat" ? owner ? "继续对话" : "打开对话" : "查看访问权限";
+    const actionLabel = action === "chat" ? (owner && !waitsForFirstApproval ? "继续对话" : "打开对话") : "查看访问权限";
     const actionTestId = action === "chat" ? "received-agent-open" : "received-agent-access";
     return <div className="friends-row received-agent-row" key={id}
       data-testid="received-agent-row" data-invitation-id={id} data-status={status}

@@ -266,10 +266,10 @@ struct RoomRootView: View {
                       store.contactProfile(for: route) != nil else { return }
                 openedChats[chat.id] = chat
                 follow(.chat(.init(chat, store: store)), in: path)
-            } openFeaturedAgent: { url in
-                func isCurrent() -> Bool {
+            } openFeaturedAgent: { url, relationship in
+                @MainActor func isCurrent() -> Bool {
                     !Task.isCancelled && tab == owner && path.wrappedValue.last == destination && sheet == nil &&
-                        scenePhase == .active && store.contactProfile(for: route) != nil
+                        scenePhase == .active && store.contactProfile(for: route)?.relationship == relationship
                 }
                 guard isCurrent() else { return }
                 let preview = await store.previewSharedCard(url.absoluteString, reportError: { message in
@@ -1474,8 +1474,8 @@ private struct RoomFriendsList: View {
                             ForEach(encryptedRows) { contact in
                                 let preference = contact.peer.map { matrixOrganization($0, account: matrixAccount) }
                                 matrixContactLink(contact, owner: owner) {
-                                    RoomDirectoryRow(name: contact.title,
-                                                     detail: contact.title == contact.peer ? "" : contact.peer ?? "",
+                                    RoomDirectoryRow(name: contact.contactDisplayName,
+                                                     detail: "",
                                                      status: preference?.visibility == .archived ? String(localized: "Archived contact") : "",
                                                      pinned: preference?.pinned == true) {
                                         RoomMatrixAvatarView(matrix: matrix, owner: owner, room: contact, size: RoomDirectoryMetrics.portraitSize)

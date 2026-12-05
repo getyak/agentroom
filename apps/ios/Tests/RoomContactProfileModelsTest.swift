@@ -100,7 +100,7 @@ struct RoomContactProfileModelsTest {
         createdAt: TimeInterval = 1_200
     ) -> RoomReceivedAgentInvitation {
         RoomReceivedAgentInvitation(
-            id: id, owner: owner, agent: .init(id: "agent", name: "Research Agent", profile: nil, description: "Runs reports"),
+            id: id, owner: owner, agent: .init(id: "agent", name: "Research Agent", profile: nil, description: "Runs reports", onboarding: nil),
             audience: audience, createdAt: Date(timeIntervalSince1970: createdAt), status: status,
             conversationId: "conversation-\(id)", conversationUpdatedAt: nil, shareExpiresAt: nil,
             shareExpired: nil, expiresAt: nil, requiresApproval: nil, url: nil

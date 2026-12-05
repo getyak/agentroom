@@ -238,7 +238,7 @@ struct RoomContactAgentsView: View {
     let route: RoomContactRoute
     let isActive: Bool
     let openChat: (RoomChat) -> Void
-    let openFeaturedAgent: @MainActor (URL) async -> Void
+    let openFeaturedAgent: @MainActor (URL, RoomContactProfile.Relationship) async -> Void
 
     private enum Sheet: Identifiable {
         case technicalDetails
@@ -258,6 +258,11 @@ struct RoomContactAgentsView: View {
         let refresh: UUID
     }
 
+    private struct FeaturedAgentRead: Equatable {
+        let url: URL
+        let profile: ProfileRead
+    }
+
     @Environment(\.scenePhase) private var scenePhase
     @State private var sheet: Sheet?
     @State private var refresh = UUID()
@@ -267,6 +272,11 @@ struct RoomContactAgentsView: View {
     private var profileRead: ProfileRead? {
         guard isActive, scenePhase == .active, let profile = store.contactProfile(for: route) else { return nil }
         return ProfileRead(route: route, relationship: profile.relationship, refresh: refresh)
+    }
+
+    private var featuredAgentRead: FeaturedAgentRead? {
+        guard let url = selectedAgentURL, let profile = profileRead, sheet == nil else { return nil }
+        return FeaturedAgentRead(url: url, profile: profile)
     }
 
     var body: some View {
@@ -321,14 +331,22 @@ struct RoomContactAgentsView: View {
                 loadedProfile = nil
                 return
             }
-            let content = await store.loadContactProfileContent(for: read.route, relationship: read.relationship)
-            guard !Task.isCancelled, read == profileRead else { return }
-            loadedProfile = content.map { (read, $0) }
+            while !Task.isCancelled, read == profileRead {
+                let content = await store.loadContactProfileContent(for: read.route, relationship: read.relationship)
+                guard !Task.isCancelled, read == profileRead else { return }
+                loadedProfile = content.map { (read, $0) }
+                if let url = selectedAgentURL, content?.agents.contains(where: {
+                    store.contactFeaturedAgentURL($0, for: route) == url
+                }) != true {
+                    selectedAgentURL = nil
+                }
+                try? await Task.sleep(for: .seconds(15))
+            }
         }
-        .task(id: selectedAgentURL) {
-            guard let url = selectedAgentURL, profileRead != nil, sheet == nil else { return }
-            await openFeaturedAgent(url)
-            if !Task.isCancelled { selectedAgentURL = nil }
+        .task(id: featuredAgentRead) {
+            guard let read = featuredAgentRead else { return }
+            await openFeaturedAgent(read.url, read.profile.relationship)
+            if !Task.isCancelled, read == featuredAgentRead { selectedAgentURL = nil }
         }
         .sheet(item: $sheet) { destination in
             switch destination {
@@ -355,6 +373,9 @@ struct RoomContactAgentsView: View {
                 sheet = nil
                 selectedAgentURL = nil
             }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { selectedAgentURL = nil }
         }
         .accessibilityIdentifier("room-agent-owner-detail")
     }

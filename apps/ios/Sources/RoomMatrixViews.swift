@@ -182,7 +182,7 @@ struct RoomMatrixRoomList: View {
                         NavigationLink {
                             RoomMatrixContactView(matrix: matrix, owner: owner, room: room)
                         } label: {
-                            HStack { RoomMatrixAvatarView(matrix: matrix, owner: owner, room: room); Text(room.title) }
+                            HStack { RoomMatrixAvatarView(matrix: matrix, owner: owner, room: room); Text(verbatim: room.contactDisplayName) }
                         }
                         .listRowBackground(Color.clear)
                         .accessibilityIdentifier("room-matrix-contact-\(room.id)")
@@ -226,7 +226,7 @@ struct RoomMatrixContactView: View {
                 Section {
                     HStack(spacing: 13) {
                         RoomMatrixAvatarView(matrix: matrix, owner: owner, room: room, size: 56)
-                        Text(verbatim: room.title).font(.title2.weight(.semibold))
+                        Text(verbatim: room.contactDisplayName).font(.title2.weight(.semibold))
                     }
                     .accessibilityElement(children: .combine)
                     .accessibilityAddTraits(.isHeader)
