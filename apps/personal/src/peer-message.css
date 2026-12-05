@@ -5,6 +5,8 @@
   margin-block: 0 14px;
 }
 .im-peer-message.mine { flex-direction: row-reverse; }
+.im-date.im-peer-message-date { margin-block: 16px 12px; }
+.im-date.im-peer-message-date:first-child { margin-block-start: 0; }
 
 .im-peer-message-body {
   display: grid;
@@ -37,6 +39,7 @@
 .im-peer-message-controls { display: flex; align-items: center; gap: 4px; }
 .im-peer-message-controls:empty { display: none; }
 .im-peer-message-controls > .im-icon { width: 26px; height: 26px; padding: 4px; }
+.im-peer-message-time { color: var(--im-muted); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .im-peer-message-contact { display: inline-flex; flex: none; padding: 0; border-radius: 50%; }
 .im-peer-message-contact:hover { background: var(--im-hover); }
 

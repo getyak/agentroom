@@ -14,6 +14,7 @@ import { MatrixMediaMessage, type MatrixMediaDrafts } from "./MatrixMedia";
 import { MatrixChatComposer, type MatrixMentionPerson } from "./MatrixChatComposer";
 import { MatrixAgentCard, MatrixSharedContactCard } from "./MatrixAgentCard";
 import { MessageReactionChips, MessageReactionPicker } from "./MessageReactions";
+import { peerMessageDay, peerMessageTime, startsPeerMessageDay } from "./peer-message-time";
 import { matrixDraftKey, updateMatrixDraft, useMatrixDraft } from "./matrix-draft";
 import { FederatedAgentSelector } from "./FederatedAgentCards";
 import { defaultFederatedAgentSelections, type FederatedAgentCandidate, type FederatedAgentConversation, type FederatedAgentSelection, type FederatedApproval } from "./federated-agent-contract";
@@ -613,8 +614,6 @@ function MatrixContactDetails({ room, account, act, bridge, onClose, onOpenAgent
   </Modal>;
 }
 
-const matrixChatDay = new Intl.DateTimeFormat("zh-CN", { dateStyle: "long" });
-const matrixChatTime = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit" });
 const emptyMatrixTimeline: readonly MatrixMessage[] = [];
 
 function continuesMatrixMessage(message: MatrixMessage, previous: MatrixMessage | undefined, startsDay: boolean) {
@@ -633,6 +632,8 @@ function MatrixChatMessage({ message, room, mxid, ownName, continued, failedAgen
 }) {
   const mine = message.sender === mxid;
   const isGroup = room?.kind === "group";
+  const messageTime = new Date(message.sentAt);
+  const sentAt = Number.isFinite(messageTime.getTime()) ? messageTime : undefined;
   const reactions = message.reactions ?? [];
   const ownReactions = new Set(reactions.filter(reaction => reaction.sender === mxid).map(reaction => reaction.emoji));
   const chooseReaction = (value: string) => {
@@ -648,12 +649,11 @@ function MatrixChatMessage({ message, room, mxid, ownName, continued, failedAgen
     {onReact && <MessageReactionPicker scope="matrix" messageId={message.id} disabled={reacting}
       selected={emoji => ownReactions.has(emoji)} onSelect={chooseReaction} />}
     <CopyMessageButton text={message.text} onError={onCopyStatus} onCopied={() => onCopyStatus("已复制消息")} />
+    {!isGroup && sentAt && <time className="im-peer-message-time" dateTime={sentAt.toISOString()}>{peerMessageTime.format(sentAt)}</time>}
   </div>;
   const senderName = mine ? ownName || "我" : room?.peerMxid === message.sender ? matrixRoomName(room) :
     matrixNickname(message.senderName, message.sender) ?? "好友";
   const { agent, agentCard, contactCard } = message;
-  const messageTime = new Date(message.sentAt);
-  const sentAt = Number.isFinite(messageTime.getTime()) ? messageTime : undefined;
   const portrait = agent ? {
     id: `${message.sender}/${agent.name}`, kind: "agent" as const, name: agent.name, color: "teal",
     avatarAgent: agent.runtime, avatar: null,
@@ -673,7 +673,7 @@ function MatrixChatMessage({ message, room, mxid, ownName, continued, failedAgen
       {agentCard ? <MatrixAgentCard card={agentCard} onOpen={onOpenSharedAgent} /> : sharedContact}
     </div> :
     <ChatWebLink text={message.text} testId="matrix-web-link-card">
-      <p className="im-peer-bubble" dir="auto" data-testid="matrix-message-text" title={!isGroup && sentAt ? matrixChatTime.format(sentAt) : undefined}>{message.text === null ? "正在等待解密密钥" : isGroup ? message.text : <GroupInvitationMessage text={message.text} />}</p>
+      <p className="im-peer-bubble" dir="auto" data-testid="matrix-message-text">{message.text === null ? "正在等待解密密钥" : isGroup ? message.text : <GroupInvitationMessage text={message.text} />}</p>
     </ChatWebLink>;
   return <article className={`im-peer-message ${isGroup ? "matrix-group-message" : "matrix-direct-message"} ${mine ? "mine" : ""} ${continued ? "continued" : ""}`}
     data-testid="matrix-message" data-message-id={message.id} tabIndex={-1}>
@@ -694,7 +694,7 @@ function MatrixChatMessage({ message, room, mxid, ownName, continued, failedAgen
         {bubble}
         <div className="matrix-group-message-meta">
           {sentAt &&
-            <time className="matrix-chat-time" dateTime={sentAt.toISOString()}>{matrixChatTime.format(sentAt)}</time>}
+            <time className="matrix-chat-time" dateTime={sentAt.toISOString()}>{peerMessageTime.format(sentAt)}</time>}
           {controls}
         </div>
       </> : <>
@@ -853,7 +853,7 @@ export function MatrixChat({ roomId, room, mxid, deviceId, ownName, ownAgents, s
         {messages.map((message, index) => {
           const previous = messages[index - 1];
           const day = new Date(message.sentAt);
-          const startsDay = !isGroup && Number.isFinite(day.getTime()) && day.toDateString() !== new Date(previous?.sentAt ?? NaN).toDateString();
+          const startsDay = !isGroup && startsPeerMessageDay(day, new Date(previous?.sentAt ?? NaN));
           const canReact = canSend && mxid && !message.welcomeContact && message.text !== null && message.id.startsWith("$");
           const publicationId = contactCardRoom && peer === message.sender ? message.agentCard?.publicationId : undefined;
           const card = message.contactCard;
@@ -865,7 +865,7 @@ export function MatrixChat({ roomId, room, mxid, deviceId, ownName, ownAgents, s
             { label: existing ? "打开聊天" : "查看好友申请", run: () => (existing ? onOpenRoom : onOpenContactRequest)(relationship.id) } : card?.friendCode ? friendsCardAction?.(card.friendCode) : undefined;
           const contactStatus = contactMxid && contactMxid === mxid ? "这是你的名片" : relationship && isMatrixOutgoingRequest(relationship) ? "好友申请已发送" : undefined;
           return <Fragment key={message.id}>
-            {startsDay && <div className="im-date matrix-chat-date" data-testid="matrix-chat-date"><span>{matrixChatDay.format(day)}</span></div>}
+            {startsDay && <div className="im-date im-peer-message-date" data-testid="matrix-chat-date"><span>{peerMessageDay.format(day)}</span></div>}
             <MatrixChatMessage message={message} room={room} mxid={mxid} ownName={ownName} mediaScope={mediaScope} act={act} continued={!isGroup && continuesMatrixMessage(message, previous, startsDay)}
               onOpenSharedAgent={publicationId ? signal => openSharedAgent(publicationId, signal) : undefined}
               sharedContact={card && <MatrixSharedContactCard card={card} action={contactAction} status={contactStatus}

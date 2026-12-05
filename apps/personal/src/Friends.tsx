@@ -47,6 +47,7 @@ import { pendingChatRow, type ChatSend } from "./chat-outbox";
 import { useFriendSendQueue } from "./use-friend-send-queue";
 import { FriendPendingMessage } from "./FriendPendingMessage";
 import type { FriendImageDescriptor } from "./friend-image-contract";
+import { peerMessageDay, peerMessageTime, startsPeerMessageDay } from "./peer-message-time";
 import "./friends.css";
 import "./peer-message.css";
 
@@ -489,7 +490,9 @@ function FriendChat({ profile, friend, friendshipAt, workspace, social, revision
       <FriendHistoryControl {...history} />
       {messages.map((message, index) => {
         const mine = message.from === profile.code;
-        const sentAt = timestamp(message.createdAt);
+        const sentAt = new Date(message.createdAt);
+        const welcomeOnDay = index === welcomeBefore && sentAt.toDateString() === new Date(acceptedTime).toDateString();
+        const startsDay = workspace && !welcomeOnDay && startsPeerMessageDay(sentAt, new Date(messages[index - 1]?.createdAt ?? NaN));
         const quote = message.replyTo && <FriendReplyQuote target={byMessageId.get(message.replyTo)}
           onJump={id => jumpToFriendMessage(list.current, id)} />;
         const body = <>
@@ -506,10 +509,12 @@ function FriendChat({ profile, friend, friendshipAt, workspace, social, revision
         const layout = (picker?: ReactNode, details?: ReactNode) => <div className="im-peer-message-body">
           {quote}
           <div className="im-peer-message-line">
-            <div className="im-peer-bubble" title={sentAt}>{body}</div>
-            <div className="im-peer-message-controls">{reply}{picker}</div>
+            <div className="im-peer-bubble">{body}</div>
+            <div className="im-peer-message-controls">
+              {reply}{picker}
+              {Number.isFinite(sentAt.getTime()) && <time className="im-peer-message-time" dateTime={message.createdAt}>{peerMessageTime.format(sentAt)}</time>}
+            </div>
           </div>
-          <time className="sr-only" dateTime={message.createdAt}>{sentAt}</time>
           {details}
         </div>;
         const reactions = messageReactions && <FriendMessageReactions message={message} profile={profile} name={() => friend.name}
@@ -521,6 +526,7 @@ function FriendChat({ profile, friend, friendshipAt, workspace, social, revision
           }} />;
         return <Fragment key={message.id}>
           {index === welcomeBefore && welcome}
+          {startsDay && <div className="im-date im-peer-message-date" data-testid="friends-message-date"><span>{peerMessageDay.format(sentAt)}</span></div>}
           <article className={`${workspace ? "im-peer-message" : "friends-message"} ${mine ? "mine" : ""}`}
             data-testid="friends-message" data-friend-message-id={message.id} tabIndex={-1}>
             {workspace ? <>
@@ -529,7 +535,7 @@ function FriendChat({ profile, friend, friendshipAt, workspace, social, revision
               {reactions || layout()}
             </> : <>
               {quote}{body}
-              <time dateTime={message.createdAt}>{sentAt}</time>
+              <time dateTime={message.createdAt}>{timestamp(message.createdAt)}</time>
               <div className="friends-message-tools">{reply}{reactions}</div>
             </>}
           </article>

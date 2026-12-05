@@ -472,7 +472,7 @@ export function MatrixAgentChat({ target, groupTitle, owner, callerAccount, call
       <button className="im-icon" type="button" aria-label={groupRoomId ? "返回群聊" : "返回好友会话"} data-testid="matrix-agent-chat-back" onClick={onBack}><ArrowLeft size={20} /></button>
       <ConversationIdentity name={contact.name} portrait={portrait} testId="matrix-agent-profile-open"
         status={groupRoomId ? `${groupTitle ?? "群 Agent"} · 私密调用` : ownerLabel}
-        className="matrix-contact-trigger" onOpen={setProfileAnchor} />
+        className="im-chat-contact-trigger" onOpen={setProfileAnchor} />
     </header>
     {profileAnchor && <Modal title="Agent 资料" className="im-dialog matrix-contact-popover" anchor={profileAnchor} onClose={() => setProfileAnchor(null)}>
       <article className="matrix-contact-card profile-card-surface" data-testid="matrix-agent-profile">
@@ -516,7 +516,7 @@ export function MatrixAgentChat({ target, groupTitle, owner, callerAccount, call
           {callDeliveryText(call)}
         </p>}
         {call.result && <ChatBubble incoming label={`${call.agentName} 的回复`} testId="im-message" messageId={`${call.id}-reply`} contactId={targetKey}
-          avatar={<button type="button" className="matrix-message-contact" data-testid="matrix-agent-message-profile"
+          avatar={<button type="button" className="im-peer-message-contact" data-testid="matrix-agent-message-profile"
             aria-label={`查看 ${call.agentName} 的资料`} aria-haspopup="dialog" onClick={event => setProfileAnchor(event.currentTarget)}>{portrait}</button>}
           actions={<div className="im-message-actions"><CopyMessageButton text={call.result} onError={setCopyError} onCopied={() => setCopyError("")} /></div>}>
           <strong className="matrix-agent-result-author" data-testid="matrix-agent-result-author">{call.agentName}</strong>

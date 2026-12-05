@@ -196,11 +196,13 @@ try {
   await expect(peerPage.getByTestId('friends-message')).toContainText('你好，小林！');
 
   await page.bringToFront();
+  clock += 24 * 60 * 60 * 1000;
   const incomingText = '你好，收到你的消息了。';
-  await act('send', { code: ownerCode, text: incomingText, clientId: crypto.randomUUID() });
+  const { message: received } = await act('send', { code: ownerCode, text: incomingText, clientId: crypto.randomUUID() });
   const incoming = chat.getByTestId('friends-message').filter({ hasText: incomingText });
   const messageContact = incoming.getByTestId('friends-message-contact');
   await expect(messageContact.getByTestId('im-avatar')).toBeVisible();
+  await expect(chat.getByTestId('friends-message-date')).toBeVisible();
   await messageContact.click();
   const profile = main.getByTestId('friends-peer-profile');
   await expect(profile).toBeVisible();
@@ -214,6 +216,12 @@ try {
   await chat.getByTestId('friends-cancel-reply').click();
   await expect(chat.getByTestId('friends-reply-preview')).toBeHidden();
   await expect(profile).toBeHidden();
+  await incoming.getByTestId(`friends-react-${received.id}`).press('Enter');
+  const choice = page.getByTestId(`friends-react-choice-${received.id}-👍`);
+  await expect(choice).toBeVisible();
+  await choice.press('Enter');
+  await expect(incoming.getByTestId(`friends-reaction-${received.id}-👍`)).toHaveAttribute('aria-pressed', 'true');
+  await chat.getByTestId('friends-message-input').focus();
   await chat.getByTestId('friends-chat-contact').hover();
   await page.screenshot({ path: join(evidence, 'friends-main-chat.png') });
 

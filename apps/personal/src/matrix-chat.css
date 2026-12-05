@@ -8,8 +8,6 @@
   margin: 0;
   border: 1px solid var(--im-line);
 }
-.matrix-chat-date { margin-block: 16px 12px; }
-.matrix-chat-date:first-child { margin-block-start: 0; }
 .matrix-direct-message { position: relative; align-items: flex-start; margin-block-end: 12px; }
 .matrix-direct-message.continued { margin-block-start: -8px; }
 .matrix-avatar-spacer { flex: 0 0 31px; }
