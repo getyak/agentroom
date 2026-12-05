@@ -27,6 +27,13 @@ const same = (left, right) => JSON.stringify(left) === JSON.stringify(right);
 const account = /^AR-(?:[0-9A-F]{4}-){2}[0-9A-F]{4}$/;
 const retryable = error => error.status === 429 || error.status >= 500;
 
+function generatedFilesStillSafe(store, payload) {
+  return (payload?.generatedFiles ?? []).every(file => {
+    const text = Buffer.from(file.base64, 'base64').toString('utf8');
+    return store.vault.redact(file.name) === file.name && store.vault.redact(text) === text;
+  });
+}
+
 export class FriendsAgentHost {
   constructor(store, friends, messenger, deps, prepareContactPortrait = nativeContactPhoto) {
     this.store = store;
@@ -131,7 +138,7 @@ export class FriendsAgentHost {
     const grant = thread?.friendAgentGrant;
     const active = this.sourceJobs.get(grant?.jobId);
     const run = thread?.runs?.find(candidate => candidate.id === runId);
-    if (!run || !active?.verify || active.friendMediaVersion !== 1 || active.messageReceiptVersion !== 1 ||
+    if (!run || !['running', 'verifying'].includes(run.status) || !active?.verify || active.friendMediaVersion !== 1 || active.messageReceiptVersion !== 1 ||
         this.store.get(sourceWork, grant.jobId)?.replyFilesRunId !== runId) return [];
     this.assertRun(thread, run);
     return [groupReplyFileTool];
@@ -600,6 +607,14 @@ export class FriendsAgentHost {
             if (scoped) ({ finishPayload } = this.store.put(sourceWork, {
               ...this.store.require(sourceWork, job.id), answer, finishPayload,
             }));
+          }
+          if (!generatedFilesStillSafe(this.store, finishPayload)) {
+            const status = await this.friends.call({ action: 'group-reply-status', jobId: job.id, claim }, signal);
+            if (status.state === 'running') {
+              await this.friends.call({ action: 'group-finish', jobId: job.id, claim, failed: true }, signal);
+            }
+            if (scoped) this.store.delete(sourceWork, job.id);
+            break;
           }
           const result = await this.friends.call(answer.catalogSearch ? { action: 'group-dining-search', jobId: job.id, claim } :
             { action: 'group-finish', jobId: job.id, claim, ...finishPayload }, signal);

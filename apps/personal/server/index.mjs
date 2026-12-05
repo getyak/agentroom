@@ -694,7 +694,7 @@ export async function createPersonalServer(options = {}) {
                 ['send', 'group-send', 'auth-logout', 'invite', 'revoke', 'lookup', 'request', 'join', 'lookup-email', 'set-email-discovery', 'contact-preferences-set', 'card-list', 'card-revoke', 'card-renew']
                   .includes(body.action)))) invalid('无效的好友账号请求');
 
-          if (['watch', 'group-agent-add', 'group-agent-remove', 'group-agent-appearance', 'group-work', 'group-claim', 'group-finish', 'group-dining-search', 'group-share-excerpt'].includes(body.action)) invalid('请通过好友群的本机授权操作');
+          if (['watch', 'group-agent-add', 'group-agent-remove', 'group-agent-appearance', 'group-work', 'group-claim', 'group-finish', 'group-reply-status', 'group-dining-search', 'group-share-excerpt'].includes(body.action)) invalid('请通过好友群的本机授权操作');
           if (body.action === 'group-answer' && body.decision === 'leave') friendsAgentHost.leaveGroup(body.groupId);
           const readsContactShares = body.action === 'card-owned-shares' && typeof body.recipientCode === 'string';
           if (String(body.action).startsWith('card-') && !readsContactShares && !['card-create', 'card-list', 'card-inbox', 'card-decide', 'card-revoke', 'card-renew',

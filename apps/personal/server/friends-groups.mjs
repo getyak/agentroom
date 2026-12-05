@@ -19,6 +19,7 @@ export const friendGroupActions = {
   'group-work': [],
   'group-claim': ['jobId', 'claim'],
   'group-finish': ['jobId', 'claim', 'text', 'content', 'generatedFiles', 'failed', 'receiptVersion'],
+  'group-reply-status': ['jobId', 'claim'],
   'group-dining-search': ['jobId', 'claim'],
 };
 export const friendGroupID = /^fg_[0-9a-f-]{36}$/;
@@ -584,6 +585,15 @@ export class FriendGroups {
           .map(({ name, text }) => ({ name, text: text.slice(0, 600) })) };
       return { context };
     });
+  }
+
+  replyStatus(code, device, input) {
+    return this.directory.transaction(() => {
+      const job = this.job(code, device, input);
+      this.joined(code, job.group_id);
+      if (job.claim_hash !== digest(input.claim)) throw conflict();
+      return { state: job.state, ...(job.reply_id && { receipt: committedReceipt(job.id, job.reply_id) }) };
+    }, false);
   }
 
   finish(code, device, input, diningSearch = false) {

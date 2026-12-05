@@ -2028,6 +2028,10 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           result = directory.groups.agent(code, device, input, input.action === 'group-agent-remove',
             Object.hasOwn(input, 'mobileSource') ? authorizeMobileWrite(input.mobileSource) : undefined);
           break;
+        case 'group-reply-status':
+          if (identity.browser || !session) throw forbidden();
+          result = directory.groups.replyStatus(code, device, input);
+          break;
         case 'group-work':
         case 'group-claim':
         case 'group-finish':

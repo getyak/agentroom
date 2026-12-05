@@ -706,6 +706,8 @@ test('media commits to the exact conversation and survives receipt loss for huma
   const answer = { jobId, claim, receiptVersion: 1, failed: false, content: { version: 1, parts: [agentFile] } };
   const posted = await owner.act('group-finish', answer);
   assert.deepEqual(await owner.act('group-finish', answer), posted);
+  assert.deepEqual(await owner.act('group-reply-status', { jobId, claim }), { state: 'finished', receipt: posted.receipt });
+  assert.equal((await owner.call('group-reply-status', { jobId, claim: randomBytes(32).toString('base64url') })).status, 409);
   const reply = (await peer.act('group-view', groupTarget)).messages.find(message => message.id === posted.replyId);
   assert.equal(reply.agentId, agent);
   const agentRead = { ...groupTarget, actorCode: peer.code, messageId: reply.id, id: agentFile.id };

@@ -52,12 +52,22 @@ test('a Friends Agent publishes the same verified reply attachment when its comp
   const account = 'AR-AAAA-BBBB-CCCC', groupId = 'group', agentId = 'published-agent', jobId = 'job';
   const origin = 'https://friends.test', credentialRef = 'session-fixture';
   const attempts = [];
+  let lateCredential, statusReads = 0;
   const friends = { origin, session: { profileCode: account, credentialRef }, async call(input) {
     if (input.action === 'group-claim') return { context: { request: 'Please send notes' } };
     if (input.action === 'group-finish') {
       attempts.push(input);
-      if (attempts.length === 1) throw new APIError(503, 'unconfirmed', 'The response disappeared');
+      if (attempts.length === 1) {
+        if (lateCredential) store.vault.secrets.add(lateCredential);
+        throw new APIError(503, 'unconfirmed', 'The response disappeared');
+      }
       return { state: 'finished', replyId: 'reply', receipt: { version: 1, state: 'committed', clientId: jobId, messageId: 'reply' } };
+    }
+    if (input.action === 'group-reply-status') {
+      statusReads++;
+      assert.equal(input.jobId, jobId);
+      assert.deepEqual(Object.keys(input).sort(), ['action', 'claim', 'jobId']);
+      return { state: 'finished', receipt: { version: 1, state: 'committed', clientId: jobId, messageId: 'reply' } };
     }
     assert.fail(input.action);
   } };
@@ -91,4 +101,13 @@ test('a Friends Agent publishes the same verified reply attachment when its comp
   assert.equal(attempts[0].generatedFiles, undefined);
   assert.match(attempts[0].content.parts[0].text, /未发送附件/);
   assert.equal(JSON.stringify(attempts).includes(newlyKnown), false);
+
+  attempts.length = 0;
+  lateCredential = 'SYNTHETIC_VAULT_VALUE_DISCOVERED_AFTER_SEALING';
+  host.executor.execute = async () => ({ markdown: 'Attached', replyFiles: [{ name: 'Private.md', text: lateCredential }] });
+  await host.executeJob({ groupId, agentId, id: jobId }, {
+    sessionRef: credentialRef, controller: new AbortController(), messageReceiptVersion: 1, friendMediaVersion: 1,
+  });
+  assert.equal(attempts.length, 1);
+  assert.equal(statusReads, 1);
 });
