@@ -335,7 +335,8 @@ async function verifyFriendPresence(a, b, {
       await page.getByTestId('personal-tab-account').click();
       const setting = page.getByTestId('matrix-share-presence');
       assert.equal(await setting.isChecked(), false);
-      await setting.check();
+      await setting.click();
+      await page.waitForFunction(async () => (await window.agentStudioPersonal.matrix({ action: 'status' })).account?.sharePresence === true);
       const deadline = Date.now() + 55_000;
       let published;
       while (Date.now() < deadline && published !== 'online') {
@@ -345,7 +346,8 @@ async function verifyFriendPresence(a, b, {
         if (published !== 'online') await delay(500);
       }
       assert.equal(published, 'online');
-      await setting.uncheck();
+      await setting.click();
+      await page.waitForFunction(async () => (await window.agentStudioPersonal.matrix({ action: 'status' })).account?.sharePresence === false);
       console.log('PASS friend presence in chat, avatar, contact directory and contact card');
     }, evaluationId);
   } finally {
