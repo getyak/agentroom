@@ -1,14 +1,15 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import * as Popover from "@radix-ui/react-popover";
-import { ArrowDown, ArrowLeft, ChevronRight, Copy, Ellipsis, Globe, LockKeyhole, MessageCircle, Pencil, Reply, Sparkles, Users } from "lucide-react";
-import { isMatrixInvitation, isMatrixOutgoingRequest, matrixAgentCardBody, matrixChatWebLink, matrixContactCardBody, matrixReactionEmoji, type MatrixCommand, type MatrixMessage, type MatrixReactionEmoji, type MatrixRoomSummary, type MatrixSnapshot } from "./matrix-contract";
+import { ArrowDown, ArrowLeft, ChevronRight, Copy, Ellipsis, LockKeyhole, MessageCircle, Pencil, Reply, Sparkles, Users } from "lucide-react";
+import { isMatrixInvitation, isMatrixOutgoingRequest, matrixAgentCardBody, matrixContactCardBody, matrixReactionEmoji, type MatrixCommand, type MatrixMessage, type MatrixReactionEmoji, type MatrixRoomSummary, type MatrixSnapshot } from "./matrix-contract";
 import type { PersonalDesktopBridge } from "./desktop-contract";
 import { MatrixAgents, MatrixFriendAgentProfile, MatrixGroupAgentPanel, type MatrixAgentTarget } from "./MatrixAgents";
 import { Avatar } from "./ContactAvatar";
 import { ChatBubble, CopyMessageButton } from "./ChatMessage";
 import { ContactSummary, ConversationIdentity } from "./MessengerIdentity";
 import { Modal } from "./ConversationPanels";
-import { GroupInvitationMessage, groupInvitationUrl } from "./GroupInvitationMessage";
+import { ChatWebLink } from "./ChatWebLink";
+import { GroupInvitationMessage } from "./GroupInvitationMessage";
 import { MatrixMediaMessage, type MatrixMediaDrafts } from "./MatrixMedia";
 import { MatrixChatComposer, type MatrixMentionPerson } from "./MatrixChatComposer";
 import { MatrixAgentCard, MatrixSharedContactCard } from "./MatrixAgentCard";
@@ -652,7 +653,6 @@ function MatrixChatMessage({ message, room, mxid, ownName, continued, failedAgen
   const cardLabel = agentCard ? matrixAgentCardBody(agentCard) : contactCard ? matrixContactCardBody(contactCard) : undefined;
   const caption = message.text === cardLabel ? undefined :
     cardLabel && message.text?.startsWith(`${cardLabel}\n\n`) ? message.text.slice(cardLabel.length + 2) : message.text;
-  const webLink = matrixChatWebLink(message.text);
   const bubble = message.unsupportedAttachment
     ? <p className="matrix-chat-bubble" data-testid="matrix-unsupported-attachment">加密附件 · 无法预览</p>
     : message.media ? <MatrixMediaMessage key={mediaScope?.expectedDeviceId ?? "unavailable"}
@@ -661,14 +661,9 @@ function MatrixChatMessage({ message, room, mxid, ownName, continued, failedAgen
       {caption && <p className="matrix-chat-bubble" dir="auto" data-testid="matrix-message-text">{caption}</p>}
       {agentCard ? <MatrixAgentCard card={agentCard} onOpen={onOpenSharedAgent} /> : sharedContact}
     </div> :
-    webLink && !groupInvitationUrl(webLink.href) ?
-      <a className="matrix-agent-card matrix-agent-card-preview matrix-web-link" data-testid="matrix-web-link-card"
-        href={webLink.href} target="_blank" rel="noreferrer noopener">
-        <Globe size={19} aria-hidden="true" />
-        <span className="matrix-agent-card-name"><strong dir="ltr">{webLink.host}</strong><small dir="ltr">{webLink.pathname}</small></span>
-        <ChevronRight size={16} aria-hidden="true" />
-      </a> :
-    <p className="matrix-chat-bubble" dir="auto" data-testid="matrix-message-text" title={!isGroup && sentAt ? matrixChatTime.format(sentAt) : undefined}>{message.text === null ? "正在等待解密密钥" : isGroup ? message.text : <GroupInvitationMessage text={message.text} />}</p>;
+    <ChatWebLink text={message.text} testId="matrix-web-link-card">
+      <p className="matrix-chat-bubble" dir="auto" data-testid="matrix-message-text" title={!isGroup && sentAt ? matrixChatTime.format(sentAt) : undefined}>{message.text === null ? "正在等待解密密钥" : isGroup ? message.text : <GroupInvitationMessage text={message.text} />}</p>
+    </ChatWebLink>;
   return <article className={`matrix-chat-message ${isGroup ? "matrix-group-message" : "matrix-direct-message"} ${mine ? "mine" : ""} ${continued ? "continued" : ""}`}
     data-testid="matrix-message" data-message-id={message.id} tabIndex={-1}>
     {continued ? <span className="matrix-avatar-spacer" aria-hidden="true" /> : !mine && !agent && onOpenContact ?

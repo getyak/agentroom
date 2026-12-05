@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef } from "react";
 import { Clock3, FileText, NotebookPen, Reply, Send } from "lucide-react";
+import { ChatWebLink } from "./ChatWebLink";
 import { ChatBubble, CopyMessageButton } from "./ChatMessage";
 import { MessageReactionChips, MessageReactionPicker } from "./MessageReactions";
 import { Avatar } from "./ContactAvatar";
@@ -9,7 +10,7 @@ import { canDraftToFriend } from "./friend-draft-handoff";
 import { RichText } from "./Markdown";
 import { DecisionView } from "./ConversationPanels";
 import { approvalContact, approvalSender } from "./approval-identity";
-import type { Approval, Attachment, Contact, Decision, Message, NoteStatistics, Run, Thread } from "./types";
+import type { Approval, Artifact, Attachment, Contact, Decision, Message, NoteStatistics, Run, Thread } from "./types";
 import type { PersonalServiceId } from "./desktop-contract";
 
 const date = (value: string) => new Date(value).toLocaleDateString("zh-CN", { month: "long", day: "numeric" });
@@ -50,10 +51,10 @@ function NoteStatisticsCard({ stats }: { stats: NoteStatistics }) {
   </section>;
 }
 
-export function ConversationTimeline({ thread, contacts, serviceAvatars, serviceImages = {}, limit, onMore, onReply, onContact, onSource, onRun, onReaction, onError, busy, onDecide, originalAction, onOpenChat, onEditTaskTeam, viewerId = "self", ownerControls = true, onOpenGroup, onDraftToFriend, onTormieDraft }: {
+export function ConversationTimeline({ thread, contacts, serviceAvatars, serviceImages = {}, limit, onMore, onReply, onContact, onSource, onReadArtifact, onRun, onReaction, onError, busy, onDecide, originalAction, onOpenChat, onEditTaskTeam, viewerId = "self", ownerControls = true, onOpenGroup, onDraftToFriend, onTormieDraft }: {
   viewerId?: string; ownerControls?: boolean; onOpenGroup?: (threadId: string) => void;
   thread: Thread; contacts: Contact[]; serviceAvatars: Record<string, PersonalServiceId>; serviceImages?: Record<string, string>; limit: number; onMore: (minimum?: number) => void; onReply: (message: Message) => void;
-  onContact: (id: string) => void; onSource: (source: Attachment) => void;
+  onContact: (id: string) => void; onSource: (source: Attachment) => void; onReadArtifact?: (artifact: Artifact) => void;
   onRun: (run: Run, action: string) => void; onReaction: (message: Message, emoji: string, active: boolean) => void; onError: (error: string) => void; busy: string;
   onDecide?: (decision: Decision, choice: string) => void;
   onOpenChat?: (threadId: string) => void;
@@ -137,6 +138,7 @@ export function ConversationTimeline({ thread, contacts, serviceAvatars, service
     const person = approvalContact(approval, contacts), sender = approvalSender(approval, person);
     return <div className="im-inline-decision" key={decision.id} data-testid="im-inline-decision" data-decision-id={decision.id}><div className="im-inline-decision-source"><Avatar contact={person} size="small" /><span>{sender.name === "发送者待核对" ? decision.identity?.label || sender.name : sender.name}</span></div><DecisionView decision={decision} busy={busy === decision.id || !onDecide} onDecide={choice => onDecide?.(decision, choice)} onOpenOriginal={originalAction?.(decision)} onOpenChat={onOpenChat} onEditTaskTeam={onEditTaskTeam ? () => onEditTaskTeam(decision) : undefined} /></div>;
   };
+  const resultArtifacts = onReadArtifact ? new Map(thread.artifacts.map(artifact => [artifact.id, artifact])) : undefined;
   const bubble = (message: Message, run?: Run, preview = false) => {
     if (message.taskTeamReceipt) return <button type="button" className="group-chat-card" data-testid="im-task-team-receipt"
       onClick={() => onOpenGroup?.(message.taskTeamReceipt!.threadId)}><strong>{message.text}</strong><span>打开任务与成果</span></button>;
@@ -152,6 +154,12 @@ export function ConversationTimeline({ thread, contacts, serviceAvatars, service
     const reactions = message.reactions ?? [];
     const selected = (emoji: string) => reactions.some(reaction => reaction.contactId === viewerId && reaction.emoji === emoji);
     const chooseReaction = (emoji: string, active: boolean) => onReaction(message, emoji, active);
+    const artifact = !preview && message.artifactId ? resultArtifacts?.get(message.artifactId) : undefined;
+    const body = <RichText text={message.text} onSource={sourceId => {
+      const found = thread.messages.flatMap(item => item.attachments || []).find(source => source.id === sourceId);
+      if (found) onSource(found);
+      else onError("找不到这处引用的原始资料");
+    }} />;
     return <ChatBubble incoming={incoming} label={incoming ? `${sender?.name || "助手"}的回复` : "你的消息"}
       testId={preview ? "im-streaming-message" : "im-message"} contactId={message.contactId} messageId={message.id} group={group} streaming={preview}
       avatar={incoming && group && <button className="im-message-avatar" aria-label={`查看${sender?.name || "助手"}`} title={sender?.name || "助手"} data-testid="im-message-avatar" disabled={!sender} onClick={() => sender && onContact(sender.id)}><Avatar contact={sender ? { ...sender, id: message.contactId || sender.id } : undefined} size="small" /></button>}
@@ -179,7 +187,10 @@ export function ConversationTimeline({ thread, contacts, serviceAvatars, service
         </button> : <div className="im-reply-quote" data-testid="im-reply-quote-unavailable">原消息当前不可见</div>)}
         {message.noteStatistics
           ? <NoteStatisticsCard stats={message.noteStatistics} />
-          : <RichText text={message.text} onSource={sourceId => { const found = thread.messages.flatMap(item => item.attachments || []).find(source => source.id === sourceId); if (found) onSource(found); else onError("找不到这处引用的原始资料"); }} />}
+          : preview ? body : <ChatWebLink text={message.text}>{body}</ChatWebLink>}
+        {artifact && onReadArtifact && <button type="button" className="im-result-row im-message-result" data-testid="im-message-artifact"
+          onClick={() => onReadArtifact(artifact)}><FileText size={18} aria-hidden="true" /><span><strong dir="auto">{artifact.title}</strong>
+            <small>{artifact.verifiedAt ? "已核验成果" : "成果"} · {artifact.size.toLocaleString()} 字节</small></span></button>}
         {message.tormieNoteSaved && ownerControls && viewerId === "self" && thread.kind === "direct" &&
           <div className="im-note-statistics-meta" data-testid="im-tormie-note-saved">
             <a href={message.tormieNoteSaved.url} target="_blank" rel="noopener noreferrer" data-testid="im-tormie-note-open">在 Tormie 打开版本 {message.tormieNoteSaved.recordVersion}</a>
