@@ -75,33 +75,50 @@ struct RoomMatrixReplyTargets {
         let body: Body
     }
 
-    private let quotes: [String: Quote.Body]
+    enum Reference: Equatable {
+        case loaded(Quote)
+        case earlier
+        case waitingForKey
+        case unavailable
+    }
+
+    private let originals: [String: Reference]
 
     init(_ currentTimeline: [RoomMatrixMessage]) {
         let referenced = Set(currentTimeline.compactMap(\.replyTo))
-        var seen = Set<String>()
-        var quotes: [String: Quote.Body] = [:]
+        var originals: [String: Reference] = [:]
         for message in currentTimeline where referenced.contains(message.id) {
-            guard seen.insert(message.id).inserted else {
-                quotes.removeValue(forKey: message.id)
-                continue
-            }
-            guard message.isRemoteOriginal, message.state == .sent, message.id.hasPrefix("$") else { continue }
-            switch message.body {
-            case .text(let body):
-                if let excerpt = Self.excerpt(body) { quotes[message.id] = .text(excerpt) }
-            case .image where message.imageRevision != nil:
-                quotes[message.id] = .image
-            default:
-                break
+            if originals[message.id] == nil {
+                originals[message.id] = Self.reference(to: message)
+            } else {
+                originals[message.id] = .unavailable
             }
         }
-        self.quotes = quotes
+        self.originals = originals
+    }
+
+    private static func reference(to message: RoomMatrixMessage) -> Reference {
+        if message.state == .unavailable { return .waitingForKey }
+        guard message.isRemoteOriginal, message.state == .sent else { return .unavailable }
+        switch message.body {
+        case .text(let body):
+            guard let excerpt = excerpt(body) else { return .unavailable }
+            return .loaded(Quote(eventID: message.id, body: .text(excerpt)))
+        case .image where message.imageRevision != nil:
+            return .loaded(Quote(eventID: message.id, body: .image))
+        default:
+            return .unavailable
+        }
+    }
+
+    func reference(for reply: RoomMatrixMessage, canLoadEarlier: Bool) -> Reference {
+        guard let id = reply.replyTo, id.hasPrefix("$"), id != reply.id else { return .unavailable }
+        return originals[id] ?? (canLoadEarlier ? .earlier : .unavailable)
     }
 
     func quote(for reply: RoomMatrixMessage) -> Quote? {
-        guard let id = reply.replyTo, id != reply.id, let body = quotes[id] else { return nil }
-        return Quote(eventID: id, body: body)
+        guard case .loaded(let quote) = reference(for: reply, canLoadEarlier: false) else { return nil }
+        return quote
     }
 
     static func excerpt(_ body: String) -> String? {

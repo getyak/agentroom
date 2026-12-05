@@ -462,10 +462,25 @@ final class AgentRoomAcceptanceTests: XCTestCase {
     }
 
     @MainActor
-    private func openIMFixture() async throws -> (XCUIApplication, URL) {
+    func testFriendsQuoteLoadsEarlierHistoryInPlace() async throws {
+        continueAfterFailure = false
+        let (app, _) = try await openIMFixture(preparation: "prepare-im-older-quote")
+        defer { app.terminate() }
+
+        let load = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "room-reply-load-")).firstMatch
+        tap(load)
+        let quote = app.buttons["room-reply-quote"]
+        wait(quote)
+        XCTAssertFalse(load.exists)
+        tap(quote)
+        wait(message("An original outside the latest Friends history page.", in: app))
+    }
+
+    @MainActor
+    private func openIMFixture(preparation: String = "prepare-im") async throws -> (XCUIApplication, URL) {
         let endpoint = try fixtureEndpoint()
         let fixture: Contract = try await read("contract", at: endpoint)
-        let prepared: Status = try await read("prepare-im", at: endpoint)
+        let prepared: Status = try await read(preparation, at: endpoint)
         XCTAssertTrue(prepared.ok)
         let app = XCUIApplication()
         app.launchArguments = ["-friends-origin", fixture.friendsOrigin, "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
@@ -1991,7 +2006,9 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         wait(identified("room-matrix-reply-draft-unavailable", in: app))
         XCTAssertEqual(composer.value as? String, "Encrypted message from iPhone.")
         XCTAssertFalse(send.isEnabled)
-        tap(app.buttons["room-matrix-reply-draft-remove"])
+        let continueWithoutQuote = app.buttons["room-matrix-reply-draft-remove"]
+        XCTAssertEqual(continueWithoutQuote.label, "Continue without quote")
+        tap(continueWithoutQuote)
         XCTAssertTrue(send.isEnabled)
         tap(send)
         let verified: Status = try await read("matrix-peer-verify", at: endpoint)
