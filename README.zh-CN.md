@@ -74,6 +74,7 @@ Mac 私人工作区的对话和作品文件保存在本机。执行时，选定�
 
 1. **Mac · Alpha。** 下载 Apple Silicon 压缩包，把 Pile In 移到「应用程序」，打开阿屋 Roo 的第一段对话。发布页提供签名并公证的构建、校验和及版本说明。[Mac 下载](https://github.com/getyak/pile-in/releases) · [安装引导](https://getyak.github.io/pile-in/#download)
 2. **iPhone 与网页。** 查看 iPhone 构建和配对步骤，也可以用 Pile In 账号登录网页工作区。[iPhone 指南](apps/ios/README.md) · [打开网页版](https://agentroom-friends.roamorrow.com/app) · [网页指南](docs/personal/web-workspace.md)
+3. **Windows。** 在网页上聊天，并通过 WSL 2 在自己的电脑上运行 Agent。[Windows 说明](docs/personal/windows.md)
 
 <details>
 <summary><strong>从源码运行</strong></summary>
