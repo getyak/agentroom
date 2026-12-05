@@ -98,6 +98,7 @@ const routes: Record<PersonalRequest["method"], RegExp[]> = {
     /^\/api\/sharing(?:\/invite)?$/,
     /^\/api\/im\/settings$/,
     new RegExp(`^/api/threads/${opaqueId}/reactions$`),
+    /^\/api\/library\/materials\/(search|open|favorite|promote)$/,
     new RegExp(`^/api/library/artifacts/${opaqueId}/(files|preview|share|resolve-local|change)$`),
     new RegExp(`^/api/(creation-proposals|capability-requests)/${opaqueId}/decision$`),
     new RegExp(`^/api/creation-proposals/${opaqueId}/change$`),

@@ -461,10 +461,17 @@ export class Messenger {
     return { threadId: accepted.id, runId: accepted.runs.at(-1).id };
   }
 
-  appendAcceptedMessage(thread, body, validateInput, actorId, { workspaceTrigger, goalSchedule, taskPlan, workingProject }) {
+  appendAcceptedMessage(thread, body, validateInput, actorId, { workspaceTrigger, goalSchedule, taskPlan, workingProject, ownerArtifactHandoff }) {
     if (thread.taskTeam?.finishedAt) fail('这次任务已经结束', 409, 'task_team_finished');
     if (thread.purpose === 'roomie') fail('请从向导对话打开配置', 409, 'roomie_route');
     if (!thread.memberIds.includes(actorId)) fail('你已不在这个群聊中', 403, 'membership_required');
+    let artifactHandoff;
+    if (Object.hasOwn(body, 'artifactHandoff')) {
+      if (!ownerArtifactHandoff || actorId !== SELF || workspaceTrigger || goalSchedule || taskPlan || workingProject) {
+        fail('请从自己的普通聊天发送作品修改请求', 403, 'artifact_share_scope');
+      }
+      artifactHandoff = this.options.prepareArtifactHandoff(thread, body.artifactHandoff);
+    }
     const publication = this.options.groupSharing?.prepareMessage(thread, body, actorId);
     const basic = validateInput({ ...body, mode: 'local', localAgentId: 'codex', action: undefined });
     if (isTormieNoteCommand(basic.text)) {
@@ -488,17 +495,19 @@ export class Messenger {
       .map(memberId => this.publicContact(this.store.require('contact', memberId)))
       .filter(contact => contact.kind === 'agent' && (!this.options.groupSharing || this.options.groupSharing.agentAllowed(thread, contact.id)));
     const personalGroup = thread.kind === 'group' && !thread.purpose && !publication && actorId === SELF;
-    const plan = taskPlan || (personalGroup && !explicitReply ? explicitGroupPlan(basic.text, agents) : null);
+    const plan = taskPlan || (!artifactHandoff && personalGroup && !explicitReply ? explicitGroupPlan(basic.text, agents) : null);
     if (plan?.error) fail(plan.error, 400, 'invalid_group_task');
     const reply = explicitReply || (personalGroup && !mentions.size && !plan ? followupGroupReply(basic.text, thread, agents) : null);
     const focus = personalGroup && !plan ? (directGroupRecipient(basic.text, mentions, agents) ||
       (!mentions.size && reply?.role === 'assistant' ? agents.find(contact => contact.id === reply.contactId) : null)) : null;
     const targets = agents.filter(contact => {
+      if (artifactHandoff) return contact.id === artifactHandoff.agentId;
       if (thread.kind === 'direct') return true;
       const policy = thread.responsePolicies[contact.id] || 'auto';
       if (focus) return policy !== 'manual' && contact.id === focus.id;
       return policy !== 'manual' && (policy === 'auto' || policy === 'always' || mentions.has('all') || mentions.has(contact.handle) || reply?.contactId === contact.id);
     });
+    if (artifactHandoff && targets.length !== 1) fail('Agent 已变化，请重新准备这份修改请求', 409, 'handoff_agent_changed');
     const assignments = plan ? plan.stages.flatMap(({ contactIds, instruction, sharePrevious, shareAttachments }, stage) =>
       contactIds.map(contactId => ({ contact: agents.find(agent => agent.id === contactId), instruction, stage, sharePrevious, shareAttachments }))) : targets.map(contact => ({ contact }));
     const skippedContacts = [];
@@ -509,7 +518,7 @@ export class Messenger {
       const uncertain = thread.runs.some(run => run.contactId === contact.id && (this.store.unresolved(run) || run.requiresReconciliation));
       if (contact.availability !== 'ready' || uncertain) {
         const reason = uncertain ? '原任务结果尚未核查' : contact.configurationError || contact.availabilityReason || '连接或登录暂不可用';
-        if (plan || thread.kind === 'direct' || mentions.has(contact.handle) || reply?.contactId === contact.id) fail(`${contact.name} 暂时不能回复：${reason}，请在联系人或原任务中处理`, 409, 'agent_unavailable');
+        if (artifactHandoff || plan || thread.kind === 'direct' || mentions.has(contact.handle) || reply?.contactId === contact.id) fail(`${contact.name} 暂时不能回复：${reason}，请在联系人或原任务中处理`, 409, 'agent_unavailable');
         skippedContacts.push({ id: contact.id, name: contact.name, reason });
         return [];
       }
@@ -544,7 +553,7 @@ export class Messenger {
       const prepared = { ...input, resourceLinksSnapshot: deviceRequest ? [] : (thread.resourceLinkIds || (thread.kind === 'direct' ? contact.resourceLinkIds : []) || []).slice(0,20).map(id => this.store.get('workspace_link', id)).filter(Boolean).map(({ id, label, url }) => ({ id, label, url })), ...(contact.execution ? { executionSnapshot: structuredClone(contact.execution) } : {}), contactId: contact.id, contactSnapshot,
         ...(workingProject ? { workingProject } : {}),
         ...((!workingProject && ['codex', 'pi'].includes(input.localAgentId) && binding.type === 'local' && !deviceRequest && !publication && !workspaceTrigger && (thread.projectGrant || (thread.kind === 'direct' && contact.projectGrant))) ? { projectSnapshot: structuredClone(thread.projectGrant || contact.projectGrant) } : {}),
-        imPolicy: { allowSilence: !plan && (thread.responsePolicies[contact.id] !== 'always') && (thread.allowSilence ?? imSettings(this.store).allowSilence), allowReactions: !plan },
+        imPolicy: { allowSilence: !artifactHandoff && !plan && (thread.responsePolicies[contact.id] !== 'always') && (thread.allowSilence ?? imSettings(this.store).allowSilence), allowReactions: !artifactHandoff && !plan },
         ...(plan ? { groupStage: stage, groupTask: { instruction, step: index + 1, total: plan.total,
           ...(taskPlan ? { sharePrevious, shareAttachments } : {}) }, preservePending: true } : {}),
         participantMemberships: structuredClone(thread.members),
@@ -553,9 +562,9 @@ export class Messenger {
           ...(!deviceRequest && thread.kind === 'direct' && contact.systemRole === 'guide' ? { guide: this.options.guideContext?.() } : {}),
           attention: { addressedContactIds: thread.memberIds.filter(contactId => {
             const member = this.store.require('contact', contactId);
-            return member.kind === 'agent' && (plan ? contactId === contact.id : mentions.has('all') || mentions.has(member.handle));
+            return member.kind === 'agent' && (artifactHandoff || plan ? contactId === contact.id : mentions.has('all') || mentions.has(member.handle));
           }), replyToContactId: reply?.contactId || null,
-          explicitlyAddressed: Boolean(plan) || thread.kind === 'direct' || mentions.has('all') || mentions.has(contact.handle) || reply?.contactId === contact.id } },
+          explicitlyAddressed: Boolean(artifactHandoff || plan) || thread.kind === 'direct' || mentions.has('all') || mentions.has(contact.handle) || reply?.contactId === contact.id } },
         visibleAfterMessageId: thread.members.find(m => m.contactId === contact.id)?.visibleAfterMessageId || null,
         responsePolicy: thread.kind === 'direct' ? 'direct' : thread.responsePolicies[contact.id] || 'auto' };
       return [this.options.groupSharing?.prepareRun(thread, prepared, body, actorId) || prepared];
@@ -566,6 +575,7 @@ export class Messenger {
     for (const { groupStage, ...input } of inputs) {
       if (input.groupTask) input.groupTask.prerequisiteRunIds = Array.from({ length: groupStage }, (_, stage) => stageRuns.get(stage)).flat();
       const run = this.store.appendRun(thread, { ...input, ...(messageId ? { reuseMessageId: messageId } : {}) });
+      if (artifactHandoff) run.artifactHandoff = artifactHandoff;
       if (workspaceTrigger) run.workspaceTrigger = { kind: workspaceTrigger.kind, version: workspaceTrigger.version };
       if (!goalSchedule) this.workspaces.capture(thread, run, actorId, body.workspaceFiles, publication, workspaceTrigger?.identity);
       messageId = run.messageId;

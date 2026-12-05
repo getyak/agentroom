@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { extname } from 'node:path';
 import { APIError, digest } from './store.mjs';
 import { libraryVisibleAfterFederatedReview } from './federated-agent-artifacts.mjs';
+import { materialPromotionVisible } from './library-material-index.mjs';
 
 const types = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.mjs': 'text/javascript', '.svg': 'image/svg+xml', '.json': 'application/json', '.md': 'text/plain', '.txt': 'text/plain' };
 const fail = (status, code, message) => { throw new APIError(status, code, message); };
@@ -74,7 +75,10 @@ export class ArtifactAPI {
     if (method === 'GET' && (match = path.match(/^\/api\/collaborations\/([A-Za-z0-9_-]+)$/))) { const work = this.store.require('collaboration', match[1]); const thread = this.store.require('thread', work.threadId); return { ...work, runs: thread.runs.filter(run => run.collaboration?.workId === work.id) }; }
     if (method === 'GET' && (match = path.match(/^\/api\/capability-requests\/([A-Za-z0-9_-]+)$/))) return this.store.require('capability_request', match[1]);
     if (method === 'POST' && (match = path.match(/^\/api\/capability-requests\/([A-Za-z0-9_-]+)\/revoke$/))) { const body = await readBody(); fields(body, ['version', 'clientId']); return this.service.revokePermission(match[1], body); }
-    if (method === 'GET' && path === '/api/library/artifacts') return { artifacts: libraryVisibleAfterFederatedReview(this.store, this.store.list('workspace_artifact')) };
+    if (method === 'GET' && path === '/api/library/artifacts') {
+      const works = this.store.list('workspace_artifact').filter(artifact => materialPromotionVisible(this.store, artifact));
+      return { artifacts: libraryVisibleAfterFederatedReview(this.store, works) };
+    }
     if (method === 'GET' && (match = path.match(/^\/api\/threads\/([A-Za-z0-9_-]+)\/creation$/))) { this.store.require('thread', match[1]); return this.service.forThread(match[1]); }
     if (method === 'POST' && (match = path.match(/^\/api\/creation-proposals\/([A-Za-z0-9_-]+)\/change$/))) {
       const body = await readBody(); fields(body, ['version', 'goal', 'tasks', 'paths', 'dependencies', 'clientId']); return this.service.ownerUpdate(match[1], body);
@@ -90,6 +94,9 @@ export class ArtifactAPI {
     }
     if ((match = path.match(/^\/api\/library\/artifacts\/([A-Za-z0-9_-]+)(?:\/(files|preview|share|resolve-local|change))?$/))) {
       const artifactId = match[1], action = match[2];
+      if (!materialPromotionVisible(this.store, this.store.get('workspace_artifact', artifactId))) {
+        fail(404, 'not_found', '找不到这条记录');
+      }
       if (method === 'GET' && !action) return this.detail(artifactId);
       if (method === 'POST' && action) {
         const body = await readBody();
@@ -100,7 +107,7 @@ export class ArtifactAPI {
           const result = this.ownerChange(artifactId, body);
           this.service.notify(); return result;
         }
-        if (action === 'share') { fields(body, ['threadId', 'revisionId', 'follow', 'paths', 'revoke', 'expectedVersion', 'clientId']); return this.store.idempotent(`artifact-share:${artifactId}`, body.clientId, body, () => this.service.share(artifactId, body)); }
+        if (action === 'share') { fields(body, ['threadId', 'revisionId', 'follow', 'paths', 'revoke', 'expectedVersion', 'expectedThreadVersion', 'handoffAgent', 'clientId']); return this.store.idempotent(`artifact-share:${artifactId}`, body.clientId, body, () => this.service.share(artifactId, body)); }
         if (action === 'resolve-local') { fields(body, ['action', 'clientId']); const result = this.store.idempotent(`artifact-local:${artifactId}`, body.clientId, body, () => this.service.artifacts.resolveLocal(artifactId, body.action, { owner: true })); this.service.runtime.resumeAfterLocal(artifactId); this.service.notify(); return result; }
       }
     }

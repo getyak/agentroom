@@ -2,12 +2,14 @@ import type { Attachment, Mode, Thread } from "./types";
 import type { AccountDraftReceipt } from "./account-draft-state";
 
 export type WorkspaceReference = { path: string; revision: number };
+export type ArtifactHandoffDraft = { artifactId: string; revisionId: string; agentId: string; title: string; versionNumber: number };
 
 export type ConversationDraft = {
   text: string;
   attachments: Attachment[];
   replyTo?: string;
   workspaceFiles?: WorkspaceReference[];
+  artifactHandoff?: ArtifactHandoffDraft;
   mode?: Mode;
   connectionId?: string;
   recoveryError?: string;
@@ -45,7 +47,10 @@ const valid = (value: unknown): value is ConversationDraft => record(value) && t
 export function restoreDraft(modern: unknown, legacy: unknown, create = false): ConversationDraft {
   if (valid(modern)) {
     const workspaceFiles = Array.isArray(modern.workspaceFiles) ? modern.workspaceFiles.filter(file => record(file) && typeof file.path === "string" && Number.isSafeInteger(file.revision) && file.revision > 0).slice(0, 20) : undefined;
-    return { ...modern, workspaceFiles, revision: Number.isSafeInteger(modern.revision) ? modern.revision : 0 };
+    const handoff = modern.artifactHandoff;
+    const artifactHandoff = handoff && [handoff.artifactId, handoff.revisionId, handoff.agentId, handoff.title].every(value => typeof value === "string" && value.length)
+      && Number.isSafeInteger(handoff.versionNumber) && handoff.versionNumber > 0 ? handoff : undefined;
+    return { ...modern, workspaceFiles, artifactHandoff, revision: Number.isSafeInteger(modern.revision) ? modern.revision : 0 };
   }
   if (!valid(legacy)) return emptyDraft();
   const old = legacy as ConversationDraft & { requestId?: string; signature?: string; memoryIds?: string[] };

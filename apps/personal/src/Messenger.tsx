@@ -33,8 +33,9 @@ import { HostDiscovery } from "./HostDiscovery";
 import { Discovery } from "./Discovery";
 import { QuickChatTools } from "./QuickChatTools";
 import { CreationCards } from "./CreationCard";
-import { ArtifactLibrary, LibraryWelcome } from "./ArtifactLibrary";
+import { ArtifactLibrary, LibraryWelcome, type LibraryMaterial } from "./ArtifactLibrary";
 import { ArtifactWorkspace } from "./ArtifactWorkspace";
+import { CommittedMaterialActions, LibraryMaterialView } from "./LibraryMaterialView";
 import "./artifacts.css";
 import { ChatComposer } from "./ChatComposer";
 import { ChatBubble, ChatSendButton } from "./ChatMessage";
@@ -71,10 +72,10 @@ import { WorkspaceFilePicker } from "./WorkspaceFilePicker";
 import { isOwnerDirectChat, supportsWorkingDirectory, useWorkingDirectory, WorkingDirectoryPicker } from "./WorkingDirectoryPicker";
 import { ConversationList, ListToolbar, NavigationRail, type ConversationEntry } from "./MessengerNavigation";
 import { DesktopUpdateControl } from "./DesktopUpdateControl";
-import { emptyDraft, localPendingText, rejectWorkingDirectory, restoreDraft, retryWorkingDirectory, settleCreatedDraft, type ConversationDraft as Draft } from "./conversation-state";
+import { emptyDraft, localPendingText, rejectWorkingDirectory, restoreDraft, retryWorkingDirectory, settleCreatedDraft, type ArtifactHandoffDraft, type ConversationDraft as Draft } from "./conversation-state";
 import { RichText } from "./Markdown";
 import { Avatar, availabilityText, ContactEditor, GroupEditor } from "./MessengerDialogs";
-import type { Approval, Artifact, Attachment, Bootstrap, Contact, Message, Run, Thread, ThreadSummary, WorkspaceArtifact } from "./types";
+import type { Approval, Artifact, Attachment, Bootstrap, Contact, Message, Run, Thread, ThreadSummary } from "./types";
 import type { PersonalNotificationCommand, PersonalNotificationPreferences, PersonalNotificationTarget, PersonalServiceId } from "./desktop-contract";
 import { matrixCardText } from "./matrix-card-profile";
 import { isMatrixInvitation, type MatrixRoomSummary } from "./matrix-contract";
@@ -151,7 +152,10 @@ function Messenger() {
   const currentAgentActivity = matrixAccount && agentActivity?.mxid === matrixAccount.mxid && agentActivity.deviceId === matrixAccount.deviceId
     ? agentActivity : undefined;
   const agentActivityOpen = Boolean(currentAgentActivity);
-  const [screen, setScreen] = useState<Screen>(() => new URL(location.href).searchParams.has("artifact") ? "library" : "chats");
+  const [screen, setScreen] = useState<Screen>(() => {
+    const params = new URL(location.href).searchParams;
+    return params.has("artifact") || params.has("material") ? "library" : "chats";
+  });
   const [data, setData] = useState<Bootstrap | null>(read("bootstrap", null));
   const [contactRecords, setContacts] = useState<Contact[]>(read("contacts", []));
   const [serviceAvatars, setServiceAvatars] = useState<Record<string, PersonalServiceId>>({});
@@ -173,7 +177,12 @@ function Messenger() {
     const service = connectionId ? serviceAvatars[connectionId] : undefined;
     return service && connectionId ? { ...contact, avatarService: service, avatarDataUrl: serviceImages[connectionId] || contact.avatarDataUrl } : contact;
   }), [contactRecords, serviceAvatars, serviceImages, connected, contactsObserved]);
-  const [library, setLibrary] = useState<WorkspaceArtifact[]>([]);
+  const [libraryHasItems, setLibraryHasItems] = useState(false);
+  const [libraryRefreshKey, setLibraryRefreshKey] = useState(0);
+  const refreshLibrary = useCallback(() => setLibraryRefreshKey(key => key + 1), []);
+  const libraryVisible = useRef(false);
+  libraryVisible.current = screen === "library";
+  const [materialId, setMaterialId] = useState<string | null>(() => new URL(location.href).searchParams.get("material"));
   const [artifactRevision, setArtifactRevision] = useState<string | null>(() => new URL(location.href).searchParams.get("revision"));
   const [artifactId, setArtifactId] = useState<string | null>(() => new URL(location.href).searchParams.get("artifact"));
   const [approvals, setApprovals] = useState<Approval[]>([]);
@@ -285,7 +294,10 @@ function Messenger() {
   const [groupEditor, setGroupEditor] = useState<Thread | "new" | null>(null);
   const [taskTeamSource, setTaskTeamSource] = useState<{ thread: Thread; proposal?: Thread["decisions"][number] } | null>(null);
   const [groupInviteFriend, setGroupInviteFriend] = useState<GroupInviteFriend>();
-  const [reading, setReading] = useState<Artifact | null>(null), [source, setSource] = useState<Attachment | null>(null);
+  const [reading, setReading] = useState<Artifact | null>(null);
+  const [sourcePreview, setSourcePreview] = useState<{ attachment: Attachment; materialId?: string } | null>(null);
+  const source = sourcePreview?.attachment;
+  const setSource = (attachment: Attachment | null, materialId?: string) => setSourcePreview(attachment ? { attachment, materialId } : null);
   const [sendingScope, setSendingScope] = useState<{ threadId: string; clientId: unknown }>(), [busy, setBusy] = useState("");
   const sending = Boolean(sendingScope);
   const sendingRef = useRef(false), syncing = useRef(0), threadFetch = useRef(0), mounted = useRef(true);
@@ -322,12 +334,13 @@ function Messenger() {
   const localChatId = screen === "chats" && !matrixRoomId && !matrixAgent && !agentActivityOpen && !ownedWorkspace ? selected : null;
   const currentLocalChat = useRef(localChatId); currentLocalChat.current = localChatId;
   const ownerDirectChat = Boolean(selected && thread?.id === selected && isOwnerDirectChat(thread));
-  const workingDirectoryPath = desktop?.chooseExecutionProject && localChatId && ownerDirectChat && supportsWorkingDirectory(directContact)
+  const handoffDraftActive = Boolean(draft.artifactHandoff || draft.pending?.body.artifactHandoff);
+  const workingDirectoryPath = !handoffDraftActive && desktop?.chooseExecutionProject && localChatId && ownerDirectChat && supportsWorkingDirectory(directContact)
     ? `/threads/${selected}/working-directory` : undefined;
   const workingDirectory = useWorkingDirectory(workingDirectoryPath,
     directContact?.binding?.type === "local" ? `${directContact.id}/${directContact.binding.localAgentId}` : undefined);
   const workingProjectId = workingDirectory.state.status === "ready" ? workingDirectory.state.value.effectiveProject?.id ?? null : undefined;
-  const workingDirectoryPending = !workingDirectory.canSend || Boolean(desktop?.chooseExecutionProject && ownerDirectChat && !directContact);
+  const workingDirectoryPending = !handoffDraftActive && (!workingDirectory.canSend || Boolean(desktop?.chooseExecutionProject && ownerDirectChat && !directContact));
   const pendingText = draft.pending?.localTextPreview === true ? localPendingText(draft.pending) : undefined;
   const confirmedText = Boolean(pendingText && Array.isArray(thread?.localTextSendClientIds) &&
     thread.localTextSendClientIds.includes(pendingText.clientId));
@@ -362,7 +375,7 @@ function Messenger() {
     return true;
   };
   const sourceChat = thread?.id === selected ? data?.threads.find(item => item.id === selected) : undefined;
-  const sourceDraftKey = sourceChat?.conversationPreferenceReady && !draft.recoveryError && !(draft.pending && draft.text)
+  const sourceDraftKey = sourceChat?.conversationPreferenceReady && !draft.recoveryError && !handoffDraftActive && !(draft.pending && draft.text)
     && conversationOrganization.available(sourceChat.conversationPreferenceKey) ? sourceChat.conversationPreferenceKey : undefined;
   const accountDraft = useAccountConversationDraft(friendsState?.profile?.code, sourceDraftKey, "", () => {
     const local = draftRef.current;
@@ -465,9 +478,6 @@ function Messenger() {
         setApprovals(approvals);
         setCollaborationApprovals(collaboration ?? []);
       }, reportRefreshError),
-      api<{ artifacts: WorkspaceArtifact[] }>("/library/artifacts").then(({ artifacts }) => {
-        if (current()) setLibrary(artifacts);
-      }, () => { /* Keep the prior library when its refresh fails. */ }),
     ]);
     if (waitForDetails) await details;
     else {
@@ -492,7 +502,7 @@ function Messenger() {
     if (screen !== "chats") { setFilter("all"); setSearch(""); }
     setThread(read(`thread.${id}`, null)); setDraftState(savedDraft(id));
     draftRef.current = savedDraft(id); setError(""); setReading(null); setDetails(false); setMessageLimit(80); nearBottom.current = !fromNotification; setNewMessages(false);
-    if (push) { const url = new URL(location.href); url.hash = ""; url.searchParams.delete("workspace"); url.searchParams.delete("artifact"); url.searchParams.delete("revision"); url.searchParams.set("thread", id); history.pushState(null, "", url); }
+    if (push) { const url = new URL(location.href); url.hash = ""; url.searchParams.delete("workspace"); url.searchParams.delete("artifact"); url.searchParams.delete("revision"); url.searchParams.delete("material"); url.searchParams.set("thread", id); history.pushState(null, "", url); }
     if (id !== "new") return loadThread(id).catch(e => {
       if (currentId.current === id) setError(errorText(e));
       return undefined;
@@ -633,8 +643,44 @@ function Messenger() {
 
   const openArtifact = (id: string, revisionId?: string) => {
     cancelNotificationRouting();
-    setArtifactRevision(revisionId || null); setArtifactId(id); setScreen("library"); setMobileDetail(true); setError("");
-    const url = new URL(location.href); url.hash = ""; url.searchParams.delete("thread"); url.searchParams.set("artifact", id); if (revisionId) url.searchParams.set("revision", revisionId); else url.searchParams.delete("revision"); history.pushState(null, "", url);
+    setSource(null); setMaterialId(null); setArtifactRevision(revisionId || null); setArtifactId(id); setScreen("library"); setMobileDetail(true); setError("");
+    const url = new URL(location.href); url.hash = ""; url.searchParams.delete("thread"); url.searchParams.delete("material"); url.searchParams.set("artifact", id); if (revisionId) url.searchParams.set("revision", revisionId); else url.searchParams.delete("revision"); history.pushState(null, "", url);
+  };
+  const openLibraryMaterial = (item: LibraryMaterial) => {
+    if (item.type === "artifact" && item.artifactId) { openArtifact(item.artifactId); return; }
+    cancelNotificationRouting();
+    setArtifactId(null); setMaterialId(item.id); setMobileDetail(true); setReading(null); setError("");
+    const url = new URL(location.href);
+    url.hash = "";
+    for (const name of ["thread", "artifact", "revision"]) url.searchParams.delete(name);
+    url.searchParams.set("material", item.id);
+    history.pushState(null, "", url);
+  };
+  const openMaterialSource = ({ threadId, messageId }: NonNullable<LibraryMaterial["source"]>) => {
+    setSource(null);
+    if (!messageId) { void openThread(threadId); return; }
+    const request = openThread(threadId, true, true);
+    const epoch = notificationEpoch.current;
+    void request.then(current => {
+      if (notificationEpoch.current !== epoch || !mounted.current) return;
+      if (current?.messages.some(message => message.id === messageId)) {
+        setNotificationFocus({ kind: "message-input", threadId, id: messageId });
+      } else {
+        setNotificationRouting(false);
+        if (current) setNotificationNotice("原消息暂时无法打开。");
+      }
+    });
+  };
+  const draftArtifactDiscussion = async (threadId: string, text: string, handoff: ArtifactHandoffDraft, prepareOnly = false) => {
+    const original = currentId.current === threadId ? draftRef.current : savedDraft(threadId);
+    if (original.artifactHandoff || original.pending) throw new Error("这个聊天已有待发送的请求。请先发送或清除原草稿。");
+    if (prepareOnly) return;
+    const opened = await openThread(threadId);
+    if (!opened || currentId.current !== threadId) throw new Error("已共享所选版本，请打开该聊天继续起草。");
+    const current = draftRef.current;
+    if (current.artifactHandoff || current.pending) throw new Error("这个聊天已有待发送的请求。请先发送或清除原草稿。");
+    persistDraft(threadId, { ...current, artifactHandoff: handoff, text: current.text ? `${current.text}\n\n${text}` : text, revision: current.revision + 1 });
+    requestAnimationFrame(() => { if (currentId.current === threadId) input.current?.focus(); });
   };
 
   useEffect(() => {
@@ -646,6 +692,7 @@ function Messenger() {
       if (timer) return;
       timer = setTimeout(() => {
         timer = undefined;
+        if (libraryVisible.current) refreshLibrary();
         const id = currentId.current;
         if (id && id !== "new" && Date.now() - lastFullRefresh.current < 1000) {
           void loadThread(id).catch(error => {
@@ -682,9 +729,20 @@ function Messenger() {
     const offline = () => setConnected(false);
     if (!desktop) window.addEventListener("offline", offline);
     return () => { mounted.current = false; clearTimeout(timer); clearTimeout(fullTimer); clearInterval(interval); events?.close(); unsubscribe?.(); document.removeEventListener("visibilitychange", visible); window.removeEventListener("online", invalidate); window.removeEventListener("offline", offline); };
-  }, [desktop, refreshSafely, loadThread]);
+  }, [desktop, refreshSafely, loadThread, refreshLibrary]);
   useEffect(() => {
-    const navigate = () => { cancelNotificationRouting(); const artifact = new URL(location.href).searchParams.get("artifact"); if (artifact) { setArtifactRevision(new URL(location.href).searchParams.get("revision")); setArtifactId(artifact); setScreen("library"); setMobileDetail(true); return; } const id = selectedId(); if (id) openThread(id, false); else { viewEpoch.current += 1; currentId.current = null; setSelected(null); setThread(null); setFriendsChat(undefined); setMobileDetail(false); } };
+    const navigate = () => {
+      cancelNotificationRouting();
+      const params = new URL(location.href).searchParams;
+      const artifact = params.get("artifact"), material = params.get("material");
+      if (artifact || material) {
+        setArtifactRevision(params.get("revision")); setArtifactId(artifact); setMaterialId(material); setScreen("library"); setMobileDetail(true);
+        return;
+      }
+      const id = selectedId();
+      if (id) void openThread(id, false);
+      else { viewEpoch.current += 1; currentId.current = null; setSelected(null); setArtifactId(null); setMaterialId(null); setThread(null); setFriendsChat(undefined); setMobileDetail(false); }
+    };
     window.addEventListener("popstate", navigate); return () => window.removeEventListener("popstate", navigate);
   }, [cancelNotificationRouting, openThread]);
   useEffect(() => {
@@ -764,7 +822,7 @@ function Messenger() {
     const sendingView = viewEpoch.current;
     if (snapshot.recoveryError) { setError(snapshot.recoveryError); return; }
     if (!snapshot.pending && !text.trim() && !snapshot.attachments.length) return;
-    if (thread?.id === id && !snapshot.pending && !snapshot.attachments.length && !snapshot.workspaceFiles?.length) {
+    if (thread?.id === id && !snapshot.pending && !snapshot.artifactHandoff && !snapshot.attachments.length && !snapshot.workspaceFiles?.length) {
       const intent = friendDraftSendIntent(thread, text, snapshot.replyTo);
       if (intent) {
         const friends = getFriendsSnapshot();
@@ -780,10 +838,12 @@ function Messenger() {
     const delivery = !snapshot.pending && accountDraft.enabled && text ? accountDraft.captureDelivery() : undefined;
     const retried = pending?.workingDirectoryRejected && workingProjectId !== undefined
       ? retryWorkingDirectory(pending, workingProjectId, key()) : undefined;
+    const handoff = snapshot.artifactHandoff;
     const request: NonNullable<Draft["pending"]> = retried || pending || { body: task
       ? { text, clientId: key(), attachments: snapshot.attachments.map(({ name, text }) => ({ name, text })), mode: snapshot.mode ?? (thread?.runs.at(-1)?.requestedMode || thread?.runs.at(-1)?.mode) ?? "local", connectionId: (snapshot.connectionId ?? thread?.runs.at(-1)?.connectionId) || undefined, memoryIds: data?.memories.map(m => m.id) || [] }
       : { text, attachments: snapshot.attachments.map(attachment => attachment.media ? { mediaId: attachment.media.id } : attachment), replyTo: snapshot.replyTo, memoryIds: data?.memories.map(m => m.id) || [], clientId: key(),
-        ...(workingProjectId !== undefined && { workingProjectId }),
+        ...(!handoff && workingProjectId !== undefined && { workingProjectId }),
+        ...(handoff ? { artifactHandoff: { artifactId: handoff.artifactId, revisionId: handoff.revisionId, agentId: handoff.agentId } } : {}),
         ...(workspaceContact && snapshot.workspaceFiles?.length ? { workspaceFiles: snapshot.workspaceFiles } : {}) }, revision: snapshot.revision,
       ...(id === "new" ? { create: true } : {}), ...(delivery?.receipt && { accountDraft: delivery.receipt }) };
     if (delivery?.receipt) {
@@ -793,7 +853,7 @@ function Messenger() {
     let clearedDraftGeneration: number | undefined;
     if (retried && !persistDraft(id, { ...snapshot, pending: retried }, true)) return;
     if (!snapshot.pending) {
-      const queued = { ...snapshot, text: "", replyTo: undefined, attachments: [], workspaceFiles: undefined,
+      const queued = { ...snapshot, text: "", replyTo: undefined, attachments: [], workspaceFiles: undefined, artifactHandoff: undefined,
         pending: isLocalText ? { ...request, localTextPreview: true as const } : request };
       if (!persistDraft(id, queued, true)) return;
       if (accountDraft.enabled) {
@@ -1447,7 +1507,7 @@ function Messenger() {
       setDraftWarning(true);
       return false;
     }} />} />
-    <aside className={`im-list-panel${screen === "contacts" ? " im-contact-list" : ""}`} id="im-list" data-testid="im-list-panel" aria-label={screen === "chats" ? "会话列表" : screen === "contacts" ? "联系人列表" : screen === "library" ? "作品列表" : "审批列表"}>
+    <aside className={`im-list-panel${screen === "contacts" ? " im-contact-list" : ""}`} id="im-list" data-testid="im-list-panel" aria-label={screen === "chats" ? "会话列表" : screen === "contacts" ? "联系人列表" : screen === "library" ? "资料列表" : "审批列表"}>
       {screen === "approvals" && <ApprovalModes mode={approvalMode} pending={scopedPending} onChange={changeApprovalMode} />}
       <ListToolbar screen={screen} search={search} filter={filter} attention={(data?.threads || []).filter(item => item.attentionKind).length} inputRef={searchInput}
         onSearch={value => { if (screen === "approvals") clearApprovalSelection(); setSearch(value); }}
@@ -1459,7 +1519,7 @@ function Messenger() {
       </div>}
       <div className="im-list-scroll" key={screen} data-testid="im-list-scroll">
         {loading && !data && <p className="im-list-note"><Loader2 size={16} className="working" />正在打开…</p>}
-        {screen === "library" && <ArtifactLibrary artifacts={library.filter(item => matches(item.title))} selected={artifactId} query={search} onOpen={openArtifact} onClearSearch={() => { setSearch(""); searchInput.current?.focus(); }} onCreate={() => setGroupEditor("new")} />}
+        {screen === "library" && <ArtifactLibrary selected={materialId || artifactId} query={search} onOpen={openLibraryMaterial} onClearSearch={() => { setSearch(""); searchInput.current?.focus(); }} onCreate={() => setGroupEditor("new")} refreshKey={libraryRefreshKey} onResultsChange={setLibraryHasItems} />}
         {screen === "chats" && <ConversationList threads={(data?.threads || []).filter(item => search.trim() || !item.taskTeam?.finishedAt)} contacts={contacts} otherConversations={[...matrixConversations, ...socialConversations, ...friendsGroups, ...receivedConversations, ...ownedConversations]}
           search={search} filter={filter} selected={matrixRoomId || matrixAgent || activeFriend ? null : selected} loading={loading}
           onOpen={async id => {
@@ -1548,7 +1608,8 @@ function Messenger() {
         initialConversationId={currentAgentActivity.conversationId}
         friendNames={new Map(matrixContacts.map(room => [room.id, matrixRoomName(room)]))} toolbar={focusControl}
         onBack={closeAgentActivity} />
-        : screen === "library" && artifactId ? <ArtifactWorkspace key={`${artifactId}:${artifactRevision || "head"}`} artifactId={artifactId} initialRevisionId={artifactRevision || undefined} contacts={contacts} threads={data?.threads || []} toolbar={focusControl} onBack={() => setMobileDetail(false)} onOpenThread={openThread} onChanged={refresh} /> : screen === "contacts" && selectedMatrixContact ? <>
+        : screen === "library" && materialId ? <LibraryMaterialView key={materialId} id={materialId} refreshKey={libraryRefreshKey} toolbar={focusControl} onBack={() => setMobileDetail(false)} onOpenSource={openMaterialSource} onReadReport={setReading} onOpenArtifact={openArtifact} onChanged={refreshLibrary} />
+        : screen === "library" && artifactId ? <ArtifactWorkspace key={`${artifactId}:${artifactRevision || "head"}`} artifactId={artifactId} initialRevisionId={artifactRevision || undefined} contacts={contacts} threads={data?.threads || []} toolbar={focusControl} onBack={() => setMobileDetail(false)} onOpenThread={openThread} onOpenSource={openMaterialSource} onDiscuss={draftArtifactDiscussion} onChanged={async () => { await refresh(); refreshLibrary(); }} /> : screen === "contacts" && selectedMatrixContact ? <>
         <header className="im-header im-contact-header"><IconButton label="返回联系人" testId="im-back" onClick={() => setMobileDetail(false)}><ArrowLeft size={19} /></IconButton>{focusControl}<strong>联系人</strong></header>
         <div className="im-contact-detail matrix-contact-pane" data-testid="im-contact-detail">
           <MatrixContactCard key={JSON.stringify([matrixContactScope, selectedMatrixContact.id])} room={selectedMatrixContact}
@@ -1677,7 +1738,7 @@ function Messenger() {
             onDraftToFriend={draftScope && directContact?.kind === "agent" ? text => {
               cancelNotificationRouting();
               setFriendDraft({ scope: draftScope, threadId: thread.id, text });
-            } : undefined} onDecide={(decision, choice) => void decide(decision, choice)} originalAction={originalAction} limit={messageLimit} onMore={minimum => setMessageLimit(value => Math.max(value + 80, minimum ?? 0))} onReply={message => { editDraft({ replyTo: message.id }); input.current?.focus(); }} onContact={id => { cancelNotificationRouting(); setContactId(id); setScreen("contacts"); setMobileDetail(true); }} onSource={setSource} onReadArtifact={setReading} onRun={(run, action) => void mutateRun(run, action)} onReaction={(message, emoji, active) => void react(message, emoji, active)} onError={setError} busy={busy} />}
+            } : undefined} onDecide={(decision, choice) => void decide(decision, choice)} originalAction={originalAction} limit={messageLimit} onMore={minimum => setMessageLimit(value => Math.max(value + 80, minimum ?? 0))} onReply={message => { editDraft({ replyTo: message.id }); input.current?.focus(); }} onContact={id => { cancelNotificationRouting(); setContactId(id); setScreen("contacts"); setMobileDetail(true); }} onSource={setSource} onOpenAttachment={(attachment, messageId, index) => setSource(attachment, `file:${thread.id}:${messageId}:${index}`)} onReadArtifact={setReading} onRun={(run, action) => void mutateRun(run, action)} onReaction={(message, emoji, active) => void react(message, emoji, active)} onError={setError} busy={busy} />}
           {visiblePendingText && <ChatBubble incoming={false} label="待发消息" testId="im-message">
             <p className="im-pending-chat-text">{visiblePendingText.text}</p>
             <p className="im-message-notice" role="status" data-testid="im-pending-chat-send">
@@ -1705,6 +1766,11 @@ function Messenger() {
         {!thread?.taskTeam?.finishedAt && <div className="im-composer-area">
           <>
           <AccountDraftConflict draft={accountDraft} />
+          {draft.artifactHandoff && <div className="im-composer-reply" data-testid="im-artifact-handoff-draft">
+            <FileText size={17} aria-hidden="true" />
+            <span><strong dir="auto">{draft.artifactHandoff.title}</strong><small>交给 Agent · 版本 {draft.artifactHandoff.versionNumber}</small></span>
+            <IconButton label="移除作品版本" testId="im-artifact-handoff-remove" onClick={() => editDraft({ artifactHandoff: undefined })}><X size={16} /></IconButton>
+          </div>}
           {replyMessage && <div className="im-composer-reply"><Reply size={17} /><span><strong>回复 {replyMessage.role === "user" ? "你" : replyMessage.contactSnapshot?.name || "助手"}</strong><small>{replyMessage.text.slice(0, 90)}</small></span><IconButton label="取消回复" onClick={() => editDraft({ replyTo: undefined })}><X size={16} /></IconButton></div>}
           {draft.attachments.length > 0 && <DraftAttachments attachments={draft.attachments} onPreview={setSource} onRemove={removeAttachment} />}
           {workspaceContact && <WorkspaceFilePicker key={thread?.id} contactId={workspaceContact.id} selected={draft.workspaceFiles || []}
@@ -1756,7 +1822,7 @@ function Messenger() {
           {directContact?.kind === "human" && <p className="im-composer-hint">仅本机保存 · 尚无网络投递</p>}
           </>
         </div>}
-      </> : screen === "library" ? <LibraryWelcome hasArtifacts={library.length > 0} toolbar={focusControl} onCreate={() => setGroupEditor("new")} /> : <div className="im-welcome"><div className="im-welcome-toolbar">{focusControl}</div>{screen === "chats" && data?.workspace?.onboardingCompleted === false ? <WorkspaceWelcome data={data} contacts={addressBook} friends={friendsState} friendsOffline={friendsOffline} onStartContact={async contact => { await refresh(); await startChat(contact); }} onContinue={async next => { await refresh(); if (next === "local") setLocalPicker("local"); else if (next === "agents") setOnboardingOpen(true); else if (next === "connect") setPreferences(true); else if (next === "account") setMeOpen("login"); else if (next === "chat") setNewChat(true); }} /> : <><div className="im-welcome-symbol">{screen === "approvals" ? <ShieldCheck size={37} strokeWidth={1.3} /> : screen === "contacts" ? <Users size={37} strokeWidth={1.3} /> : <MessageCircle size={39} strokeWidth={1.3} />}</div><h2>{screen === "approvals" ? "需要你的时候，都在这里。" : screen === "contacts" ? "认识你的下一位伙伴。" : "好想法，从一句话开始。"}</h2><p>{screen === "approvals" ? "好友申请、群聊邀请、Agent 使用授权和需要你确认的操作会出现在这里。" : screen === "contacts" ? "把本机已有的助手加进来，随时开始一段对话。" : "和你的 Agent 私聊，或让几个伙伴在群里一起想。每段对话，都能接着聊。"}</p>
+      </> : screen === "library" ? <LibraryWelcome hasArtifacts={libraryHasItems} toolbar={focusControl} onCreate={() => setGroupEditor("new")} /> : <div className="im-welcome"><div className="im-welcome-toolbar">{focusControl}</div>{screen === "chats" && data?.workspace?.onboardingCompleted === false ? <WorkspaceWelcome data={data} contacts={addressBook} friends={friendsState} friendsOffline={friendsOffline} onStartContact={async contact => { await refresh(); await startChat(contact); }} onContinue={async next => { await refresh(); if (next === "local") setLocalPicker("local"); else if (next === "agents") setOnboardingOpen(true); else if (next === "connect") setPreferences(true); else if (next === "account") setMeOpen("login"); else if (next === "chat") setNewChat(true); }} /> : <><div className="im-welcome-symbol">{screen === "approvals" ? <ShieldCheck size={37} strokeWidth={1.3} /> : screen === "contacts" ? <Users size={37} strokeWidth={1.3} /> : <MessageCircle size={39} strokeWidth={1.3} />}</div><h2>{screen === "approvals" ? "需要你的时候，都在这里。" : screen === "contacts" ? "认识你的下一位伙伴。" : "好想法，从一句话开始。"}</h2><p>{screen === "approvals" ? "好友申请、群聊邀请、Agent 使用授权和需要你确认的操作会出现在这里。" : screen === "contacts" ? "把本机已有的助手加进来，随时开始一段对话。" : "和你的 Agent 私聊，或让几个伙伴在群里一起想。每段对话，都能接着聊。"}</p>
         {screen !== "approvals" && <><button className="im-primary" data-testid="im-welcome-start" onClick={() => screen === "contacts" ? setLocalPicker("local") : setNewChat(true)}><Plus size={17} />{screen === "contacts" ? "添加联系人" : "发起聊天"}</button>{quickAgents.length > 0 && <div className="im-ready-contacts"><span>从你的助手开始</span>{quickAgents.map(c => <button key={c.id} data-testid={`im-quick-${c.id}`} onClick={() => void startChat(c)} disabled={busy === c.id}><Avatar contact={c} size="small" /><span>{c.name}</span><ChevronRight size={14} /></button>)}</div>}</>}</>}
       </div>}
     </main>
@@ -1867,8 +1933,8 @@ function Messenger() {
         return matrix.act(command);
       }}
         managedAvailable={Boolean(managedMatrixProfile)} connectManaged={managedMatrix.connect} />}
-      onWelcome={() => { setAgentActivity(undefined); setPreferences(false); currentId.current = null; setSelected(null); setFriendsChat(undefined); setThread(null); setScreen("chats"); setMobileDetail(true); const url = new URL(location.href); url.searchParams.delete("thread"); url.searchParams.delete("artifact"); url.searchParams.delete("revision"); url.hash = ""; history.replaceState(null, "", url); }} onClose={() => { setPreferences(false); refreshSafely(); }} />}
+      onWelcome={() => { setAgentActivity(undefined); setPreferences(false); currentId.current = null; setSelected(null); setFriendsChat(undefined); setThread(null); setScreen("chats"); setMobileDetail(true); const url = new URL(location.href); url.searchParams.delete("thread"); url.searchParams.delete("artifact"); url.searchParams.delete("revision"); url.searchParams.delete("material"); url.hash = ""; history.replaceState(null, "", url); }} onClose={() => { setPreferences(false); refreshSafely(); }} />}
     {reading && <Reader artifact={reading} sources={thread?.messages.flatMap(m => m.attachments || []) || []} onClose={() => setReading(null)} />}
-    {source && <Modal title={source.name} className="reader-modal" onClose={() => setSource(null)}><div className="reader-scroll">{source.media ? <ChatAttachmentContent key={source.media.id} attachment={{ ...source, media: source.media }} /> : <RichText text={source.text} reading />}</div></Modal>}
+    {source && <Modal title={source.name} className="reader-modal" onClose={() => setSource(null)}>{sourcePreview?.materialId && <div className="library-preview-toolbar"><CommittedMaterialActions key={sourcePreview.materialId} id={sourcePreview.materialId} onOpenArtifact={openArtifact} onChanged={refreshLibrary} /></div>}<div className="reader-scroll">{source.media ? <ChatAttachmentContent key={source.media.id} attachment={{ ...source, media: source.media }} /> : <RichText text={source.text} reading />}</div></Modal>}
   </div>;
 }

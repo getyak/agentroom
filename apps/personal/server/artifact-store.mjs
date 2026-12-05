@@ -112,6 +112,13 @@ export class ArtifactStore {
     if (bytes.length !== file.size || digest(bytes) !== file.sha256) fail(500, 'artifact_corrupted', '作品文件读回校验失败');
     return bytes;
   }
+  readPreviewBytes(artifactId, file, limit) {
+    const fd = openSync(this.object(artifactId, file.sha256), constants.O_RDONLY | constants.O_NOFOLLOW);
+    try {
+      const prefix = Buffer.alloc(Math.min(file.size, limit));
+      return prefix.subarray(0, readSync(fd, prefix));
+    } finally { closeSync(fd); }
+  }
   captureRead(result) {
     return { ...result, files: result.files.map(({ text, ...file }) => {
       if (text !== undefined) {
