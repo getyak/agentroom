@@ -213,6 +213,8 @@ test('older direct messages expose only image metadata authorized by the current
   await receiver.act('follow', { actorCode: receiver.code, code: sender.code, following: true });
   await sender.act('respond', { code: receiver.code, version: relationship.version, decision: 'remove' });
   const { image, ...fallback } = imageMessage;
+  assert.equal(imageMessage.content.parts.at(-1).type, 'image');
+  fallback.content = { version: 1, parts: [{ type: 'text', text: fallback.text }] };
   assert.deepEqual(await receiver.act('message-history', request), { messages: [fallback] });
 });
 

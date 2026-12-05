@@ -1,3 +1,15 @@
+export type FriendSendReceipt = {
+  version: 1;
+  state: "committed";
+  clientId: string;
+  messageId: string;
+};
+
+export function matchesFriendReceipt(receipt: FriendSendReceipt | undefined, clientId: string, messageId: string) {
+  return receipt?.version === 1 && receipt.state === "committed" &&
+    receipt.clientId === clientId && receipt.messageId === messageId;
+}
+
 export type ChatSend = {
   clientId: string;
   text: string;
@@ -49,6 +61,13 @@ export function saveChatSend(scope: string, send: ChatSend | undefined, storage?
   return saveChatQueue(scope, send ? [send] : [], storage);
 }
 
-export function pendingChatRow(rows: readonly { id: string; outgoingClientId?: string }[], send: ChatSend | undefined) {
-  return send && !rows.some(row => row.outgoingClientId === send.clientId || row.id === send.clientId) ? send : undefined;
+export function pendingChatRow(
+  rows: readonly { id: string; from?: string; agentId?: string; outgoingClientId?: string; receipt?: FriendSendReceipt }[],
+  send: ChatSend | undefined, author?: string, receiptRequired = false,
+) {
+  return send && !rows.some(row => {
+    if (row.agentId || author !== undefined && row.from !== author) return false;
+    if (row.receipt !== undefined || receiptRequired) return matchesFriendReceipt(row.receipt, send.clientId, row.id);
+    return row.outgoingClientId === send.clientId || row.id === send.clientId;
+  }) ? send : undefined;
 }

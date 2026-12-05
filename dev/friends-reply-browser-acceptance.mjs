@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
@@ -43,6 +43,19 @@ try {
     signIn(viewer, 'reply-viewer@example.test', 'Reply Viewer'),
     signIn(peer, 'reply-peer@example.test', 'Reply Peer'),
   ]);
+  let workerToken = randomBytes(32).toString('base64url');
+  const worker = async (action, fields = {}) => {
+    const response = await fetch(service.origin + '/api/friends', {
+      method: 'POST', headers: { Authorization: 'Bearer ' + workerToken, Origin: service.origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, ...fields }), signal: AbortSignal.timeout(8000),
+    });
+    assert.equal(response.status, 200, 'Friends worker action ' + action);
+    return response.json();
+  };
+  const workerEmail = 'reply-worker@example.test';
+  const workerLogin = await worker('auth-start', { email: workerEmail });
+  const agentOwner = await worker('auth-verify', { challengeId: workerLogin.challengeId, code: codes.get(workerEmail), name: 'Worker Owner' });
+  workerToken = agentOwner.sessionToken;
   const { relationship } = await act(peer, 'request', { code: viewerCode, version: 0 });
   await act(viewer, 'respond', { code: peerCode, version: relationship.version, decision: 'accept' });
   const sourceText = async (action, fields, text) =>
@@ -51,8 +64,11 @@ try {
   const dmCancel = await sourceText('send', { code: viewerCode }, 'The direct quote to cancel');
 
   const title = 'Structured reply group';
-  const { room } = await act(peer, 'group-create', { title, people: [viewerCode], clientId: randomUUID() });
+  const workerInvite = await worker('request', { code: peerCode, version: 0 });
+  await act(peer, 'respond', { code: agentOwner.profile.code, version: workerInvite.relationship.version, decision: 'accept' });
+  const { room } = await act(peer, 'group-create', { title, people: [viewerCode, agentOwner.profile.code], clientId: randomUUID() });
   await act(viewer, 'group-answer', { groupId: room.id, decision: 'join' });
+  await worker('group-answer', { groupId: room.id, decision: 'join' });
   const group = await sourceText('group-send', { groupId: room.id }, 'The original group message');
   const groupCancel = await sourceText('group-send', { groupId: room.id }, 'The group quote to cancel');
 
@@ -111,7 +127,7 @@ try {
   const sendSeen = Promise.withResolvers();
   const holdSend = async route => {
     const input = route.request().method() === 'POST' ? route.request().postDataJSON() : undefined;
-    if (input?.action !== 'send' || input.text !== delayed) return route.fallback();
+    if (input?.action !== 'send' || (input.content?.parts?.[0]?.text ?? input.text) !== delayed) return route.fallback();
     sendSeen.resolve();
     await allowSend.promise;
     await route.continue();
@@ -162,7 +178,7 @@ try {
   };
   const isStaleSend = request => new URL(request.url()).pathname === '/api/friends' &&
     request.method() === 'POST' && request.postDataJSON()?.action === 'group-send' &&
-    request.postDataJSON()?.text === stale;
+    request.postDataJSON()?.content?.parts?.[0]?.text === stale;
 
   await groupMessage(groupCancel.text).getByTestId('friends-reply-message').click();
   await groupComposer.fill(stale);
@@ -209,6 +225,26 @@ try {
   assert.deepEqual((await peerView()).messages.filter(message => message.text === stale).map(({ from, replyTo }) => ({ from, replyTo })),
     [{ from: viewerCode, replyTo: groupCancel.id }]);
   console.log('PASS stale group reply rejected under the replacement account and sent once after restoring its original account');
+
+  const agentId = randomUUID();
+  await worker('group-agent-add', { groupId: room.id, agentId, name: 'Link Agent' });
+  const target = service.origin + '/privacy?message=group-agent';
+  const request = await act(peer, 'group-send', { groupId: room.id, text: 'Share the link', targetAgentId: agentId, clientId: randomUUID() });
+  assert.ok(request.message.id);
+  const { jobs } = await worker('group-work');
+  const jobId = jobs.find(job => job.agentId === agentId).id;
+  const claim = randomBytes(32).toString('base64url');
+  await worker('group-claim', { jobId, claim });
+  const answer = { jobId, claim, failed: false, receiptVersion: 1,
+    content: { version: 1, parts: [{ type: 'text', text: target }] } };
+  const result = await worker('group-finish', answer);
+  assert.deepEqual(await worker('group-finish', answer), result);
+  const card = page.getByTestId('friends-group-message').and(page.locator(`[data-agent-id="${agentId}"]`)).getByTestId('im-web-link-card');
+  await expect(card).toHaveAttribute('href', target);
+  const [opened] = await Promise.all([page.waitForEvent('popup'), card.click()]);
+  await opened.waitForURL(target);
+  await opened.close();
+  console.log('PASS authenticated Agent committed one message and the recipient opened its exact card address');
   assert.deepEqual(errors, []);
 } finally {
   await browser?.close();

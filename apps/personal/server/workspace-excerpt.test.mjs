@@ -158,8 +158,9 @@ test('the owner can publish one approved memory excerpt to an exact Friends grou
   assert.equal(groupShares, 4);
   const messages = (await read(peer)).messages.filter(message => message.id === receipt.value.messageId || message.text === excerpt);
   assert.equal(messages.length, 1);
-  const { id, from, text, ...metadata } = messages[0];
+  const { id, from, text, content, ...metadata } = messages[0];
   assert.deepEqual([id, from, text], [receipt.value.messageId, owner.code, excerpt]);
+  assert.deepEqual(content, { version: 1, parts: [{ type: 'text', text: excerpt }] });
   assert.deepEqual(Object.keys(metadata).sort(), ['createdAt', 'name']);
   assert.match(await ask(groupId, a.agentId), /看到了群里分享的纸箱安排/);
   assert.match(await ask(otherId, b.agentId), /没有分享搬家安排/);

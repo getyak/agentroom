@@ -33,6 +33,9 @@ test("an outgoing timeline preview reconciles by receipt even when two messages 
   const history = [{ id: "prior", text: "hello", outgoingClientId: "other-request" }];
   assert.equal(pendingChatRow(history, send)?.text, "hello");
   assert.equal(pendingChatRow([...history, { id: "canonical", outgoingClientId: send.clientId }], send), undefined);
+  const receipt = { version: 1, state: "committed", clientId: send.clientId, messageId: "canonical" };
+  assert.equal(pendingChatRow([...history, { id: "canonical", receipt }], send), undefined);
+  assert.equal(pendingChatRow([...history, { id: "other", outgoingClientId: send.clientId, receipt }], send), send);
 });
 
 test('a rejected directory can be confirmed again without losing a newer draft or the original file', () => {

@@ -281,7 +281,8 @@ struct FriendsTransport: Sendable {
     }
 
     func directImage<Response: Decodable & Sendable>(
-        _ type: Response.Type, _ action: String, account: AccountCredentials, peer: String, fields: [String: String]
+        _ type: Response.Type, _ action: String, account: AccountCredentials, peer: String, fields: [String: String],
+        numbers: [String: Int] = [:]
     ) async throws -> Response {
         var body = fields
         body["action"] = action
@@ -289,7 +290,7 @@ struct FriendsTransport: Sendable {
         body["code"] = peer
         let limit = ((RoomFriendImageDescriptor.byteLimit + 2) / 3) * 4 + 32 * 1024
         return try await http.call(type, origin: origin, path: "api/friends/direct-image", token: account.token,
-                                   body: body, includeOrigin: true, maximumResponseBytes: limit)
+                                   body: body, numberFields: numbers, includeOrigin: true, maximumResponseBytes: limit)
     }
 
     func accountSessions(_ account: AccountCredentials) async throws -> [RoomAccountLoginSession] {

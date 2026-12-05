@@ -21,6 +21,20 @@ struct RoomFriendsHistoryModelsTest {
             """#.utf8))
         precondition(group.historyCursor == nil && group.messages.first?.replyTo == "quote")
 
+        let portable = try decoder.decode(FriendGroupMessage.self, from: Data(#"""
+            {"id":"persisted","from":"owner","name":"Agent","text":"https://example.test/result","agentId":"agent",
+             "content":{"version":1,"parts":[{"type":"link","url":"https://example.test/result"}]}}
+            """#.utf8))
+        precondition(portable.content?.link?.absoluteString == portable.text)
+        let malformed = try decoder.decode(FriendMessage.self, from: Data(#"""
+            {"id":"persisted","from":"friend","text":"Fallback","outgoingClientId":"pending",
+             "receipt":{"version":1,"state":"committed","clientId":{"not":"a string"}},
+             "content":{"version":2,"parts":[{"type":"link","url":"https://example.test"}]}}
+            """#.utf8))
+        precondition(malformed.text == "Fallback" && malformed.content?.link == nil)
+        precondition(RoomFriendSendReceipt.outgoingID(receipt: malformed.receipt, legacyID: malformed.outgoingClientId,
+                                                       messageID: malformed.id, required: true) == nil)
+
         func row(_ id: String) -> RoomMessage { RoomMessage(id: id, text: id, sender: "Friend", isMine: false, time: nil) }
         var history = RoomFriendsMessageHistory()
         history.replaceLatest([row("4"), row("5"), row("6")], cursor: "5", generation: 1)

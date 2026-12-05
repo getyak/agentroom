@@ -1621,7 +1621,7 @@ private struct RoomMessageBubble: View {
 
     var body: some View {
         let blocks = usesMarkdownBlocks ? RoomAgentMarkdownBlock.parse(message.text) : nil
-        let combinesAccessibilityChildren = message.replyTo == nil && onOpenPhoto == nil && blocks == nil
+        let combinesAccessibilityChildren = message.replyTo == nil && onOpenPhoto == nil && message.friendWebLink == nil && blocks == nil
         HStack {
             if message.isMine { Spacer(minLength: min(oppositeInset, 76)) }
             VStack(alignment: .leading, spacing: 4) {
@@ -1727,6 +1727,13 @@ private struct RoomMessageBubble: View {
                 if message.text.hasPrefix("[图片]\n") {
                     rendered(String(message.text.dropFirst("[图片]\n".count)))
                 }
+            } else if let url = message.friendWebLink {
+                Link(destination: url) {
+                    Label(url.host() ?? message.text, systemImage: "globe")
+                        .frame(minHeight: 44)
+                }
+                .accessibilityValue(timestampAccessibilityValue, isEnabled: message.time != nil)
+                .accessibilityIdentifier("room-friend-link-open-\(message.id)")
             } else if let blocks {
                 let timestampBlock = blocks.firstIndex { $0.style != .divider }
                 VStack(alignment: .leading, spacing: 8) {

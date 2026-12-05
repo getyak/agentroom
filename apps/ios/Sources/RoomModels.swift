@@ -430,6 +430,7 @@ struct RoomMessage: Identifiable, Codable, Hashable, Sendable {
     var friendReactions: [RoomFriendReaction] = []
     var ownedAgentReplyID: String? = nil
     var sharedRequestWithdrawn = false
+    var friendWebLink: URL? = nil
 
     var timelineID: String { outgoingClientID.map { "outgoing/" + $0.lowercased() } ?? id }
 
@@ -965,6 +966,7 @@ struct FriendState: Decodable, Sendable {
     let cardOwnedShares: Bool?
     let managedMatrix: Bool?
     let messageReplies: Bool?
+    let messageReceiptVersion: Int?
     let messageReactions: Bool?
     let outgoingMessageReceipts: Bool?
     let agentExcerptDrafts: Bool?
@@ -1077,6 +1079,71 @@ struct FriendMessageHistoryPage<Message: Decodable & Sendable>: Decodable, Senda
     let historyCursor: String?
 }
 
+struct RoomFriendMessageContent: Decodable, Sendable {
+    private struct Part: Decodable {
+        let type: String
+        let url: String?
+    }
+    let link: URL?
+
+    init(from decoder: Decoder) throws {
+        struct Envelope: Decodable {
+            let version: Int
+            let parts: [Part]
+        }
+        guard let envelope = try? decoder.singleValueContainer().decode(Envelope.self),
+              envelope.version == 1, envelope.parts.count == 1, envelope.parts[0].type == "link",
+              let url = envelope.parts[0].url else {
+            link = nil
+            return
+        }
+        link = Self.webURL(url)
+    }
+
+    private static func webURL(_ value: String) -> URL? {
+        guard !value.contains("\\"), value.unicodeScalars.allSatisfy({ !CharacterSet.whitespacesAndNewlines.contains($0) &&
+            !CharacterSet.controlCharacters.contains($0) }),
+              let url = URLComponents(string: value), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+              let host = url.host, !host.isEmpty, url.user == nil, url.password == nil else { return nil }
+        return url.url
+    }
+}
+
+struct RoomFriendSendReceipt: Decodable, Sendable {
+    let version: Int
+    let state: String
+    let clientId: String
+    let messageId: String
+
+    private enum CodingKeys: String, CodingKey { case version, state, clientId, messageId }
+
+    init(from decoder: Decoder) throws {
+        let values = try? decoder.container(keyedBy: CodingKeys.self)
+        version = (try? values?.decode(Int.self, forKey: .version)) ?? 0
+        state = (try? values?.decode(String.self, forKey: .state)) ?? ""
+        clientId = (try? values?.decode(String.self, forKey: .clientId)) ?? ""
+        messageId = (try? values?.decode(String.self, forKey: .messageId)) ?? ""
+    }
+
+    func confirms(_ requestID: String, messageID: String) -> Bool {
+        version == 1 && state == "committed" && clientId == requestID && messageId == messageID
+    }
+
+    static func outgoingID(receipt: Self?, legacyID: String?, messageID: String, required: Bool) -> String? {
+        guard let receipt else { return required ? nil : legacyID }
+        return !receipt.clientId.isEmpty && receipt.confirms(receipt.clientId, messageID: messageID) ? receipt.clientId : nil
+    }
+}
+
+struct RoomFriendSendReply<Message: Decodable & Sendable>: Decodable, Sendable {
+    let message: Message
+    let receipt: RoomFriendSendReceipt?
+
+    func confirms(_ requestID: String, messageID: String, required: Bool) -> Bool {
+        !messageID.isEmpty && ((!required && receipt == nil) || receipt?.confirms(requestID, messageID: messageID) == true)
+    }
+}
+
 struct FriendGroupMessage: Decodable, Sendable {
     let id: String
     let from: String
@@ -1089,6 +1156,8 @@ struct FriendGroupMessage: Decodable, Sendable {
     let replyTo: String?
     let reactions: [RoomFriendReaction]?
     let outgoingClientId: String?
+    let content: RoomFriendMessageContent?
+    let receipt: RoomFriendSendReceipt?
 }
 
 struct FriendInbox: Decodable, Sendable {
@@ -1147,8 +1216,10 @@ struct FriendMessage: Decodable, Sendable {
     let reactions: [RoomFriendReaction]?
 
     let outgoingClientId: String?
+    let content: RoomFriendMessageContent?
+    let receipt: RoomFriendSendReceipt?
 
-    private enum CodingKeys: String, CodingKey { case id, from, text, createdAt, replyTo, image, reactions, outgoingClientId }
+    private enum CodingKeys: String, CodingKey { case id, from, text, createdAt, replyTo, image, reactions, outgoingClientId, content, receipt }
 
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -1160,6 +1231,8 @@ struct FriendMessage: Decodable, Sendable {
         image = try? values.decode(RoomFriendImageDescriptor.self, forKey: .image)
         reactions = try values.decodeIfPresent([RoomFriendReaction].self, forKey: .reactions)
         outgoingClientId = try values.decodeIfPresent(String.self, forKey: .outgoingClientId)
+        content = try? values.decode(RoomFriendMessageContent.self, forKey: .content)
+        receipt = try values.decodeIfPresent(RoomFriendSendReceipt.self, forKey: .receipt)
     }
 }
 

@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { APIError, digest } from './store.mjs';
 import { readContactLabelName } from './contact-label-name.mjs';
 import { FriendGroups, friendGroupActions } from './friends-groups.mjs';
+import { committedReceipt, messageContent, messageInputText, wantsSendReceipt } from './friends-message-content.mjs';
 import { diningActions, loadDiningCatalog } from './friends-dining.mjs';
 import { FriendsAccounts, friendsMailFromEnv, sessionSeconds } from './friends-account.mjs';
 import { readFriendsLoginDevice } from './friends-login-device.mjs';
@@ -42,7 +43,7 @@ export const directImageBodyLimit = Math.ceil(directImageLimit / 3) * 4 + 32 * 1
 const directImageAccountLimit = 64 * 1024 * 1024;
 const directImageServiceLimit = 1024 * 1024 * 1024;
 const directImageFields = {
-  'send-direct-image': ['action', 'actorCode', 'code', 'clientId', 'caption', 'replyTo', 'base64'],
+  'send-direct-image': ['action', 'actorCode', 'code', 'clientId', 'caption', 'replyTo', 'base64', 'receiptVersion'],
   'read-direct-image': ['action', 'actorCode', 'code', 'messageId'],
 };
 const webAgentPath = '/api/web-agents';
@@ -76,7 +77,7 @@ const directContacts = `WITH contacts(peer) AS (
 const actionFields = {
   register: ['name', 'clientId'], lookup: ['code'], request: ['code', 'version', 'actorCode'],
   respond: ['code', 'version', 'decision', 'actorCode'], invite: ['clientId', 'actorCode'], revoke: ['inviteId'],
-  preview: ['token'], join: ['token', 'version', 'actorCode'], messages: ['code', 'actorCode', 'includeOutgoingReceipts'], send: ['code', 'text', 'clientId', 'actorCode', 'replyTo'],
+  preview: ['token'], join: ['token', 'version', 'actorCode'], messages: ['code', 'actorCode', 'includeOutgoingReceipts'], send: ['code', 'text', 'content', 'clientId', 'actorCode', 'replyTo', 'receiptVersion'],
   react: ['code', 'actorCode', 'messageId', 'emoji', 'clientId'],
   'read-position': ['actorCode', 'code', 'groupId', 'messageId'],
   'conversation-read': ['actorCode', 'key', 'operation', 'version', 'messageId', 'sequence'],
@@ -84,7 +85,7 @@ const actionFields = {
   'conversation-draft': ['actorCode', 'key'],
   'conversation-draft-set': ['actorCode', 'key', 'version', 'text', 'editId'],
   'conversation-draft-clear': ['actorCode', 'key', 'version', 'editId'],
-  'message-history': ['actorCode', 'code', 'groupId', 'beforeMessageId'],
+  'message-history': ['actorCode', 'code', 'groupId', 'beforeMessageId', 'includeOutgoingReceipts'],
   'mobile-history-tail': ['actorCode', 'code', 'groupId', 'afterMessageId'],
   watch: ['revision'],
   follow: ['code', 'actorCode', 'following'],
@@ -749,8 +750,9 @@ class FriendDirectory {
     return row;
   }
 
-  message(row) {
-    return { id: row.id, from: row.sender, text: row.text, createdAt: new Date(row.created_at).toISOString(),
+  message(row, image) {
+    return { id: row.id, from: row.sender, text: row.text, content: messageContent(row.text, image),
+      ...(image && { image }), createdAt: new Date(row.created_at).toISOString(),
       ...(row.reply_to && { replyTo: row.reply_to }) };
   }
 
@@ -847,7 +849,8 @@ class FriendDirectory {
   projectDirectMessages(rows, code, verified, includeOutgoingReceipts, imageEligible) {
     const messages = rows.map(message => ({
       ...this.message(message),
-      ...(verified && includeOutgoingReceipts && message.sender === code && { outgoingClientId: message.client_id }),
+      ...(verified && includeOutgoingReceipts && message.sender === code &&
+        { outgoingClientId: message.client_id, receipt: committedReceipt(message.client_id, message.id) }),
     }));
     if (verified) this.attachReactions('direct', messages);
     if (messages.length && imageEligible) {
@@ -856,7 +859,11 @@ class FriendDirectory {
         SELECT message_id, width, height, byte_size FROM friend_direct_images
         WHERE message_id IN (${messages.map(() => '?').join(',')})
       `).all(...byId.keys());
-      for (const row of images) byId.get(row.message_id).image = directImageDescriptor(row);
+      for (const row of images) {
+        const message = byId.get(row.message_id);
+        message.image = directImageDescriptor(row);
+        message.content = messageContent(message.text, message.image);
+      }
     }
     return messages;
   }
@@ -884,8 +891,9 @@ class FriendDirectory {
     const { beforeMessageId } = input;
     if (direct === Object.hasOwn(input, 'groupId') ||
         typeof beforeMessageId !== 'string' || !messagePattern.test(beforeMessageId)) throw invalid();
-    return direct ? this.messages(code, peerCode(input.code), true, false, beforeMessageId)
-      : this.groups.olderMessages(code, input.groupId, beforeMessageId);
+    const includeOutgoingReceipts = input.includeOutgoingReceipts === true;
+    return direct ? this.messages(code, peerCode(input.code), true, false, beforeMessageId, includeOutgoingReceipts)
+      : this.groups.olderMessages(code, input.groupId, beforeMessageId, includeOutgoingReceipts);
   }
 
   visibleConversationMessages(reader, scope, conversation) {
@@ -1164,7 +1172,12 @@ class FriendDirectory {
   }
 
   send(code, input, image) {
-    const peer = peerCode(input.code), text = validString(input.text, 4000), clientId = receiptKey(input.clientId);
+    const peer = peerCode(input.code), text = validString(messageInputText(input), 4000), clientId = receiptKey(input.clientId);
+    const requestedReceipt = wantsSendReceipt(input);
+    const result = (row, stored) => ({
+      message: this.message(row, stored && directImageDescriptor(stored)),
+      ...(requestedReceipt && { receipt: committedReceipt(clientId, row.id) }),
+    });
     const replyTo = input.replyTo ?? null;
     return this.transaction(() => {
       const [low, high] = image ? this.directImagePair(code, peer) : this.messagePair(code, peer);
@@ -1173,7 +1186,7 @@ class FriendDirectory {
         const stored = this.db.prepare('SELECT input_hash, width, height, byte_size FROM friend_direct_images WHERE message_id=?').get(old.id);
         if (old.low !== low || old.high !== high || old.text !== text || old.reply_to !== replyTo ||
             stored?.input_hash !== image?.inputHash) throw conflict();
-        return { message: { ...this.message(old), ...(stored && { image: directImageDescriptor(stored) }) } };
+        return result(old, stored);
       }
       if (replyTo && !this.db.prepare('SELECT 1 FROM messages WHERE id=? AND low=? AND high=?').get(replyTo, low, high)) {
         throw forbidden();
@@ -1195,7 +1208,7 @@ class FriendDirectory {
       }
       this.mobilePush.enqueue(peer, { kind: 'friend', noticeId: code, eventId: message.id });
       this.bump(code, peer);
-      return { message: { ...this.message(message), ...(image && { image: directImageDescriptor(image) }) } };
+      return result(message, image);
     });
   }
 }
@@ -1332,6 +1345,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
     directory.directImagePair(session.code, peer);
     if (input.replyTo !== undefined && (typeof input.replyTo !== 'string' || !messagePattern.test(input.replyTo))) throw invalid();
     receiptKey(input.clientId);
+    wantsSendReceipt(input);
     const caption = input.caption === undefined ? '' : profileText(input.caption, 3990);
     const data = directImageBytes(input.base64);
     if (activeImageEncodes >= 2) throw failure(429, 'friends_busy', '操作频繁，请稍后再试');
@@ -1348,7 +1362,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
     if (response.destroyed) return;
     if (!accounts.session(identity)) throw mustLogin();
     const text = caption ? `[图片]\n${caption}` : '[图片]';
-    const result = directory.send(session.code, { code: peer, text, clientId: input.clientId, replyTo: input.replyTo },
+    const result = directory.send(session.code, { code: peer, text, clientId: input.clientId, replyTo: input.replyTo, receiptVersion: input.receiptVersion },
       { ...normalized, inputHash: digest(data), byte_size: normalized.data.byteLength });
     mobilePush.kick();
     return json(response, 200, result);
@@ -1708,6 +1722,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
         cardShareExpiration: true,
         cardShareRenewal: true,
         messageReplies: true,
+        messageReceiptVersion: 1,
         ...(matrix && { managedMatrix: true }),
         ...(accounts.required && { auth: accounts.state(currentSession) }),
         ...(currentSession && person && {
@@ -1988,7 +2003,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
         case 'group-claim':
         case 'group-finish':
           if (identity.browser) throw forbidden();
-          result = input.action === 'group-work' ? { ...directory.groups.work(code, device), avatarAppearances: true } :
+          result = input.action === 'group-work' ? { ...directory.groups.work(code, device), avatarAppearances: true, messageReceiptVersion: 1 } :
             input.action === 'group-claim' ? directory.groups.claim(code, device, input) : directory.groups.finish(code, device, input);
           break;
         case 'group-dining-search':

@@ -39,6 +39,7 @@ import type { ReceivedAgentPage } from "./received-agent-api";
 import type { OwnedThreadPage } from "./web-agent-api";
 import { FriendImageDraft, FriendMessageImage, prepareFriendImage } from "./FriendImage";
 import { FriendHistoryControl, useFriendHistory, type FriendHistoryPage } from "./FriendHistory";
+import { confirmedFriendMessage, friendMessageDisplay, friendTextPayload, type FriendMessageBody, type FriendSendReceipt } from "./friend-message-content";
 import { pendingChatRow, type ChatSend } from "./chat-outbox";
 import { useFriendSendQueue } from "./use-friend-send-queue";
 import { FriendPendingMessage } from "./FriendPendingMessage";
@@ -79,6 +80,7 @@ export type FriendsState = {
   profileNameEditing?: boolean;
   messageReactions?: boolean;
   messageReplies?: boolean;
+  messageReceiptVersion?: number;
   readPositions?: boolean;
   conversationReads?: ConversationRead[];
   conversationReadHeads?: ConversationReadHead[];
@@ -104,7 +106,7 @@ export type FriendsState = {
   contactLabelsSet?: string[];
 };
 type Invite = { id: string; url: string; expiresAt: string };
-type FriendMessage = { id: string; outgoingClientId?: string; from: string; text: string; createdAt: string; reactions?: FriendReaction[]; replyTo?: string; image?: FriendImageDescriptor };
+type FriendMessage = FriendMessageBody & { createdAt: string; reactions?: FriendReaction[]; replyTo?: string; image?: FriendImageDescriptor };
 type Candidate = { person: Person; socialProfile?: SocialProfile; relationship?: Relationship | null; self?: boolean; token?: string; managedMatrixId?: string; foundByEmail?: boolean };
 
 
@@ -226,10 +228,10 @@ type FriendChatMedia = {
 
 type WorkspaceFriendChat = { toolbar: ReactNode; onBack: () => void; covered: boolean };
 
-function FriendChat({ profile, friend, friendshipAt, workspace, social, revision, refreshCount, accountRefreshes, messageReactions, messageReplies, readPositions, onBack, handoff, media, contact, onConversationReady }: {
+function FriendChat({ profile, friend, friendshipAt, workspace, social, revision, refreshCount, accountRefreshes, messageReactions, messageReplies, messageReceiptVersion, readPositions, onBack, handoff, media, contact, onConversationReady }: {
   profile: Person; friend: Person; friendshipAt?: string; workspace?: WorkspaceFriendChat;
   social: boolean; revision?: number; refreshCount: number;
-  accountRefreshes?: boolean; messageReactions?: boolean; messageReplies?: boolean; readPositions?: boolean; onBack: () => void; handoff?: FriendChatDraft;
+  accountRefreshes?: boolean; messageReactions?: boolean; messageReplies?: boolean; messageReceiptVersion?: number; readPositions?: boolean; onBack: () => void; handoff?: FriendChatDraft;
   media?: FriendChatMedia;
   onConversationReady?: (key: string) => void;
   contact?: { hidden: boolean; open: () => void; buttonRef: RefObject<HTMLButtonElement | null> };
@@ -271,20 +273,21 @@ function FriendChat({ profile, friend, friendshipAt, workspace, social, revision
     generation.current++;
     clearAccess();
     setError(errorText(problem));
-  });
+  }, messageReceiptVersion === 1);
   const { messages, latest, clear } = history;
   const byMessageId = useMemo(() => new Map(messages.map(message => [message.id, message])), [messages]);
   const last = messages.at(-1);
   const head = queued[0];
-  const outgoing = queued.filter(send => pendingChatRow(messages, send));
+  const requiresReceipt = messageReceiptVersion === 1;
+  const outgoing = queued.filter(send => pendingChatRow(messages, send, profile.code, requiresReceipt));
   useEffect(() => {
-    if (busy || !head || pendingChatRow(messages, head) || (handoff && !handoff.canSend())) return;
+    if (busy || !head || pendingChatRow(messages, head, profile.code, requiresReceipt) || (handoff && !handoff.canSend())) return;
     if (removePending(head.clientId) && handoff && head.clientId === handoff.clientId && !handoffDelivered.current) {
       setDraft("");
       handoffDelivered.current = true;
       handoff.onDelivered?.();
     }
-  }, [busy, handoff, head, messages, removePending, setDraft]);
+  }, [busy, handoff, head, messages, profile.code, removePending, requiresReceipt, setDraft]);
   const visibleForReading = !contact?.hidden && !workspace?.covered;
   useFriendReadPosition(readPositions && visibleForReading ? profile.code : undefined, { code: friend.code }, last?.id, list, refreshCount);
 
@@ -355,26 +358,28 @@ function FriendChat({ profile, friend, friendshipAt, workspace, social, revision
     setError("");
     setImageError("");
     try {
-      const target = { code: friend.code, clientId, ...(replyTo && { replyTo }) };
-      let result;
+      const target = { code: friend.code, clientId, ...(replyTo && { replyTo }),
+        ...(messageReceiptVersion === 1 && { receiptVersion: 1 }) };
+      let result: { message: FriendMessage; receipt?: FriendSendReceipt };
       if (image) {
         const controller = new AbortController();
         upload.current = controller;
-        result = await api<{ message: FriendMessage }>("/friends/direct-image", {
+        result = await api<typeof result>("/friends/direct-image", {
           ...target, action: "send-direct-image", actorCode: profile.code, caption: text, base64: image,
         }, "POST", controller.signal);
         if (controller.signal.aborted || !media?.isCurrent()) return;
       } else {
-        result = await act<{ message: FriendMessage }>("send", {
-          ...target, text, ...(actorCode && { actorCode }),
+        result = await act<typeof result>("send", {
+          ...target, ...friendTextPayload(text, messageReceiptVersion), ...(actorCode && { actorCode }),
           ...((handoff || desktopBridge()) && { expectedProfileCode: profile.code }),
         });
       }
       if (pending.current[0]?.clientId !== submission.clientId) return;
+      const message = confirmedFriendMessage(result, clientId, profile.code, requiresReceipt);
       removePending(clientId);
       if (!active.current || (handoff && !handoff.canSend())) return;
       generation.current++;
-      history.append(result.message);
+      history.append(message);
       if (clientId === handoff?.clientId) {
         setDraft("");
         handoffDelivered.current = true;
@@ -416,7 +421,7 @@ function FriendChat({ profile, friend, friendshipAt, workspace, social, revision
     setImage(undefined);
   };
   useEffect(() => {
-    if (accessVerified && head && !head.attempted && !busy && pendingChatRow(messages, head)) void transmit(head);
+    if (accessVerified && head && !head.attempted && !busy && pendingChatRow(messages, head, profile.code, requiresReceipt)) void transmit(head);
   });
   const consumeAutomaticSend = handoff?.consumeAutomaticSend;
   useEffect(() => {
@@ -459,7 +464,7 @@ function FriendChat({ profile, friend, friendshipAt, workspace, social, revision
         <div className={`friends-message ${message.from === profile.code ? "mine" : ""}`} data-testid="friends-message" data-friend-message-id={message.id} tabIndex={-1}>
           {message.replyTo && <FriendReplyQuote target={byMessageId.get(message.replyTo)}
             onJump={id => jumpToFriendMessage(list.current, id)} />}
-          <span data-friend-message-body>{message.image ? message.text : <ChatWebLink text={message.text}><GroupInvitationMessage text={message.text} ownMessage={message.from === profile.code} /></ChatWebLink>}</span>
+          <span data-friend-message-body>{message.image ? friendMessageDisplay(message, Boolean(media)) : <ChatWebLink text={friendMessageDisplay(message)}><GroupInvitationMessage text={message.text} ownMessage={message.from === profile.code} /></ChatWebLink>}</span>
           {message.image && media && <FriendMessageImage key={media.relationshipVersion} image={message.image} messageId={message.id} actorCode={profile.code}
             code={friend.code} isCurrent={media.isCurrent} verifyAccess={media.verifyAccess} />}
           <time dateTime={message.createdAt}>{timestamp(message.createdAt)}</time>
@@ -587,7 +592,7 @@ export function FriendDraftHandoff({ scope, threadId, text, send, onClose, onDel
   if (invalid || !profile) return null;
   if (targetError) return <p role="alert" className="friends-muted">{targetError}</p>;
   if (recipient) return <FriendChat key={JSON.stringify([accountKey(state), recipient.code, send?.clientId])} profile={profile} friend={recipient} social={Boolean(state?.socialProfile)}
-    revision={state?.revision} refreshCount={0} onBack={onClose} messageReplies={state?.messageReplies} readPositions={state?.readPositions}
+    revision={state?.revision} refreshCount={0} onBack={onClose} messageReplies={state?.messageReplies} messageReceiptVersion={state?.messageReceiptVersion} readPositions={state?.readPositions}
     handoff={{ text, canSend: () => maySend(recipient.code), clientId: send?.clientId, consumeAutomaticSend: () => consumeInitialSend(recipient.code),
       onDelivered: () => onDelivered?.(recipient.name) }} />;
   if (confirmedCode) return <section className="friends-list" aria-label="原收件人">
@@ -1243,7 +1248,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
       friend={{ ...selectedFriend, name: contactName(selectedFriend) }} friendshipAt={imageRelationship?.updatedAt}
       workspace={workspaceChat} social={socialEnabled}
       revision={state.revision} refreshCount={refreshCount} accountRefreshes={watchInWorkspace}
-      messageReactions={state.messageReactions} messageReplies={state.messageReplies} readPositions={state.readPositions} onConversationReady={onConversationReady}
+      messageReactions={state.messageReactions} messageReplies={state.messageReplies} messageReceiptVersion={state.messageReceiptVersion} readPositions={state.readPositions} onConversationReady={onConversationReady}
       contact={{ hidden: profileOverChat, buttonRef: chatContactButton, open: () => {
         setViewedProfile(selectedFriend);
         setProfileFromChat(true);
@@ -1319,7 +1324,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
       <FriendRoom key={JSON.stringify([accountKey(state), room.groupId, room.agentId])} groupId={room.groupId} requestedAgent={room.agentId}
         revision={state.revision} refreshCount={refreshCount} profile={state.profile} browser={browser} sourceAgents={sourceAgents}
         listed={state.rooms?.some(candidate => candidate.id === room.groupId && candidate.membership === "joined")}
-        messageReactions={state.messageReactions} messageReplies={state.messageReplies} readPositions={state.readPositions} requestActors={state.requestActors}
+        messageReactions={state.messageReactions} messageReplies={state.messageReplies} messageReceiptVersion={state.messageReceiptVersion} readPositions={state.readPositions} requestActors={state.requestActors}
         origin={state.origin || (browser ? location.origin : undefined)} shareAgentId={shareAgentId}
         onConversationReady={onConversationReady}
         onSwitchAccount={state.auth?.signedIn && room.agentId ? () => void signOut() : undefined}

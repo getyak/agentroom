@@ -197,14 +197,20 @@ test('friends join a shared room and only the authorizing desktop can complete e
   assert.ok(claimed.value.context.messages.some(message => message.text === payload.text));
   assert.ok(!claimed.value.context.messages.some(message => message.text === '가입 전'));
   assert.equal((await bob.call('group-claim', { jobId, claim: randomBytes(32).toString('base64url') })).status, 409);
-  const completion = { jobId, claim, text: 'MacBook Codex 收到', failed: false };
+  const completion = { jobId, claim, text: 'https://example.test/agent-result', failed: false, receiptVersion: 1 };
   const received = await bob.call('group-finish', completion);
   assert.equal(received.status, 200);
   assert.deepEqual(await bob.call('group-finish', completion), received);
+  assert.deepEqual(received.value.receipt, {
+    version: 1, state: 'committed', clientId: jobId, messageId: received.value.replyId,
+  });
+  assert.equal((await bob.call('group-finish', { ...completion, text: 'Different response' })).status, 409);
   const messages = (await alice.call('group-view', { groupId })).value.messages;
   assert.equal(messages.at(-1).agentId, agentB);
   assert.equal(messages.at(-1).from, bob.code);
   assert.equal(messages.at(-1).text, completion.text);
+  assert.deepEqual(messages.at(-1).content, { version: 1, parts: [{ type: 'link', url: completion.text }] });
+  assert.equal(messages.at(-1).receipt, undefined);
   assert.equal(messages.find(message => message.id === sent.value.message.id).jobState, 'finished');
 
   const sentBack = await bob.call('group-send', { groupId, targetAgentId: agentA, text: '回复 MacBook', clientId: randomUUID() });
