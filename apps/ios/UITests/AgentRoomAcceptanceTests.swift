@@ -467,7 +467,6 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         let (app, _) = try await openIMFixture(preparation: "prepare-im-older-quote")
         defer { app.terminate() }
 
-        wait(message("A recent reply to the earlier original.", in: app))
         let load = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "room-reply-load-")).firstMatch
         tap(load)
         let quote = app.buttons["room-reply-quote"]

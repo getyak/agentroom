@@ -37,7 +37,7 @@ struct RoomChatView: View {
     @State private var timelineReadGeneration = 0
     @State private var topVisibleMessageID: String?
     @State private var olderHistoryRequest: OlderHistoryRequest?
-    @State private var olderHistoryError: RoomFriendsHistoryContext?
+    @State private var olderHistoryError: OlderHistoryRequest?
     @State private var attemptedLoad = false
     @State private var groupTarget: String?
     @State private var showsGroupRoster = false
@@ -756,7 +756,7 @@ struct RoomChatView: View {
             .buttonStyle(.bordered)
             .disabled(loading)
             .accessibilityIdentifier("room-chat-load-older")
-            if olderHistoryError == context {
+            if olderHistoryError?.context == context, olderHistoryError?.replyID == nil {
                 Text("Couldn’t load older messages. Try again.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -781,7 +781,7 @@ struct RoomChatView: View {
             }
         } catch {
             if !Task.isCancelled, !(error is CancellationError), historyContext == request.context {
-                olderHistoryError = request.context
+                olderHistoryError = request
             }
         }
     }
@@ -888,6 +888,7 @@ struct RoomChatView: View {
                     openMedia(file, for: message)
                 } : nil, quoteHistory: quoteHistory.map { context in
                     .init(isLoading: activeHistoryRequest?.replyID == message.id, isBusy: activeHistoryRequest != nil,
+                          canRetry: olderHistoryError?.context == context && olderHistoryError?.replyID == message.id,
                           load: { requestOlderHistory(context, replyID: message.id) })
                 })
                 .accessibilityIdentifier("room-message-\(message.id)")
@@ -1652,6 +1653,7 @@ private struct RoomMessageBubble: View {
     struct QuoteHistory {
         let isLoading: Bool
         let isBusy: Bool
+        let canRetry: Bool
         let load: () -> Void
     }
 
@@ -1773,6 +1775,8 @@ private struct RoomMessageBubble: View {
                     Group {
                         if quoteHistory.isLoading {
                             ProgressView().accessibilityLabel("Loading earlier messages")
+                        } else if quoteHistory.canRetry {
+                            Label("Retry loading quoted message", systemImage: "arrow.clockwise")
                         } else {
                             Label("Find quoted message", systemImage: "arrow.up")
                         }
@@ -1782,6 +1786,7 @@ private struct RoomMessageBubble: View {
                 .buttonStyle(.plain)
                 .font(.caption)
                 .disabled(quoteHistory.isBusy)
+                .accessibilityHint(quoteHistory.canRetry ? Text("Couldn’t load older messages. Try again.") : Text(""))
                 .accessibilityIdentifier("room-reply-load-\(message.id)")
             } else if message.replyTo != nil {
                 Text("Replied to an earlier message")

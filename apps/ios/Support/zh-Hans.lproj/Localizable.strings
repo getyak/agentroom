@@ -117,6 +117,7 @@
 "Replied to an earlier message" = "回复了较早的消息";
 "Quoted message" = "引用消息";
 "Find quoted message" = "查找引用的消息";
+"Retry loading quoted message" = "重新查找引用的消息";
 "Quoted message unavailable" = "引用消息不可用";
 "Remove quote" = "取消引用";
 "Go to the quoted message" = "跳转到引用的消息";
