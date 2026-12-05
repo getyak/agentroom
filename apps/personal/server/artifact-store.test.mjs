@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, mkdirSync, renameSync, writeFileSync, readFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PersonalStore, APIError, digest } from './store.mjs';
-import { ArtifactStore } from './artifact-store.mjs';
+import { ArtifactStore, syncParentDirectory } from './artifact-store.mjs';
 
 const actor = { contactId: 'codex', runId: 'run-codex', approved: true };
 const code = wanted => error => error.code === wanted;
@@ -347,4 +347,15 @@ test('binary Finder files block normal replacement but survive explicit preserve
   assert.equal(saved.artifact.materializationState, 'blocked_by_local_changes');
   const adopted = f.artifacts.resolveLocal(base.artifact.id, 'preserve-and-update', actor);
   assert.equal(adopted.materializationState, 'clean'); assert.deepEqual(readFileSync(join(adopted.backupPath, '.DS_Store')), bytes);
+});
+
+test('the parent directory fsync is skipped on Windows and kept on POSIX', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'artifact-store-sync-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const synced = [];
+  const fsync = handle => { synced.push(handle); };
+  syncParentDirectory(directory, 'win32', fsync);
+  assert.equal(synced.length, 0);
+  syncParentDirectory(directory, 'linux', fsync);
+  assert.equal(synced.length, 1);
 });

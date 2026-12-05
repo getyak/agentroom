@@ -40,13 +40,19 @@ function safePath(root, relative, createParents = false) {
   }
   return path;
 }
+// Directory fsync is a POSIX durability step. Windows opens a directory but rejects fsync on it
+// (EPERM), which would fail every artifact write.
+export const syncParentDirectory = (directory, platform = process.platform, fsync = fsyncSync) => {
+  if (platform === 'win32') return;
+  const handle = openSync(directory, constants.O_RDONLY);
+  try { fsync(handle); } finally { closeSync(handle); }
+};
 function atomic(path, bytes) {
   const temporary = `${path}.tmp_${randomUUID()}`;
   const fd = openSync(temporary, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | constants.O_NOFOLLOW, 0o600);
   try { writeFileSync(fd, bytes); fsyncSync(fd); } finally { closeSync(fd); }
   renameSync(temporary, path);
-  const parent = openSync(dirname(path), constants.O_RDONLY);
-  try { fsyncSync(parent); } finally { closeSync(parent); }
+  syncParentDirectory(dirname(path));
 }
 function scan(root, { strict = true } = {}) {
   directory(root);
