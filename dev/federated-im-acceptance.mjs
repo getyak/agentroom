@@ -245,6 +245,7 @@ async function verifyFriendshipParity(a, b) {
     await card.getByTestId('matrix-contact-agents-shared').waitFor();
     await card.getByTestId('matrix-contact-account-toggle').click();
     assert.equal(await card.getByTestId('matrix-contact-mxid').innerText(), b.mxid);
+    assert.equal(await card.getByTestId('matrix-contact-server').innerText(), b.mxid.slice(b.mxid.indexOf(':') + 1));
     await card.getByTestId('matrix-contact-alias').click();
     await card.getByTestId('matrix-contact-alias-input').fill(alias);
     await card.getByTestId('matrix-contact-alias-save').click();
@@ -359,7 +360,8 @@ async function assertContactCard(page, nickname) {
   const card = page.getByTestId('matrix-contact-card').filter({ hasText: new RegExp(nickname, 'i') });
   await card.getByTestId('matrix-contact-send').waitFor();
   assert.match(await card.innerText(), new RegExp(nickname, 'i'));
-  assert.equal((await card.getByTestId('im-avatar').getAttribute('aria-label'))?.toLowerCase(), nickname);
+  const avatarLabel = (await card.getByTestId('im-avatar').getAttribute('aria-label'))?.toLowerCase();
+  assert([nickname, `${nickname}：在线`, `${nickname}：离线`].includes(avatarLabel), 'The avatar must announce the contact name');
 }
 
 async function verifyContactServer(page, mxid, name, screenshot, copy = false) {
