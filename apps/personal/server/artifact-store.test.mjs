@@ -349,9 +349,13 @@ test('binary Finder files block normal replacement but survive explicit preserve
   assert.equal(adopted.materializationState, 'clean'); assert.deepEqual(readFileSync(join(adopted.backupPath, '.DS_Store')), bytes);
 });
 
-test('the parent directory fsync is skipped on Windows, where it fails with EPERM', t => {
+test('the parent directory fsync is skipped on Windows and kept on POSIX', t => {
   const directory = mkdtempSync(join(tmpdir(), 'artifact-store-sync-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
-  assert.doesNotThrow(() => syncParentDirectory(directory, 'win32'));
-  if (process.platform !== 'win32') assert.doesNotThrow(() => syncParentDirectory(directory));
+  const synced = [];
+  const fsync = handle => { synced.push(handle); };
+  syncParentDirectory(directory, 'win32', fsync);
+  assert.equal(synced.length, 0);
+  syncParentDirectory(directory, 'linux', fsync);
+  assert.equal(synced.length, 1);
 });
