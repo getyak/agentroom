@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
-import { ArrowDown, ArrowLeft, ChevronRight, Copy, Ellipsis, Hash, LockKeyhole, MessageCircle, Pencil, Reply, Server, Sparkles, Users } from "lucide-react";
+import * as Popover from "@radix-ui/react-popover";
+import { ArrowDown, ArrowLeft, ChevronRight, Copy, Ellipsis, LockKeyhole, MessageCircle, Pencil, Reply, Sparkles, Users } from "lucide-react";
 import { isMatrixInvitation, isMatrixOutgoingRequest, matrixAgentCardBody, matrixContactCardBody, matrixReactionEmoji, type MatrixCommand, type MatrixMessage, type MatrixReactionEmoji, type MatrixRoomSummary, type MatrixSnapshot } from "./matrix-contract";
 import type { PersonalDesktopBridge } from "./desktop-contract";
 import { MatrixAgents, MatrixFriendAgentProfile, MatrixGroupAgentPanel, type MatrixAgentTarget } from "./MatrixAgents";
@@ -227,6 +228,7 @@ export function MatrixContactCard({ room, account, act, bridge, onChat, onAgents
   const contact = matrixPeer(room);
   const displayName = room.alias ? matrixRoomName(room, false) : undefined;
   const server = room.peerMxid?.slice(room.peerMxid.indexOf(":") + 1);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [copyStatus, setCopyStatus] = useState("");
   async function copyAccount() {
     if (!room.peerMxid) return;
@@ -237,37 +239,44 @@ export function MatrixContactCard({ room, account, act, bridge, onChat, onAgents
     } catch { setCopyStatus("暂时无法复制，请选中账号文本复制"); }
   }
   return <article className="matrix-contact-card profile-card-surface" data-testid="matrix-contact-card">
-    <header className="matrix-profile-hero profile-card-header">
+    <header className="matrix-profile-hero matrix-person-profile profile-card-header">
       <ContactSummary contact={contact}>
-        {displayName && displayName !== contact.name && <p dir="auto">原名 {displayName}</p>}
         <MatrixPresenceText room={room} />
-        {server && <p className="matrix-contact-server">
-          <Server size={13} aria-hidden="true" /><span>服务器</span><bdi dir="ltr" data-testid="matrix-contact-server">{server}</bdi>
-        </p>}
-        <ContactLabels target={matrixLabelTarget(account, room.peerMxid)} />
       </ContactSummary>
-      <button className="im-primary" type="button" data-testid="matrix-contact-send" onClick={onChat}><MessageCircle size={16} aria-hidden="true" />发送消息</button>
+      <div className="matrix-person-actions">
+        <button className="im-primary" type="button" data-testid="matrix-contact-send" onClick={onChat}><MessageCircle size={16} aria-hidden="true" />发消息</button>
+        <Popover.Root open={moreOpen} onOpenChange={setMoreOpen}>
+          <Popover.Trigger className="im-icon" aria-label="更多资料" title="更多资料" data-testid="matrix-contact-account-toggle">
+            <Ellipsis size={18} aria-hidden="true" />
+          </Popover.Trigger>
+          <Popover.Content className="matrix-contact-settings" align="end" sideOffset={6} collisionPadding={12} aria-label="更多资料"
+            data-testid="matrix-contact-account" onEscapeKeyDown={event => { event.preventDefault(); setMoreOpen(false); }}
+            onCloseAutoFocus={() => setCopyStatus("")}>
+            <dl className="matrix-contact-facts">
+              {displayName && displayName !== contact.name && <><dt>原名</dt><dd dir="auto">{displayName}</dd></>}
+              {room.peerMxid && <><dt>Matrix ID</dt><dd className="matrix-account-copy">
+                <bdi dir="ltr" data-testid="matrix-contact-mxid">{room.peerMxid}</bdi>
+                <button type="button" className="im-icon" data-testid="matrix-contact-copy" aria-label="复制完整 Matrix 账号" title="复制完整 Matrix 账号"
+                  onClick={() => void copyAccount()}><Copy size={14} aria-hidden="true" /></button>
+              </dd></>}
+              {server && <><dt>服务器</dt><dd><bdi dir="ltr" data-testid="matrix-contact-server">{server}</bdi></dd></>}
+            </dl>
+            {copyStatus && <p className="matrix-copy-status" role="status" data-testid="matrix-contact-copy-status">{copyStatus}</p>}
+            <MatrixNameEditor key={JSON.stringify([account, room.peerMxid])} name={room.alias ?? ""}
+              label={room.alias ? "修改备注" : "设置备注"} fieldLabel="备注名" hint="仅此设备可见。清空后恢复对方的显示名。" optional
+              icon={<Pencil size={15} aria-hidden="true" />} testId="matrix-contact-alias"
+              save={name => act({ action: "contact-alias-set", roomId: room.id, name, expectedAccount: account })} />
+            <ContactLabels target={matrixLabelTarget(account, room.peerMxid)} />
+            <button className="matrix-contact-agent-link" type="button" data-testid="matrix-contact-agent-directory"
+              onClick={() => { setMoreOpen(false); onAgents(); }}>
+              <Sparkles size={15} aria-hidden="true" />共享与加密设置<ChevronRight size={15} aria-hidden="true" />
+            </button>
+          </Popover.Content>
+        </Popover.Root>
+      </div>
     </header>
     <MatrixAgents roomId={room.id} act={act} bridge={bridge} onImported={onImported} directoryOnly legacyPreviewNames={room.agentPreview}
       onOpenAgent={card => onOpenAgent({ roomId: room.id, publicationId: card.publicationId, targetKey: card.targetKey, name: card.name, avatar: card.avatar })} />
-    <div className="friends-panel matrix-contact-settings">
-      <button className="matrix-contact-agent-link" type="button" data-testid="matrix-contact-agent-directory" onClick={onAgents}>
-        <Sparkles size={15} aria-hidden="true" />Agent 共享与加密设置<ChevronRight size={15} aria-hidden="true" />
-      </button>
-      <MatrixNameEditor key={JSON.stringify([account, room.peerMxid])} name={room.alias ?? ""}
-        label={room.alias ? "修改备注" : "设置备注"} fieldLabel="备注名" hint="仅此设备可见。清空后恢复对方的显示名。" optional
-        icon={<Pencil size={15} aria-hidden="true" />} testId="matrix-contact-alias"
-        save={name => act({ action: "contact-alias-set", roomId: room.id, name, expectedAccount: account })} />
-      {room.peerMxid && <details className="matrix-contact-account" data-testid="matrix-contact-account">
-        <summary data-testid="matrix-contact-account-toggle"><Hash size={15} aria-hidden="true" />Matrix 账号<ChevronRight size={15} aria-hidden="true" /></summary>
-        <div className="matrix-account-copy">
-          <p dir="ltr" data-testid="matrix-contact-mxid">{room.peerMxid}</p>
-          <button type="button" className="im-icon" data-testid="matrix-contact-copy" aria-label="复制完整 Matrix 账号" title="复制完整 Matrix 账号"
-            onClick={() => void copyAccount()}><Copy size={14} aria-hidden="true" /></button>
-        </div>
-        {copyStatus && <p role="status" data-testid="matrix-contact-copy-status">{copyStatus}</p>}
-      </details>}
-    </div>
   </article>;
 }
 

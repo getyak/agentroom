@@ -1601,6 +1601,27 @@ final class RoomStore {
                                   origin: current.origin)
     }
 
+    func loadContactProfileContent(for route: RoomContactRoute,
+                                   relationship: RoomContactProfile.Relationship) async -> RoomContactProfileContent? {
+        struct Reply: Decodable, Sendable { let socialProfile: RoomContactProfileContent }
+        guard !Task.isCancelled, let current = account, contactState?.auth?.signedIn == true,
+              contactState?.profile?.code == current.profile.code,
+              contactProfile(for: route)?.relationship == relationship else { return nil }
+        let service = FriendsTransport(http: http, origin: current.origin)
+        let result = try? await service.action(Reply.self, "profile-view", token: current.token,
+            fields: ["code": route.code, "actorCode": current.profile.code], maximumResponseBytes: 64 * 1024)
+        guard !Task.isCancelled, account?.token == current.token, result?.socialProfile.person.code == route.code,
+              contactProfile(for: route)?.relationship == relationship else { return nil }
+        return result?.socialProfile
+    }
+
+    func contactFeaturedAgentURL(_ agent: RoomContactProfileContent.Agent, for route: RoomContactRoute) -> URL? {
+        guard let current = account, contactProfile(for: route) != nil,
+              let url = agent.cardURL(origin: current.origin),
+              Self.serviceLink(url, origin: current.origin, field: "card") != nil else { return nil }
+        return url
+    }
+
     func openContactMessage(_ route: RoomContactRoute) async -> RoomChat? {
         guard contactProfile(for: route)?.relationship.canMessage == true,
               let friend = friends.first(where: { $0.id == route.code }) else { return nil }
@@ -3777,13 +3798,15 @@ final class RoomStore {
     func clearIncomingContact() { incomingContact = nil }
     func clearIncomingSharedCard() { incomingSharedCard = nil }
 
-    func previewSharedCard(_ address: String) async -> RoomSharedPreview? {
+    func previewSharedCard(_ address: String, reportError: ((String) -> Void)? = nil) async -> RoomSharedPreview? {
         guard let current = account, let url = URL(string: address.trimmingCharacters(in: .whitespacesAndNewlines)),
               let token = Self.serviceLink(url, origin: current.origin, field: "card") else {
-            errorMessage = "Use an Agent link from your Pile In service."
+            let message = String(localized: "Use an Agent link from your Pile In service.")
+            if let reportError { reportError(message) }
+            else { errorMessage = message }
             return nil
         }
-        return await perform(default: nil) {
+        return await perform(default: nil, reportError: reportError) {
             let service = FriendsTransport(http: self.http, origin: current.origin)
             let result: SharedPreviewReply
             do {
@@ -3793,7 +3816,7 @@ final class RoomStore {
                 result = try await service.action(SharedPreviewReply.self, "card-preview",
                     token: current.token, fields: ["token": token])
             }
-            guard self.account?.token == current.token else { return nil }
+            guard !Task.isCancelled, self.account?.token == current.token else { return nil }
             return RoomSharedPreview(url: url, name: result.card.name, description: result.card.description,
                 ownerName: result.card.ownerName, profile: result.card.profile, canOpenNatively: result.eligible && result.card.audience != "public",
                 isPublic: result.card.audience == "public", declined: result.declined == true,

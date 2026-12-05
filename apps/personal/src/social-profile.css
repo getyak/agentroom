@@ -79,6 +79,31 @@
 .social-agent-sample blockquote { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .9rem; }
 .social-agent .friends-button { justify-self: start; text-decoration: none; }
 .social-agent-featured .friends-button { border-color: color-mix(in srgb, var(--profile-accent) 33%, var(--profile-line)); }
+.social-profile-peer { gap: 13px; }
+.social-profile-peer .social-profile-header { display: flex; flex-wrap: wrap; gap: 9px 12px; align-items: center; }
+.social-profile-peer .social-person-avatar, .social-profile-peer .social-person-avatar > .im-avatar { width: 52px; height: 52px; border-radius: 16px; }
+.social-profile-peer .social-person-copy { flex: 1 1 10rem; }
+.friends-panel .social-profile-peer .social-person-copy h2 { font-size: 1.35rem; }
+.social-profile-peer .social-profile-actions { margin-inline-start: auto; }
+.social-profile-peer .social-follow:not(.primary) { border-color: transparent; color: var(--profile-muted); }
+.social-profile-peer .social-showcase { gap: 0; }
+.social-profile-peer .social-agent {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 9px 0;
+  border: 0;
+  border-block-start: 1px solid var(--friends-border);
+  border-radius: 0;
+}
+.social-profile-peer .social-agent-body { gap: 9px; }
+.social-profile-peer .social-agent h3 { overflow-wrap: anywhere; }
+.social-profile-peer .social-agent-avatar { width: 34px; height: 34px; border-radius: 11px; }
+.social-profile-peer .social-agent-body p { color: var(--profile-muted); font-size: .85rem; }
+.social-agent-sample-disclosure { grid-column: 1 / -1; margin-inline-start: 43px; color: var(--profile-muted); font-size: .82rem; }
+.social-agent-sample-disclosure > summary { width: fit-content; cursor: pointer; }
+.social-agent-sample-disclosure > blockquote { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.social-profile-peer .social-agent > .friends-button { grid-column: 2; grid-row: 1; min-height: 32px; padding: 3px 8px; white-space: nowrap; font-size: .82rem; }
 .social-profile :focus-visible, .social-editor :focus-visible { outline: 2px solid var(--im-blue, #28634f); outline-offset: 3px; }
 .social-profile-back { justify-self: start; }
 .social-result-row { flex-wrap: wrap; }

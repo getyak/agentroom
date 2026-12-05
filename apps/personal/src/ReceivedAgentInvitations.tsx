@@ -235,7 +235,7 @@ function AccountInvitations({ actorCode, revision, owner, onOpen, scope, reloadV
       (!activeLabel || preference?.labels.some(name => contactLabelNameKey(name) === activeLabel)));
   });
 
-  const renderInvitation = ({ invitation, heading, channel, date }: ReturnType<typeof presentGrant>, ownerContextId: string, number?: number) => {
+  const renderInvitation = ({ invitation, heading, channel, date }: ReturnType<typeof presentGrant>, ownerContextId: string | undefined, number?: number) => {
     const { id, agent, url } = invitation;
     const contextId = `${grantContextPrefix}-${id}`;
     const headingAgent = heading?.agent;
@@ -246,7 +246,7 @@ function AccountInvitations({ actorCode, revision, owner, onOpen, scope, reloadV
     const { status, action, expiresAt, shareExpired, waitsForFirstApproval } = receivedAgentAccess(invitation, accessTime);
     const sameOriginLink = action && url && !onOpen && readFriendShareUrl(url, location.origin)?.kind === "card"
       ? receivedAgentResumeHref(invitation.conversationId, action, url, receivedAgentResume) : undefined;
-    const actionLabel = action === "chat" ? "打开对话" : "查看访问权限";
+    const actionLabel = action === "chat" ? (owner && !waitsForFirstApproval ? "继续对话" : "打开对话") : "查看访问权限";
     const actionTestId = action === "chat" ? "received-agent-open" : "received-agent-access";
     return <div className="friends-row received-agent-row" key={id}
       data-testid="received-agent-row" data-invitation-id={id} data-status={status}
@@ -282,14 +282,14 @@ function AccountInvitations({ actorCode, revision, owner, onOpen, scope, reloadV
   if (!available) return scope === "pending" ? <section className="friends-list" aria-label="Agent 邀请">
     <h2>Agent 邀请</h2><a className="web-button" href="/app?view=contacts">在联系人中查看</a>
   </section> : null;
-  if (owner && page && !invitations.length && !page.nextCursor && !error) return null;
+  if (owner && !invitations.length && !page?.nextCursor && !error) return null;
   const Heading = scope === "pending" ? "h2" : "h3";
   return <section className="friends-list received-agent-invitations" aria-label="Agent 邀请" data-testid={scope === "pending" ? "web-agent-requests" : "received-agent-invitations"}>
-    <Heading ref={heading} tabIndex={scope === "pending" ? -1 : undefined}>{owner ? "分享给我的 Agent" : "Agent 邀请"}</Heading>
+    {!owner && <Heading ref={heading} tabIndex={scope === "pending" ? -1 : undefined}>Agent 邀请</Heading>}
     {notice && <p className="friends-notice" role="status">{notice}</p>}
     {error && <div className="friends-actions"><p className="friends-error" role="alert">{error}</p>
       <button type="button" className="friends-text" onClick={refresh}>重试</button></div>}
-    {!page && !error && <p className="friends-muted" role="status">正在读取邀请…</p>}
+    {!owner && !page && !error && <p className="friends-muted" role="status">正在读取邀请…</p>}
     {page && !invitations.length && !page.nextCursor && <p className="friends-muted">{scope === "pending" ? "没有待处理的 Agent 邀请。" : "还没有收到 Agent 邀请。"}</p>}
     {!scope && !owner && (labels.size > 0 || groups.some(group => preferences.get(group.person.code)?.hidden)) && <div className="friends-actions">
       {labels.size > 0 && <label>标签 <select value={activeLabel} onChange={event => setLabel(event.target.value)}
@@ -300,7 +300,7 @@ function AccountInvitations({ actorCode, revision, owner, onOpen, scope, reloadV
         data-testid="received-agent-show-hidden">{showHidden ? "收起隐藏联系人" : "显示隐藏联系人"}</button>}
     </div>}
     {filtered.map(group => {
-      const ownerContextId = `${grantContextPrefix}-owner-${group.person.code}`;
+      const ownerContextId = owner ? undefined : `${grantContextPrefix}-owner-${group.person.code}`;
       const shown = scope === "pending" ? group.invitations.map(invitation => [invitation] as const) : groupReceivedAgents(group.invitations);
       const cards = shown.map(grants => {
         const { agent, id } = grants[0];
@@ -318,9 +318,9 @@ function AccountInvitations({ actorCode, revision, owner, onOpen, scope, reloadV
             aria-expanded={editingOwner === group.person.code} data-testid="received-agent-owner-preferences"
             onClick={() => setEditingOwner(value => value === group.person.code ? undefined : group.person.code)}>联系人设置</button>}
         </div>}
-        <p id={ownerContextId} className="received-agent-owner-code" data-testid="received-agent-owner-code">
+        {!owner && <p id={ownerContextId} className="received-agent-owner-code" data-testid="received-agent-owner-code">
           所有者 {group.person.name} · <bdi>{group.person.code}</bdi>
-        </p>
+        </p>}
         {editingOwner === group.person.code && <SyncedFriendContactPreferences actorCode={actorCode} code={group.person.code} />}
         {scope === "pending" ? cards.flatMap(card => card.grants.map(render))
           : cards.map(({ agent, id, heading, grants }) => <article className="received-agent-card" key={agent.id || id} aria-label={agent.name}

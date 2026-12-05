@@ -47,6 +47,25 @@ struct RoomContactProfileModelsTest {
         precondition(RoomContactShareLink.code(in: URL(string: link.absoluteString + "&invite=x")!, origin: linkOrigin) == nil)
         precondition(RoomContactShareLink.make(code: "AR-1234", origin: linkOrigin) == nil)
 
+        let token = String(repeating: "A", count: 43)
+        let content = try! JSONDecoder().decode(RoomContactProfileContent.self, from: Data("""
+        {"person":{"name":"Published name","code":"\(friendCode)"},"bio":"Reads with friends",
+         "agents":[
+            {"name":"Reader","description":"Finds book passages","sample":"Two good passages","cardToken":"\(token)",
+             "portrait":{"harness":"codex","icon":"auto"}},
+            {"name":"Notes","description":"","sample":""},
+            {"name":"Bad link","description":"","sample":"","cardToken":"\(token)&handoff=other"}
+         ],
+         "friendAgents":["An unfeatured Agent"],"counts":{"following":12,"followers":4}}
+        """.utf8))
+        precondition(content.person.code == friendCode && content.bio == "Reads with friends")
+        precondition(content.agents.map(\.name) == ["Reader", "Notes", "Bad link"])
+        precondition(content.agents[0].description == "Finds book passages" && content.agents[0].portrait?.harness == "codex")
+        precondition(content.agents[0].cardURL(origin: linkOrigin)?.absoluteString == "https://friends.example.test/friends#card=\(token)")
+        precondition(content.agents[0].cardURL(origin: service) == nil)
+        precondition(content.agents[1].cardURL(origin: linkOrigin) == nil)
+        precondition(content.agents[2].cardURL(origin: linkOrigin) == nil)
+
         let session = UUID()
         let route = RoomContactRoute(code: code, sessionID: session)
         precondition(route == RoomContactRoute(code: code, sessionID: session))
@@ -70,7 +89,7 @@ struct RoomContactProfileModelsTest {
         precondition(updated.conversationId == second.conversationId)
         precondition(RoomReceivedAgentInvitation.matchingLabelNumbers(in: [updated, older, email, first]) == numbers)
         precondition(RoomReceivedAgentInvitation.matchingLabelNumbers(in: [first, email, older]).isEmpty)
-        print("Contact authority, exact session routes, and stable labels for identical shares passed.")
+        print("Contact authority, published profile data, exact session routes, and stable share labels passed.")
     }
 
     private static func invitation(
@@ -81,7 +100,7 @@ struct RoomContactProfileModelsTest {
         createdAt: TimeInterval = 1_200
     ) -> RoomReceivedAgentInvitation {
         RoomReceivedAgentInvitation(
-            id: id, owner: owner, agent: .init(id: "agent", name: "Research Agent", profile: nil, description: "Runs reports"),
+            id: id, owner: owner, agent: .init(id: "agent", name: "Research Agent", profile: nil, description: "Runs reports", onboarding: nil),
             audience: audience, createdAt: Date(timeIntervalSince1970: createdAt), status: status,
             conversationId: "conversation-\(id)", conversationUpdatedAt: nil, shareExpiresAt: nil,
             shareExpired: nil, expiresAt: nil, requiresApproval: nil, url: nil

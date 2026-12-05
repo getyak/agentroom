@@ -204,6 +204,31 @@ struct RoomContactProfile {
     }
 }
 
+struct RoomContactProfileContent: Decodable, Sendable {
+    struct Agent: Decodable, Sendable {
+        let name: String
+        let description: String
+        let sample: String
+        let cardToken: String?
+        let portrait: RoomAgentCardProfile?
+
+        func cardURL(origin: URL) -> URL? {
+            guard let cardToken, cardToken.wholeMatch(of: /[A-Za-z0-9_-]{43}/) != nil,
+                  var parts = URLComponents(url: origin, resolvingAgainstBaseURL: false),
+                  let scheme = parts.scheme, ["https", "http"].contains(scheme),
+                  parts.host != nil, parts.user == nil, parts.password == nil, parts.query == nil,
+                  parts.fragment == nil, ["", "/"].contains(parts.path) else { return nil }
+            parts.path = "/friends"
+            parts.fragment = "card=" + cardToken
+            return parts.url
+        }
+    }
+
+    let person: RoomAccount
+    let bio: String
+    let agents: [Agent]
+}
+
 struct RoomContactPreference: Codable, Sendable {
     let code: String
     var version = 0

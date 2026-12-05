@@ -1,4 +1,4 @@
-import { MessageCircle, ShieldCheck } from "lucide-react";
+import { ChevronRight, MessageCircle, ShieldCheck } from "lucide-react";
 import type { ReactNode } from "react";
 import { Avatar } from "./ContactAvatar";
 import type { FederatedAgentCandidate, FederatedAgentCard, FederatedAgentSelection, FederatedFriendAgentProfile, FederatedOutgoingCall, FederatedRemoteAgentCard } from "./federated-agent-contract";
@@ -37,9 +37,9 @@ type DirectoryEntry = Pick<FederatedFriendAgentProfile, "name" | "avatar"> & {
   key: string; id: string; status?: FederatedFriendAgentProfile["status"]; card?: FederatedRemoteAgentCard;
 };
 
-export function FederatedAgentCards({ cards = [], profiles, names = [], profilesSynced = profiles !== undefined, outgoing = [], waiting = "暂未收到完整的 Agent 列表。", onCall, onIdentity }: {
+export function FederatedAgentCards({ cards = [], profiles, names = [], profilesSynced = profiles !== undefined, outgoing = [], waiting = "暂未收到完整的 Agent 列表。", compact = false, onCall, onIdentity }: {
   cards?: readonly FederatedRemoteAgentCard[]; profiles?: readonly FederatedFriendAgentProfile[]; names?: readonly string[]; profilesSynced?: boolean;
-  outgoing?: readonly FederatedOutgoingCall[]; waiting?: string;
+  outgoing?: readonly FederatedOutgoingCall[]; waiting?: string; compact?: boolean;
   onCall?(card: FederatedRemoteAgentCard): void; onIdentity?(card: FederatedRemoteAgentCard): void;
 }) {
   const cardByTarget = new Map(cards.map(card => [card.targetKey, card]));
@@ -56,33 +56,43 @@ export function FederatedAgentCards({ cards = [], profiles, names = [], profiles
     ...unmatchedCards.map(card => ({ key: `card:${card.targetKey}`, id: card.agentId, name: card.name, avatar: card.avatar, card })),
     ...namesOnly.map((name): DirectoryEntry => ({ key: `name:${name}`, id: name, name, avatar: null })),
   ];
-  return <section className="contact-agent-directory" aria-label="好友的 Agent" data-testid="federated-agent-cards">
-    <h3>好友的 Agent</h3>
-    {onCall && cards.some(card => card.availability === "ready") && <p className="contact-agent-hint">首次对话需要好友审批。</p>}
-    {entries.length > 0 && <ul className="contact-agent-list" role="list" data-testid="matrix-friend-agent-profile">
-      {entries.map(({ key, id, name, avatar, status, card }) => {
+  if (compact && profilesSynced && !entries.length) return null;
+  const list = (items: DirectoryEntry[], testId?: string) =>
+    <ul className="contact-agent-list" role="list" data-testid={testId}>
+      {items.map(({ key, id, name, avatar, status, card }) => {
         const previous = card && outgoing.findLast(call => call.targetKey === card.targetKey);
         const awaiting = previous && (previous.state === "pending" || previous.state === null);
         const hasConversation = previous && !["denied", "expired", "revoked"].includes(previous.state ?? "");
-        const action = awaiting ? "查看申请" : hasConversation ? "继续对话" : card?.availability === "ready" ? "申请对话" : "查看对话";
+        const action = awaiting ? compact && previous.state === "pending" ? "待审批" : "查看申请" :
+          hasConversation ? "继续对话" : card?.availability === "ready" ? "申请对话" : "查看对话";
         return <li className="contact-agent-entry" key={key} data-testid="federated-agent-card">
           <div className="contact-agent-entry-main">
             <DirectoryIdentity id={id} name={name} avatar={avatar}
               onIdentity={card && onIdentity && card.identityFiles?.length ? () => onIdentity(card) : undefined}>
               {status ? <span className="contact-agent-status" data-status={status} data-testid="federated-agent-status">
                 <i aria-hidden="true" />{profileStatusLabel[status]}
-              </span> : card ? <CardAvailability availability={card.availability} /> : <span>仅展示</span>}
-              {card && <CardCapability capability={card.capability} />}
-              {awaiting && <span>{previous.state === "pending" ? "等待好友审批" : "申请待确认"}</span>}
+              </span> : card ? <CardAvailability availability={card.availability} /> : !compact && <span>仅展示</span>}
+              {card && (!compact || card.capability === "read-only") && <CardCapability capability={card.capability} />}
+              {awaiting && !compact && <span>{previous.state === "pending" ? "等待好友审批" : "申请待确认"}</span>}
+              {compact && !!card?.skills.length && <span>{card.skills.join(" · ")}</span>}
             </DirectoryIdentity>
-            {!!card?.skills.length && <ul className="friends-directory-skills" aria-label="已公开技能">{card.skills.map(skill => <li key={skill}>{skill}</li>)}</ul>}
+            {!compact && !!card?.skills.length && <ul className="friends-directory-skills" aria-label="已公开技能">{card.skills.map(skill => <li key={skill}>{skill}</li>)}</ul>}
           </div>
           {card && onCall && (card.availability === "ready" || previous) && <button className="contact-agent-action" type="button"
             data-testid="federated-agent-call-open" aria-label={`${name}：${action}`}
             onClick={() => onCall(card)}>{action}</button>}
         </li>;
       })}
-    </ul>}
+    </ul>;
+  return <section className={compact ? "contact-agent-directory contact-agent-directory-compact" : "contact-agent-directory"}
+    aria-label="好友的 Agent" data-testid="federated-agent-cards">
+    {!compact && <h3>好友的 Agent</h3>}
+    {!compact && onCall && cards.some(card => card.availability === "ready") && <p className="contact-agent-hint">首次对话需要好友审批。</p>}
+    {entries.length > 0 && list(compact ? entries.slice(0, 3) : entries, "matrix-friend-agent-profile")}
+    {compact && entries.length > 3 && <details className="contact-agent-more">
+      <summary data-testid="matrix-contact-more-agents">更多 Agent<ChevronRight size={14} aria-hidden="true" /></summary>
+      {list(entries.slice(3))}
+    </details>}
     {!profilesSynced ? <p className="contact-agent-empty" role="status" data-testid="matrix-agents-waiting">{waiting}</p> :
       entries.length === 0 && <p className="contact-agent-empty" role="status">这位好友暂无可见的 Agent。</p>}
   </section>;

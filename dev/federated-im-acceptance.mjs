@@ -255,9 +255,11 @@ async function verifyContactServer(page, mxid, name, screenshot, copy = false) {
   await assertContactCard(page, name);
   const card = page.getByTestId('matrix-contact-card');
   const server = card.getByTestId('matrix-contact-server');
+  assert.equal(await server.isVisible(), false);
+  assert.equal(await card.getByTestId('matrix-contact-mxid').isVisible(), false);
+  await card.getByTestId('matrix-contact-account-toggle').click();
   await server.waitFor();
   assert.equal(await server.innerText(), mxid.slice(mxid.indexOf(':') + 1));
-  await card.getByTestId('matrix-contact-account-toggle').click();
   assert.equal(await card.getByTestId('matrix-contact-mxid').innerText(), mxid);
   if (copy) {
     await card.getByTestId('matrix-contact-copy').click();
@@ -769,10 +771,12 @@ async function exercise(stage, { a, b, evaluationId }) {
     if (testCards) await verifyContactServer(page, b.mxid, bobDisplayName.toLowerCase(), 'chat-header', true);
     if (testFriendOnboarding) {
       const card = page.getByTestId('matrix-contact-card');
+      await card.getByTestId('matrix-contact-account-toggle').click();
       await card.getByTestId('matrix-contact-alias').click();
       await card.getByTestId('matrix-contact-alias-input').fill('小河');
       await card.getByTestId('matrix-contact-alias-save').click();
       await assertContactCard(page, '小河');
+      await card.getByTestId('matrix-contact-account-toggle').click();
     }
     if (testCards) {
       await page.keyboard.press('Escape');
@@ -802,12 +806,12 @@ async function exercise(stage, { a, b, evaluationId }) {
     const heading = page.getByTestId('matrix-chat-contact');
     const friendRow = page.getByTestId('im-list-scroll').getByTestId('matrix-room-row');
     await heading.click();
+    await card.getByTestId('matrix-contact-account-toggle').click();
     await card.getByTestId('matrix-contact-alias').click();
     await card.getByTestId('matrix-contact-alias-input').fill(`  ${remark}  `);
     await card.getByTestId('matrix-contact-alias-save').click();
     await card.getByTestId('matrix-contact-alias-form').waitFor({ state: 'hidden' });
     await assertContactCard(page, remark.toLowerCase());
-    await card.getByTestId('matrix-contact-account-toggle').click();
     assert.equal(await card.getByTestId('matrix-contact-mxid').innerText(), b.mxid);
     await card.getByTestId('matrix-contact-account-toggle').click();
     if (!remoteClient) await page.screenshot({ path: join(artifact, 'contact-remark-profile.png') });
@@ -849,6 +853,7 @@ async function exercise(stage, { a, b, evaluationId }) {
     await page.getByTestId('matrix-contact-row').filter({ hasText: remark }).click();
     await assertContactCard(page, remark.toLowerCase());
     if (testCards) await verifyContactServer(page, b.mxid, remark.toLowerCase(), 'directory');
+    await card.getByTestId('matrix-contact-account-toggle').click();
     await card.getByTestId('matrix-contact-alias').click();
     await card.getByTestId('matrix-contact-alias-input').fill('');
     await card.getByTestId('matrix-contact-alias-save').click();

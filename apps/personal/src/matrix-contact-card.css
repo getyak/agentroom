@@ -88,12 +88,19 @@
 .matrix-contact-settings {
   --friends-accent: var(--im-outgoing);
   display: grid;
-  gap: 2px;
-  min-width: 0;
-  padding-block-start: 5px;
-  border-top: 1px solid var(--im-line);
+  gap: 7px;
+  z-index: 12;
+  width: min(310px, calc(100vw - 28px));
+  max-height: var(--radix-popover-content-available-height);
+  padding: 12px;
+  overflow-y: auto;
+  border: 1px solid var(--im-line);
+  border-radius: 11px;
+  color: var(--im-ink);
+  background: var(--im-paper);
+  box-shadow: 0 8px 22px color-mix(in srgb, var(--im-ink) 15%, transparent);
 }
-.matrix-contact-settings :is(summary, .matrix-edit-name, .matrix-contact-agent-link) {
+.matrix-contact-settings :is(.matrix-edit-name, .matrix-contact-agent-link) {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -108,22 +115,28 @@
   text-decoration: none;
   cursor: pointer;
 }
-.matrix-contact-settings :is(summary, .matrix-edit-name, .matrix-contact-agent-link):hover { background: var(--im-hover); color: var(--im-ink); }
-.matrix-contact-settings :is(summary, .matrix-edit-name, .matrix-contact-agent-link) > svg { flex: none; }
-.matrix-contact-settings summary::-webkit-details-marker { display: none; }
-.matrix-contact-settings :is(summary, .matrix-contact-agent-link) > svg:last-child { margin-inline-start: auto; }
-.matrix-contact-account[open] > summary > svg:last-child { transform: rotate(90deg); }
-.matrix-contact-settings .matrix-contact-account p {
-  margin: 1px 8px 5px;
-  padding: 6px 8px;
-  border-radius: 7px;
-  background: var(--im-well);
+.matrix-contact-settings :is(.matrix-edit-name, .matrix-contact-agent-link):hover { background: var(--im-hover); color: var(--im-ink); }
+.matrix-contact-settings :is(.matrix-edit-name, .matrix-contact-agent-link) > svg { flex: none; }
+.matrix-contact-agent-link > svg:last-child { margin-inline-start: auto; }
+.matrix-contact-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: baseline;
+  gap: 6px 9px;
+  margin: 0;
+  padding-block-end: 7px;
+  border-bottom: 1px solid var(--im-line);
   color: var(--im-muted);
   font-size: 12px;
-  line-height: 1.45;
+}
+.matrix-contact-facts:empty { display: none; }
+.matrix-contact-facts dd {
+  margin: 0;
+  color: var(--im-ink);
   overflow-wrap: anywhere;
   user-select: text;
 }
+.matrix-copy-status { margin: 0; color: var(--im-muted); font-size: 12px; }
 .matrix-contact-settings .matrix-name-editor {
   padding: 7px 8px;
   border-radius: 8px;
@@ -160,6 +173,25 @@
 .matrix-contact-popover .matrix-profile-hero > .im-primary { min-height: 34px; font-size: 12px; }
 .matrix-contact-pane .matrix-profile-hero .im-contact-summary > .im-avatar { width: 61px; height: 61px; flex-basis: 61px; }
 .matrix-contact-pane .matrix-profile-hero .im-contact-summary h2 { font-size: clamp(20px, 3vw, 26px); }
+.matrix-person-profile.profile-card-header { padding: 3px 0; border: 0; background: transparent; }
+.matrix-person-actions { display: flex; align-items: center; justify-content: flex-end; gap: 5px; }
+.matrix-person-actions > .im-primary { white-space: nowrap; }
+.matrix-person-actions > .im-icon { flex: none; }
+.contact-agent-directory-compact { border-top: 1px solid var(--im-line); }
+.contact-agent-directory-compact .friends-directory-facts:empty { display: none; }
+.contact-agent-more > summary {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 36px;
+  color: var(--im-blue);
+  font-size: 12px;
+  font-weight: 620;
+  list-style: none;
+  cursor: pointer;
+}
+.contact-agent-more > summary::-webkit-details-marker { display: none; }
+.contact-agent-more[open] > summary > svg { transform: rotate(90deg); }
 
 .contact-agent-directory { display: grid; width: 100%; min-width: 0; }
 .contact-agent-directory > h3 { margin: 0 0 7px; color: var(--im-ink); font-size: 14px; font-weight: 650; }
@@ -232,14 +264,10 @@
   .matrix-contact-sheet .matrix-chat-details { padding-inline: 14px; }
 }
 
-.matrix-contact-server { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; color: var(--im-muted); }
-.matrix-contact-server > svg { flex: none; }
-.matrix-contact-server bdi { overflow-wrap: anywhere; font-weight: 600; color: var(--im-ink); }
-.matrix-account-copy { display: flex; align-items: center; gap: 4px; padding-inline-end: 6px; }
-.matrix-account-copy > p { flex: 1; min-width: 0; }
+.matrix-account-copy { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+.matrix-account-copy > bdi { min-width: 0; }
 .matrix-account-copy > button { flex: none; }
 
-.matrix-contact-card .im-contact-summary .matrix-contact-server { font-size: 13px; }
 .matrix-agent-profile-access { display: grid; gap: 6px; font-size: 13px; }
 .matrix-agent-profile-access p { margin: 0; line-height: 1.5; }
 .matrix-agent-owner-id { overflow-wrap: anywhere; color: var(--im-muted); }
