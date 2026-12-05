@@ -145,8 +145,10 @@ async function executableFor(agent, deps) {
     : windows ? directories.flatMap((directory) => extensions.map((extension) => join(directory, command + extension)))
       : directories.map((directory) => join(directory, command));
   for (const path of candidates) {
-    // A path cmd.exe could rewrite can never be started safely, so it is not offered at all.
-    if (windows && !windowsShellArgument(path)) continue;
+    // A .cmd/.bat path cmd.exe could rewrite can never be started safely, so it is not offered.
+    // .exe/.com never reach cmd.exe, and an explicit override stays authoritative: both are kept
+    // and fail at execution with the explanatory refusal instead of looking "not installed".
+    if (windows && !explicit && windowsShellScript(path, 'win32') && !windowsShellArgument(path)) continue;
     try { await access(path, constants.X_OK); if ((await stat(path)).isFile()) return path; }
     catch { /* A missing/inaccessible candidate cannot supply an executable. */ }
   }
@@ -215,10 +217,18 @@ function run(command, args, deps, { cwd, input = '', signal, probe = false, onLi
       if (failure) reject(new LocalAgentError(failure));
       else resolveRun({ code, stdout: piCapture ? (piMessage ? JSON.stringify({ type: 'message_end', message: piMessage }) + '\n' : '') + (piSettled ? JSON.stringify({ type: 'agent_settled' }) : '') : Buffer.concat(stdout).toString('utf8'), stderr: Buffer.concat(stderr).toString('utf8') });
     };
+    let treeKilled = false;
     const kill = (kind) => {
       if (!child || closed) return;
-      // Terminate the tree first: killing cmd.exe alone leaves the assistant process running.
-      if (wrapper && child.pid) { try { (deps.treeKill || windowsTreeKill)(child.pid); } catch { /* The tree cannot be confirmed. */ } }
+      if (wrapper) {
+        // taskkill /t /f terminates cmd.exe and its descendants. Killing the wrapper child first
+        // would race taskkill out of existence and orphan the assistant, so the tree kill is the
+        // only action; it runs once and skips a pid that has already exited.
+        if (treeKilled || !child.pid || child.exitCode !== null) return;
+        treeKilled = true;
+        try { (deps.treeKill || windowsTreeKill)(child.pid); } catch { /* The tree cannot be confirmed. */ }
+        return;
+      }
       try {
         if (child.pid && process.platform !== 'win32') (deps.kill || process.kill)(-child.pid, kind);
         else child.kill(kind);
@@ -240,7 +250,7 @@ function run(command, args, deps, { cwd, input = '', signal, probe = false, onLi
     let shell = null;
     if (wrapper) {
       try { shell = windowsShellSpawn(command, args, deps.env); }
-      catch { failure = 'windows_shell_argument_unsupported'; finish(null); return; }
+      catch (error) { failure = error instanceof LocalAgentError ? error.code : 'spawn_failed'; finish(null); return; }
     }
     try {
       child = deps.spawn(shell ? shell.command : command, shell ? shell.args : args,

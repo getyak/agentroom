@@ -594,10 +594,10 @@ test('Claude project execution retains user settings and excludes repository set
 // Node cannot start a .cmd/.bat without a shell and Windows never prefers an extensionless file.
 // The platform is injected so every branch runs on every host.
 const SHIM_SCRIPT = '#!' + process.execPath + '\n' + FAKE;
-async function shimFixture(t, platform, files, { quoted = false, override } = {}) {
+async function shimFixture(t, platform, files, { quoted = false, override, folder = 'tools' } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'agentstudio-local-agent-shim-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const bin = join(directory, 'tools');
+  const bin = join(directory, folder);
   await mkdir(bin);
   for (const name of files) await writeFile(join(bin, name), SHIM_SCRIPT, { mode: 0o700 });
   const env = { PATH: quoted ? '"' + bin + '"' : bin, PATHEXT: '.COM;.EXE;.BAT;.CMD',
@@ -655,9 +655,17 @@ test('An explicit command override stays exact and is not expanded', async t => 
   assert.ok(referenced.every(text => !text.includes(join(f.bin, 'codex.exe'))), referenced.join(' | '));
 });
 
-test('Windows discovery skips a path cmd.exe could rewrite', async t => {
-  const f = await shimFixture(t, 'win32', ['bad%name.cmd'], { override: 'bad%name.cmd' });
+test('Windows discovery skips a PATH .cmd whose path cmd.exe could rewrite', async t => {
+  const f = await shimFixture(t, 'win32', ['codex.cmd'], { folder: 'tools%dir' });
   assert.equal(codexOf(await f.detected()).installed, false);
+  assert.equal(f.calls.length, 0);
+});
+
+test('An explicit unsafe .cmd override is kept and fails with the refusal', async t => {
+  const f = await shimFixture(t, 'win32', ['bad%name.cmd'], { override: 'bad%name.cmd' });
+  const codex = codexOf(await f.detected());
+  assert.equal(codex.installed, true);
+  assert.equal(codex.version, null);
   assert.equal(f.calls.length, 0);
 });
 
