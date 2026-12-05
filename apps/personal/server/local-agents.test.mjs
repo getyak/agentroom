@@ -655,21 +655,32 @@ test('An explicit command override stays exact and is not expanded', async t => 
   assert.ok(referenced.every(text => !text.includes(join(f.bin, 'codex.exe'))), referenced.join(' | '));
 });
 
+test('Windows discovery skips a path cmd.exe could rewrite', async t => {
+  const f = await shimFixture(t, 'win32', ['bad%name.cmd'], { override: 'bad%name.cmd' });
+  assert.equal(codexOf(await f.detected()).installed, false);
+  assert.equal(f.calls.length, 0);
+});
+
 test('Windows shell-script helpers refuse what cmd.exe would rewrite', () => {
   assert.equal(windowsShellScript('C:\\tools\\codex.cmd', 'win32'), true);
   assert.equal(windowsShellScript('C:\\tools\\codex.BAT', 'win32'), true);
   assert.equal(windowsShellScript('C:\\tools\\codex.exe', 'win32'), false);
   assert.equal(windowsShellScript('/usr/bin/codex.cmd', 'linux'), false);
-  for (const value of ['%PATH%', 'a%b%c', 'a\nb', 'a\rb', 'a\tb', 'a\u0000b']) assert.equal(windowsShellArgument(value), false, value);
-  for (const value of ['plain', 'a b', 'a&b', 'a|b', 'a>b', 'a^b', 'a"b', 'a\\b', 'ünïcode', '--version']) assert.equal(windowsShellArgument(value), true, value);
+  for (const value of ['%PATH%', 'a%b%c', 'a"b', 'x" & echo PWNED & "y', 'a\nb', 'a\rb', 'a\tb', 'a\u0000b']) {
+    assert.equal(windowsShellArgument(value), false, value);
+    assert.throws(() => windowsShellSpawn('C:\\a b\\shim.cmd', [value], {}), { code: 'windows_shell_argument_unsupported' }, value);
+  }
+  assert.throws(() => windowsShellSpawn('C:\\a b\\shim.cmd', ['--version'], {}).args && windowsShellSpawn('bad%path.cmd', ['--version'], {}),
+    { code: 'windows_shell_argument_unsupported' });
+  assert.throws(() => windowsShellSpawn('C:\\a b\\shim.cmd', ['x'.repeat(9000)], {}), { code: 'windows_shell_argument_unsupported' });
+  for (const value of ['plain', 'a b', 'a&b', 'a|b', 'a>b', 'a^b', 'a\\b', 'ünïcode', '--version']) assert.equal(windowsShellArgument(value), true, value);
   assert.equal(quoteWindowsArgument('plain'), '"plain"');
-  assert.equal(quoteWindowsArgument('a"b'), '"a\\"b"');
   assert.equal(quoteWindowsArgument('trailing\\'), '"trailing\\\\"');
   assert.equal(quoteWindowsArgument('back\\slash'), '"back\\slash"');
   assert.equal(windowsShellCommandLine('C:\\a b\\shim.cmd', ['--version']), '""C:\\a b\\shim.cmd" "--version""');
   const triple = windowsShellSpawn('C:\\a b\\shim.cmd', ['--version'], { ComSpec: 'C:\\Windows\\system32\\cmd.exe' });
   assert.equal(triple.command, 'C:\\Windows\\system32\\cmd.exe');
-  assert.deepEqual(triple.args, ['/d', '/s', '/c', '""C:\\a b\\shim.cmd" "--version""']);
+  assert.deepEqual(triple.args, ['/d', '/v:off', '/s', '/c', '""C:\\a b\\shim.cmd" "--version""']);
   assert.equal(triple.options.windowsVerbatimArguments, true);
   assert.equal(windowsShellSpawn('x.cmd', [], {}).command, 'cmd.exe');
 });
@@ -680,7 +691,7 @@ test('a .cmd shim receives its arguments unchanged through cmd.exe', { skip: pro
   const shim = join(directory, 'shim.cmd');
   await writeFile(shim, '@ECHO off\r\nnode "%~dp0\\echo.js" %*\r\n');
   await writeFile(join(directory, 'echo.js'), 'process.stdout.write(JSON.stringify(process.argv.slice(2)));');
-  const args = ['a b', 'a&b', 'a|b', 'a>b', 'a^b', 'a"b', 'back\\slash', 'ünïcode', '--version'];
+  const args = ['a b', 'a&b', 'a|b', 'a>b', 'a^b', 'back\\slash', 'ünïcode', '--version'];
   const shell = windowsShellSpawn(shim, args, process.env);
   const output = await new Promise((resolve, reject) => {
     const child = spawn(shell.command, shell.args, { ...shell.options, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });

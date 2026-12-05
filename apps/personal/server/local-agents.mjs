@@ -45,7 +45,7 @@ const MESSAGES = Object.freeze({
   timeout: '本机助手超过运行时限，结果未确认；没有切换模型或提供商。',
   output_limit: '本机助手输出超过上限，结果未确认。',
   spawn_failed: '本机助手无法启动，请检查本机安装与执行权限。',
-  windows_shell_argument_unsupported: 'Windows 的 .cmd / .bat 启动脚本无法安全接收包含 % 或控制字符的参数。请改用原生 .exe，或在 WSL 2 中运行助手。',
+  windows_shell_argument_unsupported: 'Windows 的 .cmd / .bat 启动脚本无法安全接收包含 "、% 或控制字符的参数，或命令行过长。请改用原生 .exe，或在 WSL 2 中运行助手。',
   stop_unconfirmed: '本机助手停止尚未确认，请核查本次本机进程；未保存成功结果。',
   provider_limit: '当前助手的提供商额度或速率限制阻止了执行；没有切换提供商。',
   provider_authentication_failed: '模型服务拒绝了认证，请在运行助手的设备上检查登录或 API Key。',
@@ -109,17 +109,21 @@ const windowsDirectories = (deps) => platformOf(deps) !== 'win32' ? [] :
     .filter((value) => typeof value === 'string' && isAbsolute(value));
 
 // Node refuses to start a .cmd/.bat with shell:false (EINVAL), so they must go through cmd.exe,
-// which rewrites the command line: %NAME% is expanded across arguments, and CR/LF are dropped or
-// truncate the line. Neither can be escaped reliably, so such arguments are refused outright.
+// which parses the command line itself: a " ends the quoted region (so & | < > become separators),
+// %NAME% is expanded across arguments, and CR/LF are dropped or truncate the line. None of these
+// can be escaped reliably, so any token containing them is refused outright.
+const WINDOWS_SHELL_UNSAFE = /["%\u0000-\u001f]/;
+const WINDOWS_SHELL_LINE_LIMIT = 8000;
 const windowsShellScript = (command, platform) => platform === 'win32' && /\.(cmd|bat)$/i.test(command);
-const windowsShellArgument = (value) => typeof value === 'string' && !/[%\u0000-\u001f]/.test(value);
-const quoteWindowsArgument = (value) => '"' + value.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, '$1$1') + '"';
+const windowsShellArgument = (value) => typeof value === 'string' && !WINDOWS_SHELL_UNSAFE.test(value);
+const quoteWindowsArgument = (value) => '"' + value.replace(/(\\*)$/, '$1$1') + '"';
 const windowsShellCommandLine = (command, args) => '"' + [command, ...args].map(quoteWindowsArgument).join(' ') + '"';
-const windowsShellSpawn = (command, args, env = process.env) => ({
-  command: env.ComSpec || 'cmd.exe',
-  args: ['/d', '/s', '/c', windowsShellCommandLine(command, args)],
-  options: { windowsVerbatimArguments: true },
-});
+const windowsShellSpawn = (command, args, env = process.env) => {
+  if (![command, ...args].every(windowsShellArgument)) throw new LocalAgentError('windows_shell_argument_unsupported');
+  const line = windowsShellCommandLine(command, args);
+  if (line.length > WINDOWS_SHELL_LINE_LIMIT) throw new LocalAgentError('windows_shell_argument_unsupported');
+  return { command: env.ComSpec || 'cmd.exe', args: ['/d', '/v:off', '/s', '/c', line], options: { windowsVerbatimArguments: true } };
+};
 // cmd.exe owns the child process tree, so terminating it cannot be confirmed to stop the assistant.
 const windowsTreeKill = (pid) => { execFile('taskkill', ['/pid', String(pid), '/t', '/f'], { windowsHide: true }, () => {}); };
 export { windowsShellScript, windowsShellArgument, quoteWindowsArgument, windowsShellCommandLine, windowsShellSpawn };
@@ -141,6 +145,8 @@ async function executableFor(agent, deps) {
     : windows ? directories.flatMap((directory) => extensions.map((extension) => join(directory, command + extension)))
       : directories.map((directory) => join(directory, command));
   for (const path of candidates) {
+    // A path cmd.exe could rewrite can never be started safely, so it is not offered at all.
+    if (windows && !windowsShellArgument(path)) continue;
     try { await access(path, constants.X_OK); if ((await stat(path)).isFile()) return path; }
     catch { /* A missing/inaccessible candidate cannot supply an executable. */ }
   }
@@ -152,7 +158,7 @@ function run(command, args, deps, { cwd, input = '', signal, probe = false, onLi
   if (signal?.aborted) return Promise.reject(new LocalAgentError('cancelled'));
   return new Promise((resolveRun, reject) => {
     let child, deadline, escalation, reaping, closed = false, failure = null;
-    const wrapper = windowsShellScript(command, process.platform);
+    const wrapper = windowsShellScript(command, platformOf(deps));
     let stdoutBytes = 0, stderrBytes = 0;
     const decoder = new StringDecoder('utf8'); let framed = '';
     const stdout = [], stderr = [], cap = probe ? deps.maxProbeBytes : deps.maxOutputBytes;
@@ -211,11 +217,12 @@ function run(command, args, deps, { cwd, input = '', signal, probe = false, onLi
     };
     const kill = (kind) => {
       if (!child || closed) return;
+      // Terminate the tree first: killing cmd.exe alone leaves the assistant process running.
+      if (wrapper && child.pid) { try { (deps.treeKill || windowsTreeKill)(child.pid); } catch { /* The tree cannot be confirmed. */ } }
       try {
         if (child.pid && process.platform !== 'win32') (deps.kill || process.kill)(-child.pid, kind);
         else child.kill(kind);
       } catch { try { child.kill(kind); } catch { /* Only this owned child may be signaled. */ } }
-      if (wrapper && child.pid) { try { (deps.treeKill || windowsTreeKill)(child.pid); } catch { /* The tree cannot be confirmed. */ } }
     };
     const stop = (reason) => {
       if (closed || failure) return;
@@ -230,8 +237,11 @@ function run(command, args, deps, { cwd, input = '', signal, probe = false, onLi
       }, deps.killGraceMs);
     };
     const abort = () => stop('cancelled');
-    if (wrapper && ![command, ...args].every(windowsShellArgument)) { failure = 'windows_shell_argument_unsupported'; finish(null); return; }
-    const shell = wrapper ? windowsShellSpawn(command, args, deps.env) : null;
+    let shell = null;
+    if (wrapper) {
+      try { shell = windowsShellSpawn(command, args, deps.env); }
+      catch { failure = 'windows_shell_argument_unsupported'; finish(null); return; }
+    }
     try {
       child = deps.spawn(shell ? shell.command : command, shell ? shell.args : args,
         { cwd, env: deps.env, shell: false, detached: process.platform !== 'win32',
