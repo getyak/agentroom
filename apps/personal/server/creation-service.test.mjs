@@ -45,7 +45,12 @@ function fixture(t, options) {
     return service.context(thread.id, run.id);
   };
   const finish = ctx => service.runtime.finish(ctx.threadId, ctx.runId, { markdown: 'PRIVATE_WORK_REPLY_DO_NOT_BROADCAST', identity: { id: ctx.localAgentId } });
-  const contribute = (ctx, path, text) => { call(ctx, 'artifact_write', { path, text, expectedHash: null }); call(ctx, 'artifact_submit', { summary: '合成贡献' }); call(ctx, 'task_complete', { summary: '已完成本步骤' }); finish(ctx); };
+  const contribute = (ctx, path, text, entryPath) => {
+    call(ctx, 'artifact_write', { path, text, expectedHash: null });
+    call(ctx, 'artifact_submit', { summary: '合成贡献', ...(entryPath ? { entryPath } : {}) });
+    call(ctx, 'task_complete', { summary: '已完成本步骤' });
+    finish(ctx);
+  };
   return { directory, store, messenger, service, group, send, context, call, prepare, begin, finish, contribute };
 }
 const errorCode = wanted => error => error.code === wanted;
@@ -95,7 +100,7 @@ test('approved steps create genuinely attributed revisions without broadcasting 
   const pi = f.begin(collaboration.id); assert.equal(pi.contactId, 'agent_pi');
   f.contribute(pi, 'design.md', 'Pi designed the reading flow.');
   const codex = f.begin(collaboration.id); assert.equal(codex.contactId, 'agent_codex');
-  f.contribute(codex, 'implementation.md', 'Codex implemented the reading flow.');
+  f.contribute(codex, 'implementation.md', 'Codex implemented the reading flow.', 'implementation.md');
   const work = f.store.require('collaboration', collaboration.id);
   assert.equal(work.status, 'completed');
   const actual = f.store.list('artifact_contribution').filter(c => ['agent_pi', 'agent_codex'].includes(c.contactId));
@@ -107,7 +112,7 @@ test('approved steps create genuinely attributed revisions without broadcasting 
 test('pinned cross-group sharing cannot read a future head or bypass an ungranted recipient', t => {
   const f = fixture(t), proposal = f.prepare(), { collaboration } = f.service.decide(proposal.id, { choice: 'approve', version: proposal.version, clientId: 'approved-share-test' });
   const pi = f.begin(collaboration.id); f.contribute(pi, 'design.md', 'First design');
-  const codex = f.begin(collaboration.id); f.contribute(codex, 'implementation.md', 'First implementation');
+  const codex = f.begin(collaboration.id); f.contribute(codex, 'implementation.md', 'First implementation', 'implementation.md');
   const work = f.store.require('collaboration', collaboration.id), artifact = f.store.require('workspace_artifact', work.artifactId);
   const second = f.messenger.createChat({ kind: 'group', title: '另一个群', memberIds: ['agent_codex', 'agent_pi'] });
   f.service.share(artifact.id, { threadId: second.id, revisionId: artifact.headRevisionId, follow: false });
@@ -300,7 +305,7 @@ test('an extra file scope stays blocked until a version-bound owner permission d
 test('cached file results are denied when a shared path is revoked', t => {
   const f = fixture(t), proposal = f.prepare(), { collaboration } = f.service.decide(proposal.id, { choice: 'approve', version: proposal.version, clientId: 'cache-scope-plan' });
   const pi = f.begin(collaboration.id); f.contribute(pi, 'design.md', 'Design');
-  const codex = f.begin(collaboration.id); f.contribute(codex, 'implementation.md', 'Implementation');
+  const codex = f.begin(collaboration.id); f.contribute(codex, 'implementation.md', 'Implementation', 'implementation.md');
   f.send(); const ctx = f.context('agent_codex'), work = f.store.require('collaboration', collaboration.id), artifact = f.store.require('workspace_artifact', work.artifactId);
   const args = { artifactId: artifact.id, revisionId: artifact.headRevisionId, paths: ['design.md'] };
   f.service.call(ctx, 'artifact_read', args, 'cached-private-read');
@@ -327,7 +332,8 @@ test('concurrent conversation reads use native tools while approved creation ste
       }
       await call('artifact_read');
       await call('artifact_write', { path: `${input.id}.md`, text: `${input.id} 的实际文件`, expectedHash: null });
-      await call('artifact_submit', { summary: '已提交自己的文件' }); await call('task_complete', { summary: '已完成' });
+      await call('artifact_submit', { summary: '已提交自己的文件', ...(input.id === 'codex' ? { entryPath: 'codex.md' } : {}) });
+      await call('task_complete', { summary: '已完成' });
       return { markdown: 'PRIVATE_WORK_TEXT', identity: { id: input.id } };
     } finally { active--; }
   };
