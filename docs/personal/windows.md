@@ -16,7 +16,7 @@ Pile In 在 Windows 上的支持范围是：**网页聊天可用，本机 Agent 
 
 用现有 Pile In 账号登录 Web 工作区即可，好友、群聊、请求、远程 Agent 和本机 Agent 的入口与 Mac 端一致。同一个已验证邮箱在 Mac、iPhone 和网页看到同一张名片与好友关系。参见[独立 Web 工作区](web-workspace.md)。
 
-从源码在本机启动时使用 Node.js 22.13+ 和 `package.json` 锁定的 pnpm 版本：
+从源码在本机启动属于开发用途，原生 Windows 尚未纳入验收；此时使用 Node.js 22.13+ 和 `package.json` 锁定的 pnpm 版本：
 
 ```sh
 pnpm install --frozen-lockfile
@@ -26,7 +26,7 @@ pnpm start:personal
 
 ### 本机助手发现
 
-发现逻辑按 Windows 的 `PATHEXT` 展开命令名（`.COM` / `.EXE` / `.BAT` / `.CMD`），接受带引号的 `PATH` 项，并补充 `%APPDATA%\npm`、`%LOCALAPPDATA%\pnpm` 与 `NPM_CONFIG_PREFIX`。显式的 `AGENTSTUDIO_*_BIN` 覆盖仍然是权威来源，不会回退到 `PATH`。
+发现逻辑按 Windows 的 `PATHEXT` 展开命令名（`.COM` / `.EXE` / `.BAT` / `.CMD`），接受用双引号包裹的 `PATH` 项，并补充 `%APPDATA%\npm`、`%LOCALAPPDATA%\pnpm` 与 `NPM_CONFIG_PREFIX`。显式的 `AGENTSTUDIO_*_BIN` 覆盖仍然是权威来源，不会回退到 `PATH`。
 
 **执行限制**：Node 在 Windows 上不能用 `shell: false` 启动 `.cmd` / `.bat`（会抛 `EINVAL`）。因此发现到 npm 启动脚本时，受控执行会失败并报告 `spawn_failed`。请把 `AGENTSTUDIO_CODEX_BIN`（或对应助手的变量）指向原生 `.exe`，或在 WSL 2 中运行助手。
 
@@ -34,7 +34,7 @@ pnpm start:personal
 
 1. 确认发行版为版本 2：`wsl --list --verbose`
 2. 在该发行版的 Linux 文件系统内安装 Node.js 22.13+ 和运行器要求的助手版本（Codex 0.163.0 或 Pi 0.85.1），并完成登录
-3. 在网页「Agent → 本机 Agent → 接入主机」选择 Windows (WSL 2) 与助手，生成五分钟内有效的配对码
+3. 在网页「Agent → 本机 Agent → 接入主机」选择主机系统「Windows」（界面标注「需要 WSL 2」）与助手，生成五分钟内有效的配对码
 4. 在 WSL 中下载并校验运行器，依次执行 `doctor`、`pair`、`run`
 
 Node、助手、运行器和私有状态目录都应放在同一个发行版内，不要放在 `/mnt/c`。完整步骤、状态目录与撤销说明见[配对运行器](paired-runner.md)。
@@ -59,6 +59,7 @@ Node、助手、运行器和私有状态目录都应放在同一个发行版内�
 
 ## 验证范围
 
-- WSL 2 与 Linux 的真实模型验收由 `.github/workflows/agentroom-web-wsl.yml` 覆盖。
+- WSL 2 与 Linux 的真实模型验收由 `.github/workflows/agentroom-web-wsl.yml` 覆盖；该工作流由 `workflow_dispatch` 或推送到 `codex/agentroom-web-acceptance` 触发，不在 PR 必跑 CI 内。
 - 本机助手发现的 Windows 分支由 `apps/personal/server/local-agents.test.mjs` 的单元测试覆盖（注入平台，不依赖宿主系统）。
-- 原生 Windows 尚未进入 CI；本页描述的原生行为以单元测试和 issue 复现为准。
+- 桌面端目录 `fsync` 的 Windows 分支由 `apps/desktop/test/personal-services-sync.node.test.ts` 覆盖（断言 `fsyncSync` 在 `win32` 分支不被调用）。
+- 原生 Windows 尚未进入 CI；本页描述的原生行为以单元测试和 issue #236 的复现为准。
