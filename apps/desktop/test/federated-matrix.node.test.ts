@@ -122,6 +122,8 @@ test("the Matrix bridge accepts only configured homeserver origins and fixed com
     assert.throws(() => readMatrixHome(url));
   }
   assert.deepEqual(readMatrixCommand({ action: "friend-request", mxid: bob }), { action: "friend-request", mxid: bob });
+  assert.deepEqual(readMatrixCommand({ action: "friend-preview", mxid: bob }), { action: "friend-preview", mxid: bob });
+  assert.throws(() => readMatrixCommand({ action: "friend-preview", mxid: bob, homeserver: "https://example.org" }));
   assert.throws(() => readMatrixCommand({ action: "friend-request", mxid: bob, url: "https://example.org" }));
   assert.throws(() => readMatrixCommand({ action: "send", roomId: "../../account", text: "hi", transactionId: "once" }));
   assert.throws(() => readMatrixCommand({ action: "send", roomId, text: "hi", transactionId: "bad/path" }));

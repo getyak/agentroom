@@ -1,6 +1,7 @@
 import type { MatrixOwnAgentScope } from "../main/personal-host";
 import { matrixAgentCardBody, matrixContactCardBody, matrixMediaLimit, matrixReactionEmoji, matrixVoiceMaxMs, readMatrixAgentCard, readMatrixContactCard, type MatrixAgentCommand, type MatrixCommand, type MatrixMediaData, type MatrixOwnAgentPresentation, type MatrixRoomSummary, type MatrixSnapshot } from "../../../personal/src/matrix-contract";
 import type { MatrixAgentAuthority } from "./matrix-agent-authority";
+import { readMatrixContactPreferenceChange } from "../../../personal/src/matrix-contact-preference";
 import { identityPath, readAgentIdentityProposal, type AgentDeviceAck, type AgentDeviceIncoming, type AgentDeviceReceipt, type AgentDeviceSend } from "./matrix-agent-device";
 import type { AgentTemplateImport, FederatedAgentSelection, FederatedInvitationSelection } from "../../../personal/src/federated-agent-contract";
 import type { OfficialWelcomeRoom } from "./official-welcome";
@@ -246,6 +247,9 @@ export function readMatrixCommand(value: unknown): MatrixCommand {
     case "contact-alias-set":
       checkKeys("roomId", "name");
       return { action, roomId: readRoomId(raw.roomId), name: raw.name === "" ? "" : matrixProfileName(raw.name) };
+    case "contact-preference-set":
+      checkKeys("roomId", "peerMxid", "change");
+      return { action, roomId: readRoomId(raw.roomId), peerMxid: readMxid(raw.peerMxid), change: readMatrixContactPreferenceChange(raw.change) };
     case "contact-preview-view":
       checkKeys("roomId");
       return { action, roomId: readRoomId(raw.roomId) };
@@ -274,6 +278,9 @@ export function readMatrixCommand(value: unknown): MatrixCommand {
       if (action === "keys-export" && [...passphrase].length < 12) throw new Error("密钥文件密码至少需要 12 个字符");
       return { action, passphrase };
     }
+    case "friend-preview":
+      checkKeys("mxid");
+      return { action, mxid: readMxid(raw.mxid) };
     case "friend-request":
       checkKeys("mxid", "note");
       return { action, mxid: readMxid(raw.mxid), ...(raw.note === undefined ? {} : { note: field(raw.note, "申请留言", 512) }) };

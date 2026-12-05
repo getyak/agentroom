@@ -1,7 +1,8 @@
-import { createContext, useCallback, useContext, useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Check, Plus, Tag, X } from "lucide-react";
 import { api } from "./api";
 import { useFriendsAccount } from "./FriendsAccount";
+import type { MatrixRoomSummary } from "./matrix-contract";
 import "./contact-labels.css";
 
 type Label = { id: string; name: string };
@@ -12,6 +13,7 @@ type LabelAction =
   | { action: "rename"; labelId: string; name: string }
   | { action: "delete"; labelId: string };
 
+type MatrixLabelNames = { scope: string; names: string[] };
 const empty: LabelSnapshot = { revision: -1, labels: [], assignments: {} };
 export const contactLabelNameKey = (name: string) => name.normalize("NFKC").trim().toLowerCase();
 const message = (error: unknown) => error instanceof Error ? error.message : "标签暂时无法保存，请重试。";
@@ -31,6 +33,7 @@ const LabelContext = createContext<{
   focusRequest: number;
   loadError: boolean;
   reload: () => void;
+  setMatrixLabelNames: (names?: MatrixLabelNames) => void;
   matches: (target?: string, sharedLabels?: string[]) => boolean;
   change: (action: LabelAction) => Promise<void>;
   focus: (id: string) => void;
@@ -45,6 +48,7 @@ export function ContactLabelsProvider({ children }: { children: ReactNode }) {
   const [focusRequest, setFocusRequest] = useState(0);
   const [loadError, setLoadError] = useState(false);
   const [loadRequest, setLoadRequest] = useState(0);
+  const [matrixLabelNames, setMatrixLabelNames] = useState<MatrixLabelNames>();
   const reload = useCallback(() => setLoadRequest(value => value + 1), []);
   const accept = useCallback((next: LabelSnapshot) => {
     setSnapshot(current => next.revision >= current.revision ? next : current);
@@ -86,6 +90,10 @@ export function ContactLabelsProvider({ children }: { children: ReactNode }) {
       }
     }
   }
+  if (matrixLabelNames) for (const name of matrixLabelNames.names) {
+    const key = contactLabelNameKey(name);
+    if (!labelsByName.has(key)) labelsByName.set(key, { id: `matrix-label/${matrixLabelNames.scope}/${key}`, name });
+  }
   const filterLabels = [...labelsByName.values()];
   const filterKeys = new Map(filterLabels.map(label => [label.id, contactLabelNameKey(label.name)]));
   const active = selected.filter(id => filterKeys.has(id));
@@ -100,13 +108,22 @@ export function ContactLabelsProvider({ children }: { children: ReactNode }) {
     return active.every(id => assigned?.includes(id) || shared.has(filterKeys.get(id) ?? ""));
   };
 
-  return <LabelContext.Provider value={{ snapshot, filterLabels, active, focusRequest, loadError, reload, matches, change, focus, toggle, clear: () => setSelected([]) }}>
+  return <LabelContext.Provider value={{ snapshot, filterLabels, active, focusRequest, loadError, reload, setMatrixLabelNames, matches, change, focus, toggle, clear: () => setSelected([]) }}>
     {children}
   </LabelContext.Provider>;
 }
 
 export function useContactLabels() {
   return useContext(LabelContext);
+}
+
+export function useMatrixContactLabelNames(scope: string | undefined, rooms: readonly Pick<MatrixRoomSummary, "contactPreferences">[]) {
+  const setNames = useContactLabels()?.setMatrixLabelNames;
+  const serialized = JSON.stringify([...new Set(rooms.flatMap(room => room.contactPreferences?.labels ?? []))].sort());
+  useLayoutEffect(() => {
+    setNames?.(scope ? { scope, names: JSON.parse(serialized) as string[] } : undefined);
+    return () => setNames?.();
+  }, [scope, serialized, setNames]);
 }
 
 function LabelLoadNotice({ reload }: { reload: () => void }) {
@@ -116,7 +133,10 @@ function LabelLoadNotice({ reload }: { reload: () => void }) {
   </div>;
 }
 
-export function ContactLabels({ target }: { target?: string }) {
+export function ContactLabels({ target, synced }: {
+  target?: string;
+  synced?: { labels?: string[]; save(labels: string[]): Promise<unknown> };
+}) {
   const context = useContactLabels();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -124,24 +144,41 @@ export function ContactLabels({ target }: { target?: string }) {
   const [error, setError] = useState("");
   const editorId = useId();
   if (!context || !target) return null;
-  const { snapshot, change, focus, loadError, reload } = context;
-  const assigned = snapshot.assignments[target] || [];
-  const shown = snapshot.labels.filter(label => assigned.includes(label.id));
+  const { snapshot, change, focus, loadError, reload, filterLabels } = context;
+  const awaitingLegacy = Boolean(synced && synced.labels === undefined && snapshot.revision < 0);
+  const legacy = snapshot.labels.filter(label => snapshot.assignments[target]?.includes(label.id));
+  const names = synced?.labels ?? legacy.map(label => label.name);
+  const assigned = new Set(names.map(contactLabelNameKey));
+  const available = synced ? [...filterLabels, ...names.flatMap(name => {
+    const key = contactLabelNameKey(name);
+    return filterLabels.some(label => contactLabelNameKey(label.name) === key) ? [] : [{ id: key, name }];
+  })] : snapshot.labels;
+  const shown = synced?.labels === undefined ? legacy : names.map(name => {
+    const key = contactLabelNameKey(name);
+    const matching = available.find(label => contactLabelNameKey(label.name) === key);
+    return { id: matching?.id ?? key, name };
+  });
   const queryKey = contactLabelNameKey(query);
-  const choices = snapshot.labels.filter(label => contactLabelNameKey(label.name).includes(queryKey));
+  const duplicate = Boolean(synced && assigned.has(queryKey));
+  const choices = available.filter(label => contactLabelNameKey(label.name).includes(queryKey));
   const existing = choices.find(label => contactLabelNameKey(label.name) === queryKey);
   const update = async (action: LabelAction) => {
+    if (awaitingLegacy) return;
     setBusy(true);
     setError("");
     try {
-      await change(action);
+      if (synced && action.action === "assign") await synced.save([...names, action.name]);
+      else if (synced && action.action === "unassign") {
+        const label = available.find(item => item.id === action.labelId);
+        if (label) await synced.save(names.filter(name => contactLabelNameKey(name) !== contactLabelNameKey(label.name)));
+      } else await change(action);
       if (action.action === "assign") setQuery("");
     } catch (error) { setError(message(error)); }
     finally { setBusy(false); }
   };
   const add = (event: FormEvent) => {
     event.preventDefault();
-    if (queryKey && !busy) void update({ action: "assign", target, name: query });
+    if (queryKey && !busy && !duplicate) void update({ action: "assign", target, name: query });
   };
 
   return <div className="contact-labels" aria-label="我的标签" data-testid="contact-labels">
@@ -159,17 +196,18 @@ export function ContactLabels({ target }: { target?: string }) {
       <form className="contact-label-form" onSubmit={add}>
         <input aria-label="搜索或新建标签" placeholder="搜索或新建标签" maxLength={48} value={query}
           onChange={event => setQuery(event.target.value)} data-testid="contact-label-input" />
-        <button type="submit" className="contact-label-action" data-testid="contact-label-add" disabled={busy || !queryKey}>
+        <button type="submit" className="contact-label-action" data-testid="contact-label-add"
+          disabled={busy || awaitingLegacy || !queryKey || duplicate}>
           {existing ? "添加" : "新建并添加"}
         </button>
       </form>
       {choices.length > 0 && <div className="contact-label-choices">
-        {choices.map(label => <button type="button" className="contact-label-choice" aria-pressed={assigned.includes(label.id)}
-          key={label.id} disabled={busy} data-testid={`contact-label-choice-${label.id}`}
-          onClick={() => void update(assigned.includes(label.id)
+        {choices.map(label => <button type="button" className="contact-label-choice" aria-pressed={assigned.has(contactLabelNameKey(label.name))}
+          key={label.id} disabled={busy || awaitingLegacy} data-testid={`contact-label-choice-${label.id}`}
+          onClick={() => void update(assigned.has(contactLabelNameKey(label.name))
             ? { action: "unassign", target, labelId: label.id }
             : { action: "assign", target, name: label.name })}>
-          <span>{label.name}</span>{assigned.includes(label.id) && <Check size={15} aria-hidden="true" />}
+          <span>{label.name}</span>{assigned.has(contactLabelNameKey(label.name)) && <Check size={15} aria-hidden="true" />}
         </button>)}
       </div>}
       {error && <p role="alert" className="contact-label-error">{error}</p>}

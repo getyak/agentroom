@@ -786,7 +786,9 @@ test('an explicit friend profile restriction survives automatic calls and a new 
   await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
   await f.command({ action: 'profile-list', ownerMxid: owner.ownerMxid });
   const profiles = () => f.command({ action: 'profile-shared', scope });
+  const sharedNames = async () => (await f.command({ action: 'device-view', scope })).sharedProfileNames.sort();
   assert.ok((await profiles()).cards.some(card => card.id === 'passive-agent'));
+  assert.deepEqual(await sharedNames(), ['Adopted role', 'Passive Agent']);
   const directory = () => f.command({ action: 'directory', scope, includeDefaults: true });
   const initial = await directory();
   await f.command({ action: 'save-directory', scope, input: { expectedVersion: initial.revision, showAllFriendProfiles: false } });
@@ -795,8 +797,11 @@ test('an explicit friend profile restriction survives automatic calls and a new 
     assert.deepEqual((await directory()).cards.map(card => card.agentId), ['agent_codex']);
     const profile = await profiles();
     assert.deepEqual(profile.cards.map(card => card.id), ['agent_codex']);
+    assert.deepEqual(await sharedNames(), ['Adopted role']);
     assert.equal(profile.roster, undefined);
   }
+  await f.command({ action: 'profile-visibility', ownerMxid: owner.ownerMxid, contactId: 'agent_codex', visible: false });
+  assert.deepEqual(await sharedNames(), []);
 });
 
 test('the friendship projection and the verified directory share a revision without suppressing approved skills', async t => {

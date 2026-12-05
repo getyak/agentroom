@@ -83,6 +83,7 @@ try {
   assert.ok(ownerSession && readerSession && ownerSession !== readerSession, 'Readback uses a separate verified session');
   const pending = await act(peer.context, 'request', { code: owner.code, version: 0 });
   await act(owner.context, 'respond', { code: peer.code, version: pending.relationship.version, decision: 'accept' });
+  await act(owner.context, 'profile-agent-visibility', { agentId: 'a'.repeat(64), name: 'My planning Agent', visible: true });
 
   const sendDM = async text => (await act(peer.context, 'send', { code: owner.code, clientId: randomUUID(), text })).message;
   const history = [];
@@ -213,13 +214,14 @@ try {
 
   const peerEmail = 'friends-read-peer@example.test';
   let nativePeerToken = randomBytes(32).toString('base64url');
-  const nativePeer = async (action, fields) => {
+  const native = async (token, action, fields) => {
     const response = await fetch(service.origin + '/api/friends', { method: 'POST', headers: {
-      Authorization: 'Bearer ' + nativePeerToken, 'Content-Type': 'application/json', Origin: service.origin,
+      Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', Origin: service.origin,
     }, body: JSON.stringify({ action, ...fields }) });
     assert.equal(response.status, 200, action);
     return response.json();
   };
+  const nativePeer = (action, fields) => native(nativePeerToken, action, fields);
   clock += 61_000;
   const startPeer = await nativePeer('auth-start', { email: peerEmail });
   const verifiedPeer = await nativePeer('auth-verify', { challengeId: startPeer.challengeId, code: codes.get(peerEmail) });
@@ -228,6 +230,16 @@ try {
   const { card } = await nativePeer('card-create', { clientId: randomUUID(), localAgentId: 'fixture-agent',
     name: 'Shared research Agent', audience: 'friend', recipient: owner.code });
   const { invitation } = await act(owner.context, 'card-received-answer', { actorCode: owner.code, cardId: card.id, decision: 'accept' });
+  let nativeOwnerToken = randomBytes(32).toString('base64url');
+  const nativeOwner = (action, fields) => native(nativeOwnerToken, action, fields);
+  const startOwner = await nativeOwner('auth-start', { email: ownerEmail });
+  const verifiedOwner = await nativeOwner('auth-verify', { challengeId: startOwner.challengeId, code: codes.get(ownerEmail) });
+  assert.equal(verifiedOwner.profile.code, owner.code);
+  nativeOwnerToken = verifiedOwner.sessionToken;
+  const { card: directShare } = await nativeOwner('card-create', { clientId: randomUUID(), localAgentId: 'fixture-direct-agent',
+    name: 'My Agent shared directly', audience: 'friend', recipient: peer.code });
+  await nativeOwner('card-create', { clientId: randomUUID(), localAgentId: 'fixture-public-agent',
+    name: 'My Agent with a public link', audience: 'public' });
   const shared = tab => tab.getByTestId('web-shared-conversation');
   await expect(shared(page)).toContainText('Read Peer');
   await organize(page, shared(page), 'archived');
@@ -312,6 +324,7 @@ try {
   const composer = page.getByTestId('friends-message-input');
   await composer.fill('A draft to keep while checking the contact');
   const contact = page.getByTestId('friends-chat-contact');
+  await expect(contact.getByTestId('im-avatar')).toBeVisible();
   await contact.focus();
   await contact.press('Enter');
   await expect(page.getByTestId('friends-chat')).toBeHidden();
@@ -331,9 +344,19 @@ try {
   await more.press('Enter');
   await expect(identity).toBeHidden();
   const peerInvitations = profile.getByTestId('received-agent-invitations');
+  const incomingRoster = profile.getByTestId('friends-profile-agents-received');
+  const outgoingRoster = profile.getByTestId('friends-profile-agents-shared');
+  await expect(incomingRoster).toContainText('对方共享给我');
+  await expect(incomingRoster).toContainText('Shared research Agent');
+  await expect(outgoingRoster).toContainText('我共享给对方');
+  await expect(outgoingRoster.getByTestId('friends-profile-shared-agent')).toHaveText('My planning Agent');
+  await expect(outgoingRoster.getByTestId('friends-profile-targeted-shared-agent')).toHaveText('My Agent shared directly');
+  await expect(outgoingRoster).not.toContainText('My Agent with a public link');
   await expect(peerInvitations.getByTestId('received-agent-open')).toHaveAttribute('href', invitation.url);
   await expect(peerInvitations.getByTestId('received-agent-owner-code')).toHaveCount(0);
   await expect(peerInvitations).not.toContainText('分享给我的 Agent');
+  await nativeOwner('card-revoke', { cardId: directShare.id });
+  await expect(outgoingRoster.getByTestId('friends-profile-targeted-shared-agent')).toHaveCount(0);
   const duringCard = await sendDM('A message arriving while the contact card is visible');
   await directUnread(page, true);
   assert.equal(await read({ code: peer.code }), added.id);
@@ -541,7 +564,7 @@ try {
   for (const event of ['requestfinished', 'requestfailed']) cardPage.on(event, request => cardWatches.delete(request));
   await cardPage.setViewportSize({ width: 430, height: 780 });
   await cardPage.goto(`${service.origin}/app?person=${cardOwner.code}`);
-  await cardPage.getByTestId('friends-chat-contact').click();
+  await cardPage.getByTestId('friends-chat-contact').getByTestId('im-avatar').click();
   await expect(cardPage.getByTestId('friends-peer-profile-agent')).toHaveText('Friend-only fixture Agent');
   await expect(cardPage.getByTestId('friends-social-profile')).not.toContainText('好友可见的 Agent');
   await expect(cardPage.getByTestId('received-agent-invitations')).toHaveCount(0);

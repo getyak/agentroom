@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import * as Popover from "@radix-ui/react-popover";
-import { ArrowDown, ArrowLeft, ChevronRight, Copy, Ellipsis, LockKeyhole, MessageCircle, Pencil, Reply, Sparkles, Users } from "lucide-react";
+import { ArrowDown, ArrowLeft, ChevronRight, Copy, Ellipsis, LockKeyhole, MessageCircle, Reply, Sparkles, Users } from "lucide-react";
 import { isMatrixInvitation, isMatrixOutgoingRequest, matrixAgentCardBody, matrixContactCardBody, matrixReactionEmoji, type MatrixCommand, type MatrixMessage, type MatrixReactionEmoji, type MatrixRoomSummary, type MatrixSnapshot } from "./matrix-contract";
 import type { PersonalDesktopBridge } from "./desktop-contract";
 import { MatrixAgents, MatrixFriendAgentProfile, MatrixGroupAgentPanel, type MatrixAgentTarget } from "./MatrixAgents";
@@ -21,7 +21,7 @@ import type { Contact } from "./types";
 import "./friends.css";
 import "./matrix-chat.css";
 import "./matrix-contact-card.css";
-import { ContactLabels, matrixLabelTarget } from "./ContactLabels";
+import { MatrixContactPreferences } from "./MatrixContactPreferences";
 
 export type MatrixAction = (command: MatrixCommand) => Promise<MatrixSnapshot>;
 
@@ -41,7 +41,7 @@ export function useMatrix(bridge?: PersonalDesktopBridge) {
     const epoch = identityEpoch.current;
     const result = await bridge.matrix(command);
     if (epoch !== identityEpoch.current) throw new Error("Pile In 账号已变化，请重试");
-    if (command.action === "media-preview" || command.action === "media-save" || result.ownAgentSendRejection) return result;
+    if (command.action === "media-preview" || command.action === "media-save" || command.action === "friend-preview" || result.ownAgentSendRejection) return result;
     publish(result);
     if (!result.account) setAgentApprovals(undefined);
     else if (result.agentApprovals) setAgentApprovals({ mxid: result.account.mxid, rows: result.agentApprovals });
@@ -220,8 +220,8 @@ function MatrixPreviewNames({ names, open }: { names: string[]; open?(): void })
   </section>;
 }
 
-export function MatrixContactCard({ room, account, act, bridge, onChat, onAgents, onOpenAgent, onImported }: {
-  room: MatrixRoomSummary; account?: string; act: MatrixAction; bridge?: PersonalDesktopBridge;
+export function MatrixContactCard({ room, account, deviceId, act, bridge, onChat, onAgents, onOpenAgent, onImported }: {
+  room: MatrixRoomSummary; account?: string; deviceId?: string; act: MatrixAction; bridge?: PersonalDesktopBridge;
   onChat(): void; onAgents(): void; onOpenAgent(target: MatrixAgentTarget): void; onImported(contactId: string): void;
 }) {
   useEffect(() => { void act({ action: "contact-preview-view", roomId: room.id }).catch(() => {}); }, [act, room.id]);
@@ -262,11 +262,8 @@ export function MatrixContactCard({ room, account, act, bridge, onChat, onAgents
               {server && <><dt>服务器</dt><dd><bdi dir="ltr" data-testid="matrix-contact-server">{server}</bdi></dd></>}
             </dl>
             {copyStatus && <p className="matrix-copy-status" role="status" data-testid="matrix-contact-copy-status">{copyStatus}</p>}
-            <MatrixNameEditor key={JSON.stringify([account, room.peerMxid])} name={room.alias ?? ""}
-              label={room.alias ? "修改备注" : "设置备注"} fieldLabel="备注名" hint="仅此设备可见。清空后恢复对方的显示名。" optional
-              icon={<Pencil size={15} aria-hidden="true" />} testId="matrix-contact-alias"
-              save={name => act({ action: "contact-alias-set", roomId: room.id, name, expectedAccount: account })} />
-            <ContactLabels target={matrixLabelTarget(account, room.peerMxid)} />
+            <MatrixContactPreferences key={JSON.stringify([account, deviceId, room.peerMxid, room.id])}
+              room={room} account={account} deviceId={deviceId} act={act} />
             <button className="matrix-contact-agent-link" type="button" data-testid="matrix-contact-agent-directory"
               onClick={() => { setMoreOpen(false); onAgents(); }}>
               <Sparkles size={15} aria-hidden="true" />共享与加密设置<ChevronRight size={15} aria-hidden="true" />
@@ -442,6 +439,8 @@ export function MatrixFriends({ snapshot, act, open, localContacts, bridge }: {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [openingInvitation, setOpeningInvitation] = useState<string>();
+  const [removing, setRemoving] = useState<string>();
+  const [showArchived, setShowArchived] = useState(false);
   useEffect(() => {
     const joined = snapshot?.rooms.find(room => room.id === openingInvitation && room.membership === "join" &&
       (room.kind !== "contact" || room.accepted));
@@ -452,7 +451,9 @@ export function MatrixFriends({ snapshot, act, open, localContacts, bridge }: {
   }, [openingInvitation, open, snapshot?.rooms]);
   const invitations = rooms.filter(isMatrixInvitation);
   const outgoing = rooms.filter(isMatrixOutgoingRequest);
-  const friends = rooms.filter(room => room.membership === "join" && room.kind === "contact" && room.accepted && room.peerMxid && !room.primaryContactRoomId);
+  const friends = rooms.filter(isEstablishedMatrixContact).sort((a, b) =>
+    Number(Boolean(b.contactPreferences?.pinned)) - Number(Boolean(a.contactPreferences?.pinned)));
+  const activeFriends = friends.filter(room => showArchived || !room.contactPreferences?.archived);
   const departedChats = rooms.filter(room => room.contactHistoryAvailable && !room.primaryContactRoomId);
   const unfinishedRemovals = [...new Map(rooms.filter(room => room.contactRemovalPending).map(room => [room.peerMxid, room])).values()];
   async function run(command: MatrixCommand, complete?: (receipt: MatrixSnapshot) => void) {
@@ -489,13 +490,18 @@ export function MatrixFriends({ snapshot, act, open, localContacts, bridge }: {
         onClick={() => void run({ action: "friend-remove", roomId: room.id })}>重试退出</button>
     </div>)}</section>}
     {friends.length > 0 && <>
-      <section className="friends-list"><h3>加密好友</h3>{friends.map(room => {
+      <section className="friends-list"><h3>好友</h3>{activeFriends.map(room => {
         const otherChats = rooms.filter(item => item.primaryContactRoomId === room.id && (item.accepted || item.contactHistoryAvailable) && item.membership === "join");
         return <div key={room.id}>
           <div className="friends-row matrix-friend-row">
             <MatrixRoomRow room={room} onOpen={() => open(room.id)} />
-            <button type="button" className="friends-text" data-testid="matrix-friend-remove" disabled={pending}
-              onClick={() => void run({ action: "friend-remove", roomId: room.id })}>移除</button>
+            {removing === room.id ? <div className="friends-actions">
+              <button type="button" className="friends-text" disabled={pending} onClick={() => setRemoving(undefined)}>取消</button>
+              <button type="button" className="friends-button" data-testid="matrix-friend-remove-confirm" disabled={pending}
+                onClick={() => void run({ action: "friend-remove", roomId: room.id, expectedAccount: account.mxid,
+                  expectedDeviceId: account.deviceId }, () => setRemoving(undefined))}>确认移除</button>
+            </div> : <button type="button" className="friends-text" data-testid="matrix-friend-remove" disabled={pending}
+              onClick={() => setRemoving(room.id)}>移除</button>}
           </div>
           <MatrixFriendAgentProfile roomId={room.id} act={act} bridge={bridge} legacyPreviewNames={room.agentPreview} />
           {otherChats.length > 0 && <details className="friends-card">
@@ -504,7 +510,11 @@ export function MatrixFriends({ snapshot, act, open, localContacts, bridge }: {
               onClick={() => open(item.id)}>{new Date(item.updatedAt).toLocaleString()} 的会话</button>)}
           </details>}
         </div>;
-      })}</section>
+      })}
+        {friends.some(room => room.contactPreferences?.archived) && <button type="button" className="friends-text"
+          data-testid="matrix-archived-friends-toggle" aria-expanded={showArchived}
+          onClick={() => setShowArchived(value => !value)}>{showArchived ? "收起已归档联系人" : "显示已归档联系人"}</button>}
+      </section>
       <details className="friends-card"><summary data-testid="matrix-group-open">建立加密群聊</summary><form className="friends-field" onSubmit={event => {
         event.preventDefault(); void run({ action: "group-create", title, members }, receipt => { if (receipt.activeRoomId) open(receipt.activeRoomId); });
       }}><label className="friends-field">群名称<input data-testid="matrix-group-title" required value={title} onChange={event => setTitle(event.target.value)} /></label>

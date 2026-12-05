@@ -965,6 +965,9 @@ export class MatrixHost {
     if ((command.action === "owner-agent-activity" || command.action === "agent-share-one") &&
         (!expectedAccount || !expectedDeviceId)) throw new Error("请重新打开 Agent 活动");
     if (command.action === "presence-share-set" && (!expectedAccount || !expectedDeviceId)) throw new Error("请重新打开 Matrix 账号设置");
+    const contactPreference = command.action === "contact-preference-set" || command.action === "contact-alias-set";
+    if (contactPreference && (!expectedAccount || !expectedDeviceId)) throw new Error("请重新打开 Matrix 联系人");
+    if (command.action === "friend-preview" && (!expectedAccount || !expectedDeviceId)) throw new Error("请重新打开好友入口");
     if (command.action === "media-send" || command.action === "media-preview" || command.action === "media-save") {
       if (!expectedAccount || !expectedDeviceId) throw new Error("请重新打开 Matrix 会话");
       return this.requestMedia(command, expectedAccount, expectedDeviceId, parent);
@@ -987,6 +990,9 @@ export class MatrixHost {
         if (!this.online || epoch !== this.managedEpoch) throw new Error("Pile In 账号已变化，请重试");
       }
       await this.ensure(saved);
+      if (contactPreference && (this.agentAccount?.userId !== expectedAccount || this.agentAccount?.deviceId !== expectedDeviceId)) {
+        throw new Error("Matrix 账号或设备已变化，请重新打开联系人");
+      }
       if (expectedDeviceId && this.agentAccount?.deviceId !== expectedDeviceId) throw new Error("请在原 Matrix 设备核对这条消息");
       const snapshot = await this.execute(command.action === "connect-managed" ? { action: "status" } : command, expectedAccount, parent, isTrustedParent);
       if (!saved?.managedAccountKey) return snapshot;

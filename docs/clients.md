@@ -338,10 +338,10 @@ Confirming a named recipient for an Agent draft saves their exact Friends code f
 | 好友和账号连接 | `im-friends-open`, `matrix-account`, `matrix-managed-retry`, `personal-tab-account`, `matrix-advanced`, `matrix-connection`, `matrix-login`, `matrix-homeserver`, `matrix-username`, `matrix-password`, `matrix-register-toggle`, `matrix-login-submit`, `matrix-use-managed` |
 | 加密历史密钥导出与导入 | `matrix-keys-open`, `matrix-keys-mode`, `matrix-keys-password`, `matrix-keys-confirm`, `matrix-keys-submit`, `matrix-keys-result`, `matrix-keys-error` |
 | 退出账号和恢复 | `matrix-logout`, `matrix-forget-session` |
-| 好友和邀请 | `friends-search`, `friends-find`, `friends-matrix-invite-open`, `friends-matrix-invite`, `matrix-invitations`, `matrix-invitation`, `matrix-outgoing`, `matrix-accept`, `matrix-reject`, `matrix-friend-remove`, `matrix-friend-removal-retry`, `matrix-contact-history-open`, `matrix-contact-history` |
+| 好友和邀请 | `friends-search`, `friends-find`, `friends-matrix-result`, `friends-matrix-request`, `friends-matrix-open-chat`, `friends-matrix-invite-open`, `friends-matrix-invite`, `matrix-invitations`, `matrix-invitation`, `matrix-outgoing`, `matrix-accept`, `matrix-reject`, `matrix-friend-remove`, `matrix-friend-remove-confirm`, `matrix-friend-removal-retry`, `matrix-contact-history-open`, `matrix-contact-history` |
 | 群聊 | `matrix-group-open`, `matrix-group-title`, `matrix-group-member`, `matrix-group-create` |
 | 群 Agent | `matrix-group-agent-open`, `matrix-group-agent-panel`, `matrix-group-agent-own`, `matrix-group-agent-set`, `matrix-group-agent-offer`, `matrix-group-agent-call`, `matrix-group-agent-friend` |
-| 好友备注名 | `matrix-contact-card`, `matrix-contact-alias`, `matrix-contact-alias-input`, `matrix-contact-alias-save`, `matrix-contact-alias-cancel` |
+| 好友管理 | `matrix-contact-card`, `matrix-contact-alias`, `matrix-contact-alias-input`, `matrix-contact-alias-save`, `matrix-contact-alias-cancel`, `matrix-contact-note`, `matrix-contact-pin`, `matrix-contact-archive`, `im-archived-contacts-toggle`, `matrix-archived-friends-toggle` |
 | 会话和筛选 | `matrix-room-row`, `matrix-chat-back`, `matrix-timeline`, `matrix-message`（`data-message-id` 为 Matrix 事件 ID）, `matrix-composer`, `matrix-send`, `im-filter-agent`, `im-filter-human` |
 | 私聊日期分隔与回到最新 | `matrix-chat-date`, `matrix-jump-to-latest`（离开底部时显示；追加新事件后提示有新消息） |
 | 复制 Matrix 消息 | 已解密的 `matrix-message` 内使用 `im-message-copy`，反馈使用 `matrix-copy-status` |
@@ -353,7 +353,7 @@ Confirming a named recipient for an Agent draft saves their exact Friends code f
 | 群聊发送人账号 | `matrix-group-message-sender-toggle`, `matrix-group-message-sender-id` |
 | 消息回应 | `matrix-react-<eventId>`, `matrix-react-picker-<eventId>`, `matrix-react-choice-<eventId>-<emoji>`, `matrix-reactions-<eventId>`, `matrix-reaction-<eventId>-<emoji>`, `matrix-reaction-error` |
 | 好友名片 | `matrix-contact-row`, `matrix-chat-contact`, `matrix-message-contact`, `matrix-contact-card`, `matrix-contact-send`, `matrix-contact-agent-directory`, `matrix-contact-account`, `matrix-contact-account-toggle`, `matrix-contact-mxid`, `matrix-contact-alias`, `matrix-display-name` |
-| 好友 Agent 与兼容预览 | `matrix-contact-agents-open`, `matrix-contact-agent-preview`, `matrix-preview-share-edit`, `matrix-preview-share-save`, `matrix-agent-friend-sharing-open` |
+| 好友 Agent 与兼容预览 | `matrix-contact-agents-open`, `matrix-contact-agents-received`, `matrix-contact-agents-shared`, `matrix-contact-shared-agent`, `matrix-contact-agent-preview`, `matrix-preview-share-edit`, `matrix-preview-share-save`, `matrix-agent-friend-sharing-open` |
 | 私聊详情和 @Agent | `matrix-chat-details`, `matrix-chat-details-panel`, `matrix-mention-open`, `matrix-mention-list`, `matrix-mention-option`, `matrix-mention-selected`, `matrix-mention-include-history`（默认关闭，仅用于本次提问）, `matrix-agent-message`, `matrix-own-agent-failure` |
 | 好友加密核验 | `matrix-verification`, `matrix-verify-open`, `matrix-verify-setup`, `matrix-verify-start`, `matrix-verify-accept`, `matrix-verify-match`, `matrix-verify-mismatch`, `matrix-verify-cancel` |
 | Agent 名片与分享 | `matrix-agent-panel`, `matrix-agent-panel-open`, `matrix-agents-waiting`, `federated-agent-cards`, `federated-agent-card`, `federated-agent-call-open`, `federated-agent-selector`, `federated-agent-select`, `federated-agent-skill-select`, `matrix-agent-share-edit`, `matrix-agent-share-save` |
@@ -368,7 +368,7 @@ Confirming a named recipient for an Agent draft saves their exact Friends code f
 
 Matrix chat keeps unsent text and quote IDs in the desktop renderer's local storage, partitioned by Matrix account and room. On the original Matrix device, explicit retry reuses the original transaction, recipient and content after the screen reloads. A new device can recover the draft and cannot retry the old transaction. A newer draft is retained when the original send resolves. Discarding an uncertain transaction requires a second confirmation. A definite local Agent rejection before sending clears the attempt, keeps the editable draft, and explicitly reports that the message was unsent.
 
-从聊天标题、消息头像或通讯录打开好友档案时，默认展示已同步的前三个 Agent，更多条目从 `matrix-contact-more-agents` 展开。`federated-agent-card` 对应一条授权可见的记录。名片展示已共享的名称、技能和已知状态，允许申请对话的条目提供 `federated-agent-call-open`。`matrix-agents-waiting` 表示尚未收到完整列表。首次请求进入所有者审批，已有授权按其有效期和范围使用。`matrix-agent-show-all-profiles` 可调整这位好友看到的范围。
+从聊天标题、消息头像或通讯录打开好友档案时，可以看完「对方共享给我」和「我共享给对方」两个列表。`federated-agent-card` 对应一条授权可见的记录。名片展示已共享的名称、技能和已知状态，允许申请对话的条目提供 `federated-agent-call-open`。`matrix-agents-waiting` 表示尚未收到完整列表。首次请求进入所有者审批，已有授权按其有效期和范围使用。`matrix-agent-show-all-profiles` 可调整这位好友看到的范围。申请与联系人管理的两种服务拓扑见[同服与跨服好友](personal/friendship-parity.md)。
 
 加密好友私聊和群聊可用回形针发送图片、音频和其他文件，也可用麦克风录制并试听语音。单份附件最多 20 MiB，单次录音最多 5 分钟。确认发送后才上传，失败可在当前会话重试同一附件。切换会话会保留当前账号和设备的附件草稿，退出或重启后清除。收到图片或语音后可在气泡中打开，也可用系统对话框保存附件。点已载入的图片（`matrix-media-image-open`）可查看大图（`matrix-image-viewer`）。文件卡显示文件名、扩展名和已知大小，点整张卡片即可保存（`matrix-media-save`）。
 

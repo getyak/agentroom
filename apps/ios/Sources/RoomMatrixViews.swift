@@ -24,6 +24,15 @@ struct RoomMatrixAccountView: View {
                     LabeledContent("Matrix ID", value: account.userId)
                     LabeledContent("Homeserver", value: account.homeserver.host() ?? "")
                 }
+                Section {
+                    Toggle("Share online status", isOn: Binding(get: { matrix.sharesPresence }, set: { enabled in
+                        Task { await matrix.setSharePresence(enabled, owner: owner, account: account) }
+                    }))
+                    .disabled(matrix.isBusy)
+                    .accessibilityIdentifier("room-matrix-share-presence")
+                } footer: {
+                    Text("Applies to this device. Your Matrix server may show your online status to people who share a room with you.")
+                }
                 Section("Encrypted history") {
                     SecureField("Recovery key", text: $recoveryKey)
                         .textInputAutocapitalization(.never)
@@ -180,9 +189,14 @@ struct RoomMatrixRoomList: View {
                 Section("Contact rooms") {
                     ForEach(contacts) { room in
                         NavigationLink {
-                            RoomMatrixContactView(matrix: matrix, owner: owner, room: room)
+                            RoomMatrixContactView(store: store, matrix: matrix, owner: owner, room: room)
                         } label: {
-                            HStack { RoomMatrixAvatarView(matrix: matrix, owner: owner, room: room); Text(verbatim: room.contactDisplayName) }
+                            let preference = store.matrixContactPreference(room, owner: owner, matrix: matrix)
+                            let alias = preference?.alias ?? ""
+                            HStack {
+                                RoomMatrixAvatarView(matrix: matrix, owner: owner, room: room)
+                                Text(verbatim: alias.isEmpty ? room.contactDisplayName : alias)
+                            }
                         }
                         .listRowBackground(Color.clear)
                         .accessibilityIdentifier("room-matrix-contact-\(room.id)")
@@ -197,14 +211,35 @@ struct RoomMatrixRoomList: View {
     }
 }
 
+extension RoomStore {
+    func matrixContactPreference(_ room: RoomMatrixRoom, owner: RoomMatrixOwner, matrix: RoomMatrixTransport) -> RoomContactPreference? {
+        guard matrixOwner == owner, matrix.owner == owner, let account = matrix.account, let peer = room.peer else { return nil }
+        let legacy = organization(of: .encryptedContact(account, peer: peer))
+        return matrix.contactPreference(room, owner: owner, legacy: legacy)
+    }
+}
+
 struct RoomMatrixContactView: View {
+    let store: RoomStore
     let matrix: RoomMatrixTransport
     let owner: RoomMatrixOwner
     let room: RoomMatrixRoom
 
     @Environment(\.scenePhase) private var scenePhase
-    @State private var showDetails = false
+    @State private var sheet: Sheet?
     @State private var check = UUID()
+
+    private enum Sheet: Identifiable {
+        case technicalDetails
+        case edit(RoomMatrixContactPreferenceTarget, RoomContactPreference, sessionID: UUID)
+
+        var id: String {
+            switch self {
+            case .technicalDetails: "details"
+            case .edit: "edit"
+            }
+        }
+    }
 
     private var inspection: RoomMatrixContactInspection.State {
         guard inspectionRequest != nil else { return .unavailable }
@@ -212,21 +247,25 @@ struct RoomMatrixContactView: View {
         return inspection.state
     }
 
-    private var isAvailable: Bool {
-        matrix.owner == owner && matrix.rooms.contains(where: { $0.id == room.id && $0.kind == .contact })
+    private var currentRoom: RoomMatrixRoom? {
+        guard store.matrixOwner == owner, matrix.owner == owner else { return nil }
+        return matrix.rooms.first { $0.id == room.id && $0.kind == .contact }
     }
 
     private var inspectionRequest: UUID? {
-        showDetails && isAvailable && scenePhase == .active ? check : nil
+        guard case .technicalDetails? = sheet, currentRoom != nil, scenePhase == .active else { return nil }
+        return check
     }
 
     var body: some View {
         Form {
-            if isAvailable {
+            if let room = currentRoom {
+                let preference = store.matrixContactPreference(room, owner: owner, matrix: matrix)
+                let alias = preference?.alias ?? ""
                 Section {
                     HStack(spacing: 13) {
                         RoomMatrixAvatarView(matrix: matrix, owner: owner, room: room, size: 56)
-                        Text(verbatim: room.contactDisplayName).font(.title2.weight(.semibold))
+                        Text(verbatim: alias.isEmpty ? room.contactDisplayName : alias).font(.title2.weight(.semibold))
                     }
                     .accessibilityElement(children: .combine)
                     .accessibilityAddTraits(.isHeader)
@@ -239,6 +278,15 @@ struct RoomMatrixContactView: View {
                     }
                     .accessibilityIdentifier("room-matrix-contact-history")
                 }
+                if let preference, let account = matrix.account {
+                    Section {
+                        Button("Edit contact", systemImage: "pencil") {
+                            let target = RoomMatrixContactPreferenceTarget(matrix: matrix, owner: owner, account: account, room: room)
+                            sheet = .edit(target, preference, sessionID: store.accountSessionID)
+                        }
+                        .accessibilityIdentifier("room-matrix-contact-edit")
+                    }
+                }
             } else {
                 ContentUnavailableView("Contact unavailable", systemImage: "person.crop.circle")
             }
@@ -246,9 +294,9 @@ struct RoomMatrixContactView: View {
         .navigationTitle("Matrix contact")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if isAvailable {
+            if currentRoom != nil {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { showDetails = true } label: {
+                    Button { sheet = .technicalDetails } label: {
                         Label("Contact details", systemImage: "ellipsis").labelStyle(.iconOnly)
                     }
                     .accessibilityIdentifier("room-matrix-contact-more")
@@ -256,7 +304,13 @@ struct RoomMatrixContactView: View {
             }
         }
         .toolbarVisibility(.hidden, for: .tabBar)
-        .sheet(isPresented: $showDetails) { technicalDetails }
+        .sheet(item: $sheet) { item in
+            switch item {
+            case .technicalDetails: technicalDetails
+            case .edit(let target, let preference, let sessionID):
+                RoomContactPreferencesEditor(store: store, preference: preference, accountSessionID: sessionID, matrixTarget: target)
+            }
+        }
         .task(id: inspectionRequest) {
             guard inspectionRequest != nil else { return }
             await matrix.inspectContact(roomID: room.id, owner: owner)
@@ -264,8 +318,8 @@ struct RoomMatrixContactView: View {
         .onChange(of: inspectionRequest) { _, request in
             if request == nil { matrix.closeContact(roomID: room.id, owner: owner) }
         }
-        .onChange(of: isAvailable) { _, available in
-            if !available { showDetails = false }
+        .onChange(of: currentRoom == nil) { _, unavailable in
+            if unavailable { sheet = nil }
         }
         .onDisappear { matrix.closeContact(roomID: room.id, owner: owner) }
     }
@@ -273,6 +327,19 @@ struct RoomMatrixContactView: View {
     private var technicalDetails: some View {
         NavigationStack {
             Form {
+                if let room = currentRoom, let account = matrix.account,
+                   matrix.permitsContactPreferences(room, owner: owner, account: account),
+                   let peer = room.peer,
+                   let server = peer.split(separator: ":", maxSplits: 1).dropFirst().first,
+                   let ownServer = account.userId.split(separator: ":", maxSplits: 1).dropFirst().first {
+                    Section {
+                        RoomContactTechnicalField(title: "Matrix server", value: String(server))
+                            .accessibilityIdentifier("room-matrix-contact-server")
+                        LabeledContent("Connection", value: server.lowercased() == ownServer.lowercased()
+                            ? String(localized: "Same Matrix server") : String(localized: "Federated Matrix server"))
+                            .accessibilityIdentifier("room-matrix-contact-service")
+                    }
+                }
                 switch inspection {
                 case .checking:
                     ProgressView("Checking acceptance notice")
@@ -281,7 +348,7 @@ struct RoomMatrixContactView: View {
                     Section {
                         Label("Acceptance notice unavailable", systemImage: "person.crop.circle.badge.questionmark")
                             .accessibilityIdentifier("room-matrix-contact-unavailable")
-                        if isAvailable {
+                        if currentRoom != nil {
                             Button("Check acceptance notice") { check = UUID() }
                                 .accessibilityIdentifier("room-matrix-contact-retry")
                         }
@@ -294,10 +361,6 @@ struct RoomMatrixContactView: View {
                             .accessibilityIdentifier("room-matrix-contact-checked")
                         RoomContactTechnicalField(title: "Matrix ID", value: peer)
                             .accessibilityIdentifier("room-matrix-contact-id")
-                        if let server = peer.split(separator: ":", maxSplits: 1).dropFirst().first {
-                            RoomContactTechnicalField(title: "Matrix server", value: String(server))
-                                .accessibilityIdentifier("room-matrix-contact-server")
-                        }
                     }
                 }
             }
@@ -305,7 +368,7 @@ struct RoomMatrixContactView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { showDetails = false }
+                    Button("Done") { sheet = nil }
                         .accessibilityIdentifier("room-matrix-contact-details-done")
                 }
             }

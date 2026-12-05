@@ -19,6 +19,8 @@ type Props = {
   actorCode: string;
   revision?: number;
   owner?: ReceivedAgentInvitation["owner"];
+  profileRoster?: boolean;
+  hasProfileAgentNames?: boolean;
   scope?: "pending";
   reloadVersion?: number;
   onSessionChanged?: () => void;
@@ -78,10 +80,10 @@ function matchingGrantNumbers(grants: ReturnType<typeof presentGrant>[]) {
 }
 
 export function ReceivedAgentInvitations(props: Props) {
-  return <AccountInvitations key={JSON.stringify([props.actorCode, props.owner?.code, props.scope])} {...props} />;
+  return <AccountInvitations key={JSON.stringify([props.actorCode, props.owner?.code, props.scope, props.profileRoster])} {...props} />;
 }
 
-function AccountInvitations({ actorCode, revision, owner, onOpen, scope, reloadVersion, onSessionChanged, receivedAgentResume }: Props) {
+function AccountInvitations({ actorCode, revision, owner, profileRoster, hasProfileAgentNames, onOpen, scope, reloadVersion, onSessionChanged, receivedAgentResume }: Props) {
   const { state } = useFriendsAccount();
   const [page, setPage] = useState<ReceivedAgentPage>();
   const [error, setError] = useState("");
@@ -95,6 +97,7 @@ function AccountInvitations({ actorCode, revision, owner, onOpen, scope, reloadV
   const [accessTime, setAccessTime] = useState(Date.now);
   const grantContextPrefix = useId();
   const heading = useRef<HTMLHeadingElement>(null);
+  const ownerCode = profileRoster ? owner?.code : undefined;
   const operation = useRef(false);
   const reconcileAfterOperation = useRef(false);
   const requestVersion = useRef(0);
@@ -128,10 +131,10 @@ function AccountInvitations({ actorCode, revision, owner, onOpen, scope, reloadV
     const version = ++requestVersion.current;
     const refreshWindow = async () => {
       if (scope === "pending" && document.hidden) return;
-      let next = await receivedAgents(actorCode, undefined, controller.signal, scope);
-      for (let depth = 1; depth < loadedPages.current && next.nextCursor; depth++) {
-        const following = await receivedAgents(actorCode, next.nextCursor, controller.signal, scope);
-        if (following.revision !== next.revision) return;
+      let next = await receivedAgents(actorCode, undefined, controller.signal, scope, ownerCode);
+      for (let depth = 1; next.nextCursor && (ownerCode || depth < loadedPages.current); depth++) {
+        const following = await receivedAgents(actorCode, next.nextCursor, controller.signal, scope, ownerCode);
+        if (following.revision !== next.revision) { if (ownerCode && !controller.signal.aborted) setPage(undefined); return; }
         next = { ...following, invitations: [...next.invitations, ...following.invitations] };
       }
       if (!await verifyPendingAccount(controller.signal) || controller.signal.aborted || requestVersion.current !== version) return;
@@ -142,14 +145,14 @@ function AccountInvitations({ actorCode, revision, owner, onOpen, scope, reloadV
     void refreshWindow().catch(error => {
       if (controller.signal.aborted || requestVersion.current !== version) return;
       if (error instanceof RequestError && error.code === "invalid_input") { setAvailable(false); return; }
-      if (error instanceof RequestError && [401, 409].includes(error.status)) {
+      if (ownerCode || error instanceof RequestError && [401, 409].includes(error.status)) {
         setPage(undefined);
-        if (scope === "pending" && (error.status === 401 || error.code === "friend_login_changed")) onSessionChanged?.();
+        if (scope === "pending" && error instanceof RequestError && (error.status === 401 || error.code === "friend_login_changed")) onSessionChanged?.();
       }
       setError(friendError(error));
     });
     return () => controller.abort();
-  }, [actorCode, attempt, onSessionChanged, reloadVersion, revision, scope, verifyPendingAccount]);
+  }, [actorCode, attempt, onSessionChanged, ownerCode, reloadVersion, revision, scope, verifyPendingAccount]);
 
   useEffect(() => {
     const reconcile = () => {
@@ -216,7 +219,8 @@ function AccountInvitations({ actorCode, revision, owner, onOpen, scope, reloadV
   });
 
   const invitations = (page?.invitations ?? []).filter(item => (!owner || item.owner.code === owner.code) &&
-    (scope !== "pending" || receivedAgentAccess(item, accessTime).status === "pending"));
+    (scope !== "pending" || receivedAgentAccess(item, accessTime).status === "pending") &&
+    (!ownerCode || item.status !== "declined" && !receivedAgentAccess(item, accessTime).shareExpired));
   const owners = new Map<string, { person: ReceivedAgentInvitation["owner"]; invitations: ReceivedAgentInvitation[] }>();
   for (const invitation of invitations) {
     const group = owners.get(invitation.owner.code);
@@ -282,6 +286,8 @@ function AccountInvitations({ actorCode, revision, owner, onOpen, scope, reloadV
   if (!available) return scope === "pending" ? <section className="friends-list" aria-label="Agent 邀请">
     <h2>Agent 邀请</h2><a className="web-button" href="/app?view=contacts">在联系人中查看</a>
   </section> : null;
+  if (ownerCode && !invitations.length && !error) return hasProfileAgentNames ? null :
+    <p className="friends-muted" role="status">{page ? "对方暂未共享 Agent。" : "正在读取共享…"}</p>;
   if (owner && !invitations.length && !page?.nextCursor && !error) return null;
   const Heading = scope === "pending" ? "h2" : "h3";
   return <section className="friends-list received-agent-invitations" aria-label="Agent 邀请" data-testid={scope === "pending" ? "web-agent-requests" : "received-agent-invitations"}>

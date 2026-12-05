@@ -61,11 +61,11 @@ export function ProfileActions({ profile, busy, showFollow = true, onFollow, onM
 
 type SocialProfileCardSource = { profile: SocialProfile; peer?: never } | {
   profile?: SocialProfile;
-  peer: { person: Person; agentNames?: string[] };
+  peer: { person: Person };
 };
 
-export function SocialProfileCard({ profile, origin, actions, labels, peer, preview = false }: SocialProfileCardSource & {
-  origin: string; actions?: ReactNode; labels?: ReactNode; preview?: boolean;
+export function SocialProfileCard({ profile, origin, actions, labels, peer, rosters, preview = false }: SocialProfileCardSource & {
+  origin: string; actions?: ReactNode; labels?: ReactNode; rosters?: ReactNode; preview?: boolean;
 }) {
   const person = peer ? profile?.person ?? peer.person : profile.person;
   const { bio, presence, agents } = profile ?? {};
@@ -84,7 +84,6 @@ export function SocialProfileCard({ profile, origin, actions, labels, peer, prev
   const presenceIndicator = badge && profile !== expiredProfile &&
     <small className="social-presence" data-presence={badge.state} data-testid="friends-profile-presence">{badge.label}</small>;
   const actionGroup = actions && <div className="social-profile-actions">{actions}</div>;
-  const AgentTitle = peer ? "h3" : "h4";
   return <article className={`social-profile profile-card-surface${peer ? " social-profile-peer" : ""}`} data-testid="friends-social-profile">
     <header className={`social-profile-header${peer ? "" : " profile-card-header"}`}>
       <span className="social-person-avatar" aria-hidden="true"><Avatar contact={friendPersonPortrait(person.code, person.name)} size="large" /></span>
@@ -98,8 +97,9 @@ export function SocialProfileCard({ profile, origin, actions, labels, peer, prev
       {peer && actionGroup}
     </header>
     {!peer && actionGroup}
-    {(!!agents?.length || !!peer?.agentNames?.length) && <section className="social-showcase" aria-label={peer ? "Agent" : "代表 Agent"}>
-      {!peer && <h3>代表 Agent</h3>}
+    {rosters}
+    {!!agents?.length && <section className="social-showcase" aria-label="代表 Agent">
+      <h3>代表 Agent</h3>
       {agents?.map((agent, index) => {
         const url = agent.cardToken && friendShareUrl(origin, { kind: "card", token: agent.cardToken });
         return <article className={`social-agent${!peer && index === 0 ? " social-agent-featured" : ""}`} key={agent.id ?? index} data-testid="friends-profile-featured-agent">
@@ -107,7 +107,7 @@ export function SocialProfileCard({ profile, origin, actions, labels, peer, prev
             {agent.portrait ? <Avatar size={peer ? "small" : "large"} contact={sharedAgentPortrait({
               name: agent.name, profile: agent.portrait,
             })} /> : <span aria-hidden="true" className="social-agent-avatar"><Bot size={peer ? 18 : 24} strokeWidth={1.55} /></span>}
-            <div><AgentTitle>{agent.name}</AgentTitle>{agent.description && <p>{agent.description}</p>}</div>
+            <div><h4>{agent.name}</h4>{agent.description && <p>{agent.description}</p>}</div>
           </div>
           {agent.sample && (peer ? <details className="social-agent-sample-disclosure">
             <summary>作品示例</summary><blockquote>{agent.sample}</blockquote>
@@ -118,12 +118,6 @@ export function SocialProfileCard({ profile, origin, actions, labels, peer, prev
           </a>)}
         </article>;
       })}
-      {peer?.agentNames?.map((name, index) => <article className="social-agent" key={`${name}-${index}`} data-testid="friends-peer-profile-agent">
-        <div className="social-agent-body">
-          <span aria-hidden="true" className="social-agent-avatar"><Bot size={18} strokeWidth={1.55} /></span>
-          <h3>{name}</h3>
-        </div>
-      </article>)}
     </section>}
   </article>;
 }

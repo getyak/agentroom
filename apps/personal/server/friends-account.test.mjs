@@ -61,6 +61,40 @@ async function login(client, outbox, email, name = '新账号') {
   return state;
 }
 
+test('the desktop Friends route forwards only recipient-scoped owned Agent shares', async t => {
+  const f = await fixture(t);
+  const root = await mkdtemp(join(tmpdir(), 'agentroom-desktop-contact-shares-'));
+  let app;
+  t.after(async () => {
+    await app?.close();
+    await rm(root, { recursive: true, force: true });
+  });
+  const { createPersonalServer } = await import('./index.mjs');
+  app = await createPersonalServer({
+    dataDir: root, port: 0, friendsOrigin: f.origin, autoGroupNetwork: false,
+    assistantManager: false, discoverLocalAgents: async () => ({ agents: [] }),
+  });
+  await app.listen();
+  const action = async (action, fields = {}) => {
+    const response = await fetch(`http://127.0.0.1:${app.address().port}/api/friends`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, ...fields }),
+    });
+    return { status: response.status, body: await response.json() };
+  };
+  const email = 'desktop-owner@example.test';
+  const { body: { challengeId } } = await action('auth-start', { email });
+  const owner = await action('auth-verify', { challengeId, code: f.outbox.get(email), name: 'Desktop owner' });
+  assert.equal(owner.status, 200);
+  const actorCode = owner.body.profile.code;
+  const peer = await login(f.desktop().client(), f.outbox, 'desktop-peer@example.test');
+  const recipientCode = peer.profile.code;
+  const scoped = await action('card-owned-shares', { actorCode, recipientCode });
+  assert.equal(scoped.status, 200);
+  assert.deepEqual(scoped.body.shares, []);
+  assert.equal((await action('card-owned-shares', { actorCode })).status, 400);
+  assert.equal((await action('card-owned-shares', { actorCode: recipientCode, recipientCode: actorCode })).status, 409);
+});
+
 test('request inbox decisions stay bound to the displayed browser account', async t => {
   const f = await fixture(t);
   const browser = async name => {

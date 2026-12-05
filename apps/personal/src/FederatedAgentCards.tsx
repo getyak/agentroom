@@ -1,4 +1,4 @@
-import { ChevronRight, MessageCircle, ShieldCheck } from "lucide-react";
+import { MessageCircle, ShieldCheck } from "lucide-react";
 import type { ReactNode } from "react";
 import { Avatar } from "./ContactAvatar";
 import type { FederatedAgentCandidate, FederatedAgentCard, FederatedAgentSelection, FederatedFriendAgentProfile, FederatedOutgoingCall, FederatedRemoteAgentCard } from "./federated-agent-contract";
@@ -48,18 +48,23 @@ export function FederatedAgentCards({ cards = [], profiles, names = [], profiles
     return { key: `profile:${key}`, id: key, name, avatar: avatar ?? card?.avatar ?? null, status, card };
   });
   const representedTargets = new Set(profileEntries.flatMap(({ card }) => card ? [card.targetKey] : []));
-  const representedNames = new Set([...cards.map(card => card.name), ...profileEntries.map(entry => entry.name)]);
   const unmatchedCards = cards.filter(card => !representedTargets.has(card.targetKey)).sort(compareAgentCards);
-  const namesOnly = [...new Set(names)].filter(name => !representedNames.has(name));
+  const representedNames = new Map<string, number>();
+  for (const { name } of [...profileEntries, ...unmatchedCards]) representedNames.set(name, (representedNames.get(name) ?? 0) + 1);
+  const namesOnly = names.filter(name => {
+    const covered = representedNames.get(name) ?? 0;
+    if (!covered) return true;
+    representedNames.set(name, covered - 1);
+    return false;
+  });
   const entries: DirectoryEntry[] = [
     ...profileEntries,
     ...unmatchedCards.map(card => ({ key: `card:${card.targetKey}`, id: card.agentId, name: card.name, avatar: card.avatar, card })),
-    ...namesOnly.map((name): DirectoryEntry => ({ key: `name:${name}`, id: name, name, avatar: null })),
+    ...namesOnly.map((name, index): DirectoryEntry => ({ key: `name:${name}:${index}`, id: name, name, avatar: null })),
   ];
-  if (compact && profilesSynced && !entries.length) return null;
-  const list = (items: DirectoryEntry[], testId?: string) =>
-    <ul className="contact-agent-list" role="list" data-testid={testId}>
-      {items.map(({ key, id, name, avatar, status, card }) => {
+  const list = entries.length > 0 &&
+    <ul className="contact-agent-list" role="list" data-testid="matrix-friend-agent-profile">
+      {entries.map(({ key, id, name, avatar, status, card }) => {
         const previous = card && outgoing.findLast(call => call.targetKey === card.targetKey);
         const awaiting = previous && (previous.state === "pending" || previous.state === null);
         const hasConversation = previous && !["denied", "expired", "revoked"].includes(previous.state ?? "");
@@ -84,17 +89,14 @@ export function FederatedAgentCards({ cards = [], profiles, names = [], profiles
         </li>;
       })}
     </ul>;
+  const title = compact ? "对方共享给我" : "好友的 Agent";
   return <section className={compact ? "contact-agent-directory contact-agent-directory-compact" : "contact-agent-directory"}
-    aria-label="好友的 Agent" data-testid="federated-agent-cards">
-    {!compact && <h3>好友的 Agent</h3>}
+    aria-label={title} data-testid={compact ? "matrix-contact-agents-received" : "federated-agent-cards"}>
+    <h3>{title}</h3>
     {!compact && onCall && cards.some(card => card.availability === "ready") && <p className="contact-agent-hint">首次对话需要好友审批。</p>}
-    {entries.length > 0 && list(compact ? entries.slice(0, 3) : entries, "matrix-friend-agent-profile")}
-    {compact && entries.length > 3 && <details className="contact-agent-more">
-      <summary data-testid="matrix-contact-more-agents">更多 Agent<ChevronRight size={14} aria-hidden="true" /></summary>
-      {list(entries.slice(3))}
-    </details>}
+    {list}
     {!profilesSynced ? <p className="contact-agent-empty" role="status" data-testid="matrix-agents-waiting">{waiting}</p> :
-      entries.length === 0 && <p className="contact-agent-empty" role="status">这位好友暂无可见的 Agent。</p>}
+      entries.length === 0 && <p className="contact-agent-empty" role="status">{compact ? "对方暂未共享 Agent。" : "这位好友暂无可见的 Agent。"}</p>}
   </section>;
 }
 

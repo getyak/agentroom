@@ -4,8 +4,12 @@ import {
   type MatrixClient, type Room, type ICreateRoomOpts,
 } from "matrix-js-sdk";
 import { CrossSigningKey, CryptoEvent, type CryptoApi } from "matrix-js-sdk/lib/crypto-api/index";
-import { mayCancelMatrixApproval, type MatrixMessage, type MatrixRoomSummary, type MatrixSnapshot } from "../../../../personal/src/matrix-contract";
+import { mayCancelMatrixApproval, type MatrixFriendPreview, type MatrixMessage, type MatrixRoomSummary, type MatrixSnapshot } from "../../../../personal/src/matrix-contract";
 import { MATRIX_GROUP_AGENT, readEnabledGroupAgent, type FederatedGroupAuthority, type FederatedRoomAuthority, type MatrixAgentAuthority } from "../../shared/matrix-agent-authority";
+import {
+  matrixContactPreferenceEventType, matrixContactPreferenceFields, matrixContactPreferenceKey, matrixContactPreferencePrefix,
+  readMatrixContactPreferenceData, type MatrixContactPreferenceChange, type MatrixContactPreferences,
+} from "../../../../personal/src/matrix-contact-preference";
 import { AGENT_DEVICE_EVENT, isFriendshipAgentEnvelope, readAgentDeviceEnvelope, type AgentDeviceEnvelope, type AgentDeviceIncoming, type AgentDeviceReceipt, type AgentDeviceSend } from "../../shared/matrix-agent-device";
 import {
   canSendMatrixText, contactAccepted, matchesPriorContactInvite, MATRIX_CONTACT_ACCEPT, MATRIX_CONTACT_ACCOUNT_DATA, MATRIX_CONTACT_AGENT_PREVIEW,
@@ -92,6 +96,8 @@ const directoryCommands = new Set<AbortController>();
 const guardedContactSends = new Map<string, { roomId: string; active: () => boolean; signal: AbortSignal }>();
 const compatibilityJobs = new Map<string, { receiptId: string; abort: AbortController; isCurrent(): boolean }>();
 let compatibilityClient: MatrixClient | undefined;
+const contactPreferenceKeys = new Map<string, string | Promise<string>>();
+const acknowledgedContactPreferences = new Map<string, MatrixContactPreferenceChange>();
 const shortRequestDeadlineMs = 32_000;
 
 type InboxEntry = { inboxId: string; sender: string; deviceId: string; curveKey: string; receivedAt: number; envelope: AgentDeviceEnvelope;
@@ -274,6 +280,11 @@ async function restore(session: MatrixSessionRecord, signal: AbortSignal, previo
     next.on(MatrixEventEvent.Decrypted, changed);
     next.on(RoomEvent.MyMembership, changed);
     next.on(RoomEvent.AccountData, changed);
+    next.on(ClientEvent.AccountData, event => {
+      if (client !== next || !event.getType().startsWith(`${matrixContactPreferencePrefix}.`)) return;
+      acknowledgedContactPreferences.delete(event.getType());
+      changed();
+    });
     next.on(RoomEvent.Redaction, (event, room) => {
       if (client === next) {
         const job = compatibilityJobs.get(room.roomId);
@@ -337,6 +348,8 @@ async function restore(session: MatrixSessionRecord, signal: AbortSignal, previo
       } catch { /* A copy that could not be saved cannot be dispatched. */ }
     });
     stopCompatibilityJobs();
+    contactPreferenceKeys.clear();
+    acknowledgedContactPreferences.clear();
     client = next;
     compatibilityClient = next;
     agentInboxKey = `${prefix}.agent-device-inbox`;
@@ -870,7 +883,11 @@ function roomSummary(room: Room): MatrixRoomSummary | undefined {
   const contactVerification = accepted && peerMxid ? verification?.view(room.roomId, peerMxid) : undefined;
   const preview = confirmedReceipt && peerMxid && contactVerification?.phase !== "verified" ? contactAgentPreview(room, peerMxid, confirmedReceipt) : undefined;
   const previewDraft = confirmedReceipt ? shareDraft(room.roomId) : undefined;
-  const alias = peerMxid && account ? localStorage.getItem(contactAliasKey(account, peerMxid)) : null;
+  const preferences = accepted && peerMxid && peerMembership === "join" && client
+    ? contactPreferences(client, peerMxid) : undefined;
+  const alias = preferences?.alias === undefined && peerMxid && account
+    ? localStorage.getItem(contactAliasKey(account, peerMxid))
+    : preferences?.alias;
   const peer = peerMxid ? room.getMember(peerMxid) : undefined;
   const last = encrypted && membership === "join" && (!contact || accepted) ? room.getLiveTimeline().getEvents().findLast(event =>
     event.getWireType() === EventType.RoomMessageEncrypted && !event.isRedacted() && !event.isDecryptionFailure() &&
@@ -883,6 +900,7 @@ function roomSummary(room: Room): MatrixRoomSummary | undefined {
     id: room.roomId, membership, encrypted,
     title: peerMxid ? matrixDisplayName(peerMxid, peer?.rawDisplayName ?? peer?.name) : room.name || room.roomId,
     ...(alias ? { alias } : {}),
+    ...(preferences && { contactPreferences: preferences }),
     ...(preview?.length ? { agentPreview: preview } : {}),
     ...(previewDraft?.preview && previewDraft.peerMxid === peerMxid && previewDraft.receiptId === confirmedReceipt
       ? { previewSelections: previewDraft.selections.map(({ visibilityVersion: _version, ...selection }) => selection) } : {}),
@@ -997,6 +1015,77 @@ function openContactRoom(peer: string, roomId: string, generation: string | unde
 function shareDraftKey(roomId: string) { return `${acceptancePrefix}agent-shares.${roomId}`; }
 function contactAliasKey({ homeserver, mxid }: NonNullable<MatrixSnapshot["account"]>, peer: string) {
   return `agentroom.matrix.contact-alias.${JSON.stringify([homeserver, mxid, peer])}`;
+}
+
+function contactPreferenceKey(active: MatrixClient, peer: string) {
+  const cached = contactPreferenceKeys.get(peer);
+  if (cached) return cached;
+  const pending = matrixContactPreferenceKey(peer).then(key => {
+    if (client === active) {
+      contactPreferenceKeys.set(peer, key);
+      changed();
+    }
+    return key;
+  });
+  contactPreferenceKeys.set(peer, pending);
+  void pending.catch(() => {
+    if (contactPreferenceKeys.get(peer) === pending) contactPreferenceKeys.delete(peer);
+  });
+  return pending;
+}
+
+function contactPreferences(active: MatrixClient, peer: string): MatrixContactPreferences | undefined {
+  const key = contactPreferenceKey(active, peer);
+  if (typeof key !== "string") return;
+  return Object.fromEntries(matrixContactPreferenceFields.flatMap(field => {
+    const type = matrixContactPreferenceEventType(key, field);
+    const change = acknowledgedContactPreferences.get(type) ??
+      readMatrixContactPreferenceData(field, active.store.getAccountData(type)?.getContent());
+    return change ? [[change.field, change.value]] : [];
+  }));
+}
+
+async function setContactPreference(
+  active: MatrixClient, roomId: string, peer: string, change: MatrixContactPreferenceChange, signal: AbortSignal,
+) {
+  const owner = active.getUserId(), device = active.getDeviceId();
+  if (!owner || !device) throw new MatrixActionError("请先登录 Matrix");
+  const room = active.getRoom(roomId);
+  const receipt = verifiedContactPeer(active, roomId) === peer && receipts.get(roomId)?.getId();
+  const assertCurrent = () => {
+    signal.throwIfAborted();
+    if (client !== active || account?.mxid !== owner || account.deviceId !== device ||
+        !room || active.getRoom(roomId) !== room || room.getMember(peer)?.membership !== KnownMembership.Join ||
+        !receipt || verifiedContactPeer(active, roomId) !== peer || receipts.get(roomId)?.getId() !== receipt) {
+      throw new MatrixActionError("好友或 Matrix 账号已变化，请重新打开联系人");
+    }
+  };
+  assertCurrent();
+  const type = matrixContactPreferenceEventType(await contactPreferenceKey(active, peer), change.field);
+  assertCurrent();
+  if (state !== "ready" || !liveSyncAt || Date.now() - liveSyncAt >= 60_000) {
+    throw new MatrixActionError("正在同步 Matrix 联系人，请稍后重试");
+  }
+  const token = active.getAccessToken();
+  if (!token) throw new MatrixActionError("请先登录 Matrix");
+  const origin = active.getHomeserverUrl();
+  const path = `/_matrix/client/v3/user/${encodeURIComponent(owner)}/account_data/${encodeURIComponent(type)}`;
+  const previous = active.store.getAccountData(type);
+  const response = await serverFetch(origin)(new URL(path, origin), {
+    method: "PUT", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ value: change.value }), signal: AbortSignal.any([signal, AbortSignal.timeout(shortRequestDeadlineMs)]),
+    cache: "no-store",
+  });
+  if (!response.ok) throw new MatrixActionError("联系人设置暂时无法同步，请重试");
+  const acknowledgement: unknown = await response.json();
+  if (!acknowledgement || typeof acknowledgement !== "object" || Array.isArray(acknowledgement)) {
+    throw new MatrixActionError("联系人设置暂时无法同步，请重试");
+  }
+  assertCurrent();
+  // A /sync that arrived during the write can already contain a more recent value.
+  if (active.store.getAccountData(type) === previous) acknowledgedContactPreferences.set(type, change);
+  changed();
+  return { snapshot: snapshot() };
 }
 
 function shareDraft(roomId: string): MatrixShareDraft | undefined {
@@ -1265,6 +1354,11 @@ async function registerMatrixAccount(auth: MatrixClient, username: string, passw
   }
 }
 
+function primaryFriendRoom(mxid: string) {
+  return snapshot().rooms.find(room => room.kind === "contact" && room.peerMxid === mxid && !room.primaryContactRoomId &&
+    !room.contactRemovalPending && room.membership !== "leave" && room.peerMembership !== "leave");
+}
+
 async function execute(command: MatrixRuntimeCommand, signal: AbortSignal): Promise<MatrixRuntimeResult> {
   if (command.action === "agent-authority") {
     const epoch = authorityEpoch;
@@ -1338,6 +1432,8 @@ async function execute(command: MatrixRuntimeCommand, signal: AbortSignal): Prom
     liveSyncAt = 0;
     receipts.clear(); receiptLookups.clear(); membershipLookups.clear(); confirming.clear();
     agentPreviews.clear();
+    contactPreferenceKeys.clear();
+    acknowledgedContactPreferences.clear();
     acceptancePrefix = undefined;
     return { snapshot: { ...snapshot(), notice } };
   }
@@ -1363,12 +1459,11 @@ async function execute(command: MatrixRuntimeCommand, signal: AbortSignal): Prom
     }
     case "contact-alias-set": {
       const peer = verifiedContactPeer(client, command.roomId);
-      if (!account || !peer) throw new MatrixActionError("请先确认这位好友");
-      if (command.name) localStorage.setItem(contactAliasKey(account, peer), command.name);
-      else localStorage.removeItem(contactAliasKey(account, peer));
-      changed();
-      return { snapshot: snapshot() };
+      if (!peer) throw new MatrixActionError("请先确认这位好友");
+      return setContactPreference(client, command.roomId, peer, { field: "alias", value: command.name || null }, signal);
     }
+    case "contact-preference-set":
+      return setContactPreference(client, command.roomId, command.peerMxid, command.change, signal);
     case "contact-preview-view":
       void refreshContactAgentPreview(client, command.roomId);
       return { snapshot: snapshot() };
@@ -1436,10 +1531,31 @@ async function execute(command: MatrixRuntimeCommand, signal: AbortSignal): Prom
       changed();
       return { snapshot: { ...snapshot(), notice: "已导入房间密钥，正在解密历史消息" } };
     }
+    case "friend-preview": {
+      if (command.mxid === account.mxid) throw new MatrixActionError("请选择其他账号");
+      const active = client;
+      const existing = primaryFriendRoom(command.mxid);
+      const preview: MatrixFriendPreview = { mxid: command.mxid };
+      if (existing) {
+        preview.name = existing.alias || matrixProfileName(existing.title);
+        preview.roomId = existing.id;
+        preview.relationship = existing.accepted ? "accepted" : existing.membership === "invite" ? "incoming" : "outgoing";
+      } else {
+        try {
+          const profile = await active.http.authedRequest<{ displayname?: string }>(
+            Method.Get, `/profile/${encodeURIComponent(command.mxid)}/displayname`, undefined, undefined,
+            { abortSignal: signal, localTimeoutMs: 5_000 },
+          );
+          preview.name = matrixProfileName(profile.displayname);
+        } catch { /* The exact address remains available if the remote profile is private or unreachable. */ }
+      }
+      signal.throwIfAborted();
+      if (client !== active) throw new MatrixActionError("Matrix 账号已变化，请重试");
+      return { snapshot: { ...snapshot(), friendPreview: preview } };
+    }
     case "friend-request": {
       if (command.mxid === account.mxid) throw new MatrixActionError("请选择其他账号");
-      const existing = snapshot().rooms.find(room => room.kind === "contact" && room.peerMxid === command.mxid && !room.primaryContactRoomId &&
-        !room.contactRemovalPending && room.membership !== "leave" && room.peerMembership !== "leave");
+      const existing = primaryFriendRoom(command.mxid);
       if (existing) return { snapshot: snapshot(existing.id) };
       const active = client;
       const generation = readContactRemoval(command.mxid)?.generation;

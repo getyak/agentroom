@@ -22,8 +22,9 @@ export type ReceivedAgentInvitation = {
 export type ReceivedAgentCursor = { createdAt: number; id: string };
 export type ReceivedAgentPage = { revision: number; invitations: ReceivedAgentInvitation[]; nextCursor?: ReceivedAgentCursor };
 
-export function receivedAgents(actorCode: string, before?: ReceivedAgentCursor, signal?: AbortSignal, scope?: "pending" | "conversations") {
-  return api<ReceivedAgentPage>("/friends", { action: "card-received", actorCode, ...(before && { before }), ...(scope && { scope }) }, "POST", signal);
+export function receivedAgents(actorCode: string, before?: ReceivedAgentCursor, signal?: AbortSignal, scope?: "pending" | "conversations", ownerCode?: string) {
+  return api<ReceivedAgentPage>("/friends", { action: "card-received", actorCode, ...(before && { before }), ...(scope && { scope }),
+    ...(ownerCode && { ownerCode }) }, "POST", signal);
 }
 
 export function answerReceivedAgent(actorCode: string, cardId: string, decision: "accept" | "decline") {

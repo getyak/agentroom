@@ -538,9 +538,18 @@ private extension RoomContactProfile.Relationship {
     }
 }
 
+struct RoomMatrixContactPreferenceTarget {
+    let matrix: RoomMatrixTransport
+    let owner: RoomMatrixOwner
+    let account: RoomMatrixAccount
+    let room: RoomMatrixRoom
+}
+
 struct RoomContactPreferencesEditor: View {
     let store: RoomStore
     let accountSessionID: UUID
+    let original: RoomContactPreference
+    let matrixTarget: RoomMatrixContactPreferenceTarget?
 
     @State private var preference: RoomContactPreference
     @State private var newLabel = ""
@@ -548,10 +557,27 @@ struct RoomContactPreferencesEditor: View {
     @State private var error: String?
     @Environment(\.dismiss) private var dismiss
 
-    init(store: RoomStore, preference: RoomContactPreference, accountSessionID: UUID) {
+    init(store: RoomStore, preference: RoomContactPreference, accountSessionID: UUID,
+         matrixTarget: RoomMatrixContactPreferenceTarget? = nil) {
         self.store = store
         self.accountSessionID = accountSessionID
+        self.original = preference
+        self.matrixTarget = matrixTarget
         _preference = State(initialValue: preference)
+    }
+
+    private var isCurrent: Bool {
+        guard store.accountSessionID == accountSessionID else { return false }
+        guard let target = matrixTarget else { return true }
+        return store.matrixOwner == target.owner && target.matrix.permitsContactPreferences(
+            target.room, owner: target.owner, account: target.account)
+    }
+
+    private var exceedsLength: Bool {
+        if matrixTarget != nil {
+            return preference.alias.unicodeScalars.count > 80 || preference.note.unicodeScalars.count > 512
+        }
+        return preference.alias.utf16.count > 64 || preference.note.utf16.count > 500
     }
 
     private var label: String {
@@ -598,9 +624,9 @@ struct RoomContactPreferencesEditor: View {
                 }
                 .listRowBackground(RoomTheme.surface)
                 Section {
-                    Toggle("Favorite contact", isOn: $preference.favorite)
+                    Toggle(matrixTarget == nil ? "Favorite contact" : "Pin contact", isOn: $preference.favorite)
                         .accessibilityIdentifier("room-contact-favorite")
-                    Toggle("Hide from Contacts", isOn: $preference.hidden)
+                    Toggle(matrixTarget == nil ? "Hide from Contacts" : "Archive contact", isOn: $preference.hidden)
                         .accessibilityIdentifier("room-contact-hide")
                 }
                 .listRowBackground(RoomTheme.surface)
@@ -623,14 +649,14 @@ struct RoomContactPreferencesEditor: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save", action: save)
-                        .disabled(saving || !label.isEmpty || preference.alias.utf16.count > 64 || preference.note.utf16.count > 500)
+                        .disabled(saving || !label.isEmpty || exceedsLength || !isCurrent)
                         .accessibilityIdentifier("room-contact-save")
                 }
             }
         }
         .interactiveDismissDisabled(saving)
-        .onChange(of: store.accountSessionID, initial: true) {
-            if store.accountSessionID != accountSessionID { dismiss() }
+        .onChange(of: isCurrent, initial: true) {
+            if !isCurrent { dismiss() }
         }
     }
 
@@ -648,7 +674,12 @@ struct RoomContactPreferencesEditor: View {
         Task {
             defer { saving = false }
             do {
-                try await store.saveContactPreference(draft, expectedSessionID: accountSessionID)
+                if let target = matrixTarget {
+                    try await target.matrix.saveContactPreference(draft, original: original, room: target.room,
+                        owner: target.owner, account: target.account, isCurrent: { isCurrent })
+                } else {
+                    try await store.saveContactPreference(draft, expectedSessionID: accountSessionID)
+                }
                 dismiss()
             } catch is CancellationError {
                 dismiss()

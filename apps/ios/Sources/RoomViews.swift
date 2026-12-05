@@ -84,6 +84,8 @@ struct RoomRootView: View {
             Task {
                 if let routeID = AgentRunActivityAttributes.routeID(for: url) {
                     if let chat = await store.openAgentRunActivity(routeID) { showChat(chat) }
+                } else if store.session != nil, RoomMatrixFriendAddress.peer(in: url.absoluteString) != nil {
+                    sheet = .matrixInvite(url.absoluteString)
                 } else {
                     await store.handleIncomingURL(url)
                 }
@@ -184,9 +186,11 @@ struct RoomRootView: View {
             case .account:
                 RoomAccountView(store: store, matrix: matrix, openChat: showChat)
             case .addFriend:
-                RoomAddFriendView(store: store)
+                RoomAddFriendView(store: store, matrix: matrix, openMatrixContact: showMatrixContact)
             case .scan:
-                RoomAddFriendView(store: store, opensScanner: true)
+                RoomAddFriendView(store: store, matrix: matrix, opensScanner: true, openMatrixContact: showMatrixContact)
+            case .matrixInvite(let address):
+                RoomAddFriendView(store: store, matrix: matrix, initialInput: address, openMatrixContact: showMatrixContact)
             case .friendCode:
                 RoomFriendCodeView(store: store) { sheet = nil }
             case .incomingInvite(let invite):
@@ -283,6 +287,13 @@ struct RoomRootView: View {
             } else {
                 ContentUnavailableView("Encrypted chats unavailable", systemImage: "lock")
             }
+        case .matrixContact(let peer, let owner, let sessionID):
+            if store.accountSessionID == sessionID, store.matrixOwner == owner,
+               let room = matrix.verifiedContact(for: peer, owner: owner) {
+                RoomMatrixContactView(store: store, matrix: matrix, owner: owner, room: room)
+            } else {
+                ContentUnavailableView("Contact unavailable", systemImage: "person.crop.circle")
+            }
         }
     }
 
@@ -301,6 +312,13 @@ struct RoomRootView: View {
         chatPath = [.chat(.init(chat, store: store))]
         sheet = nil
         tab = .chats
+    }
+
+    private func showMatrixContact(_ peer: String) {
+        guard let owner = store.matrixOwner, matrix.verifiedContact(for: peer, owner: owner) != nil else { return }
+        friendPath = [.matrixContact(peer, owner: owner, sessionID: store.accountSessionID)]
+        sheet = nil
+        tab = .friends
     }
 
     private func chatForDestination(_ id: String) -> RoomChat? {
@@ -381,6 +399,7 @@ private enum RoomWorkspaceDestination: Hashable {
     case chat(RoomChatVisit)
     case contact(RoomContactRoute)
     case encryptedChats(RoomMatrixOwner)
+    case matrixContact(String, owner: RoomMatrixOwner, sessionID: UUID)
 
     var chatID: String? {
         if case .chat(let visit) = self { return visit.chatID }
@@ -407,6 +426,7 @@ private enum RoomSheet: Identifiable {
     case account
     case addFriend
     case scan
+    case matrixInvite(String)
     case friendCode
     case incomingInvite(RoomInvitePreview)
     case sharedCard(RoomSharedPreview?)
@@ -419,6 +439,7 @@ private enum RoomSheet: Identifiable {
         case .account: "account"
         case .addFriend: "addFriend"
         case .scan: "scan"
+        case .matrixInvite(let address): "matrix-invite-\(address)"
         case .friendCode: "friendCode"
         case .incomingInvite(let invite): "invite-\(invite.code)"
         case .source: "source"
@@ -1317,11 +1338,13 @@ private struct RoomFriendsList: View {
 
     private enum Sheet: Identifiable {
         case edit(RoomContactRoute, RoomContactPreference)
+        case editMatrix(RoomMatrixContactPreferenceTarget, RoomContactPreference, sessionID: UUID)
         case share(String, URL, encrypted: Bool)
 
         var id: String {
             switch self {
             case .edit(let route, _): "edit-\(route.code)"
+            case .editMatrix(let target, _, _): "edit-matrix-\(target.room.id)"
             case .share(_, let url, _): url.absoluteString
             }
         }
@@ -1351,6 +1374,20 @@ private struct RoomFriendsList: View {
         }
     }
 
+    private struct EncryptedContact: Identifiable {
+        let room: RoomMatrixRoom
+        let preference: RoomContactPreference
+
+        var id: String { room.id }
+        var displayName: String { preference.alias.isEmpty ? room.contactDisplayName : preference.alias }
+
+        func matches(_ query: String) -> Bool {
+            query.isEmpty || ([room.title, preference.code, preference.alias] + preference.labels).contains {
+                $0.localizedStandardContains(query)
+            }
+        }
+    }
+
     private var contacts: [Contact] {
         let friends = Dictionary((store.friends + store.socialDirectoryContacts).map { ($0.id, $0) },
                                  uniquingKeysWith: { current, _ in current })
@@ -1368,13 +1405,16 @@ private struct RoomFriendsList: View {
         }
     }
 
-    private func matrixContacts(matching query: String) -> [RoomMatrixRoom] {
+    private var matrixContacts: [EncryptedContact] {
         guard let owner = store.matrixOwner, matrix.owner == owner else { return [] }
-        var shown = Set<String>()
-        return matrix.rooms.filter { room in
-            guard room.kind == .contact, let peer = room.peer,
-                  query.isEmpty || room.title.localizedStandardContains(query) || peer.localizedStandardContains(query) else { return false }
-            return shown.insert(peer).inserted
+        var shown = Set<Data>()
+        return matrix.rooms.compactMap { room in
+            guard let preference = store.matrixContactPreference(room, owner: owner, matrix: matrix),
+                  shown.insert(Data(preference.code.utf8)).inserted else { return nil }
+            return EncryptedContact(room: room, preference: preference)
+        }.sorted { lhs, rhs in
+            let order = lhs.displayName.localizedStandardCompare(rhs.displayName)
+            return order == .orderedSame ? lhs.id < rhs.id : order == .orderedAscending
         }
     }
 
@@ -1382,24 +1422,20 @@ private struct RoomFriendsList: View {
         let allContacts = contacts
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         let matrixAccount = matrix.owner == store.matrixOwner ? matrix.account : nil
-        let encryptedContacts = (filter.includesEncrypted ? matrixContacts(matching: query) : []).filter {
-            guard let matrixAccount, let peer = $0.peer else { return false }
-            return filter.includesEncrypted(matrixOrganization(peer, account: matrixAccount))
+        let allEncrypted = matrixContacts
+        let encryptedContacts = allEncrypted.filter { contact in
+            let preference = contact.preference
+            let organization = RoomDirectoryOrganization(pinned: preference.favorite, visibility: preference.hidden ? .archived : .active)
+            return contact.matches(query) && filter.includesEncrypted(organization, labels: preference.labels)
         }
-        let labels = Dictionary(allContacts.flatMap { $0.preference?.labels ?? [] }
+        let labels = Dictionary(((filter.scope == .encrypted ? [] : allContacts.flatMap { $0.preference?.labels ?? [] })
+            + allEncrypted.flatMap { $0.preference.labels })
             .map { (RoomContactPreference.labelKey($0), $0) }, uniquingKeysWith: { first, _ in first })
         let visible = allContacts.filter { filter.includes($0.preference) && $0.matches(query) }
-        let hasArchived = allContacts.contains { $0.preference?.hidden == true } || matrixAccount.map { account in
-            matrixContacts(matching: "").contains { contact in
-                contact.peer.map { matrixOrganization($0, account: account).visibility == .archived } == true
-            }
-        } == true
+        let hasArchived = allContacts.contains { $0.preference?.hidden == true } || allEncrypted.contains { $0.preference.hidden }
         let showsPins = query.isEmpty && filter == RoomContactDirectoryFilter()
         let pins = showsPins ? visible.filter { $0.preference?.favorite == true } : []
-        let encryptedPins = showsPins ? encryptedContacts.filter { contact in
-            guard let matrixAccount, let peer = contact.peer else { return false }
-            return matrixOrganization(peer, account: matrixAccount).pinned
-        } : []
+        let encryptedPins = showsPins ? encryptedContacts.filter { $0.preference.favorite } : []
         let pinIDs = Set(pins.map(\.id))
         let encryptedPinIDs = Set(encryptedPins.map(\.id))
         let rows = visible.filter { !pinIDs.contains($0.id) }
@@ -1424,9 +1460,9 @@ private struct RoomFriendsList: View {
                     }
                     if let owner = store.matrixOwner, let matrixAccount {
                         ForEach(encryptedPins) { contact in
-                            matrixContactLink(contact, owner: owner) {
-                                RoomPinnedIdentity(name: contact.title) {
-                                    RoomMatrixAvatarView(matrix: matrix, owner: owner, room: contact, size: RoomDirectoryMetrics.pinnedPortraitSize)
+                            matrixContactLink(contact.room, owner: owner) {
+                                RoomPinnedIdentity(name: contact.displayName) {
+                                    RoomMatrixAvatarView(matrix: matrix, owner: owner, room: contact.room, size: RoomDirectoryMetrics.pinnedPortraitSize)
                                 }
                             }
                             .buttonStyle(.plain)
@@ -1453,7 +1489,7 @@ private struct RoomFriendsList: View {
                     } else if !query.isEmpty {
                         ContentUnavailableView.search(text: query)
                             .listRowBackground(Color.clear)
-                    } else if !allContacts.isEmpty {
+                    } else if !allContacts.isEmpty || !allEncrypted.isEmpty {
                         RoomEmptyView(title: "No visible contacts", symbol: "person.2", detail: "Your contacts are hidden.",
                                       actionTitle: "Show archived contacts") { filter.showHidden = true }
                             .listRowBackground(Color.clear)
@@ -1472,13 +1508,12 @@ private struct RoomFriendsList: View {
                     if !encryptedRows.isEmpty, let owner = store.matrixOwner, let matrixAccount {
                         Section("Encrypted contacts") {
                             ForEach(encryptedRows) { contact in
-                                let preference = contact.peer.map { matrixOrganization($0, account: matrixAccount) }
-                                matrixContactLink(contact, owner: owner) {
-                                    RoomDirectoryRow(name: contact.contactDisplayName,
-                                                     detail: "",
-                                                     status: preference?.visibility == .archived ? String(localized: "Archived contact") : "",
-                                                     pinned: preference?.pinned == true) {
-                                        RoomMatrixAvatarView(matrix: matrix, owner: owner, room: contact, size: RoomDirectoryMetrics.portraitSize)
+                                matrixContactLink(contact.room, owner: owner) {
+                                    RoomDirectoryRow(name: contact.displayName,
+                                                     detail: contact.preference.labels.first ?? "",
+                                                     status: contact.preference.hidden ? String(localized: "Archived contact") : "",
+                                                     pinned: contact.preference.favorite) {
+                                        RoomMatrixAvatarView(matrix: matrix, owner: owner, room: contact.room, size: RoomDirectoryMetrics.portraitSize)
                                     }
                                 }
                                 .roomDirectoryListRow()
@@ -1538,6 +1573,8 @@ private struct RoomFriendsList: View {
             switch item {
             case .edit(let route, let preference):
                 RoomContactPreferencesEditor(store: store, preference: preference, accountSessionID: route.sessionID)
+            case .editMatrix(let target, let preference, let sessionID):
+                RoomContactPreferencesEditor(store: store, preference: preference, accountSessionID: sessionID, matrixTarget: target)
             case .share(let name, let url, let encrypted):
                 RoomContactSharingView(name: name, url: url, encrypted: encrypted)
             }
@@ -1562,12 +1599,6 @@ private struct RoomFriendsList: View {
             filter = RoomContactDirectoryFilter()
             search = ""
         }
-        .onChange(of: filter.scope) { _, scope in
-            if scope == .encrypted {
-                filter.label = nil
-                filter.showHidden = false
-            }
-        }
         .accessibilityIdentifier("room-friend-list")
     }
 
@@ -1586,17 +1617,15 @@ private struct RoomFriendsList: View {
                         .accessibilityIdentifier("room-contact-scope-\(scope)")
                 }
             }
-            if filter.scope != .encrypted {
-                if !tags.isEmpty {
-                    Picker("Contact tags", selection: $filter.label) {
-                        Text("Any tag").tag(nil as String?)
-                        ForEach(tags, id: \.self) { key in
-                            Text(labels[key] ?? key).tag(Optional(key))
-                                .accessibilityIdentifier("room-contact-tag-\(key)")
-                        }
+            if !tags.isEmpty {
+                Picker("Contact tags", selection: $filter.label) {
+                    Text("Any tag").tag(nil as String?)
+                    ForEach(tags, id: \.self) { key in
+                        Text(labels[key] ?? key).tag(Optional(key))
+                            .accessibilityIdentifier("room-contact-tag-\(key)")
                     }
-                    .accessibilityIdentifier("room-contact-tag-filter")
                 }
+                .accessibilityIdentifier("room-contact-tag-filter")
             }
             if hasHidden || filter.showHidden {
                 Toggle("Show archived contacts", isOn: $filter.showHidden)
@@ -1719,45 +1748,60 @@ private struct RoomFriendsList: View {
     private func matrixContactLink<Label: View>(_ contact: RoomMatrixRoom, owner: RoomMatrixOwner,
                                                @ViewBuilder label: () -> Label) -> some View {
         NavigationLink {
-            RoomMatrixContactView(matrix: matrix, owner: owner, room: contact)
+            RoomMatrixContactView(store: store, matrix: matrix, owner: owner, room: contact)
         } label: {
             label()
         }
     }
 
-    private func matrixOrganization(_ peer: String, account: RoomMatrixAccount) -> RoomDirectoryOrganization {
-        store.organization(of: .encryptedContact(account, peer: peer))
-    }
-
-    private func matrixActions(_ contact: RoomMatrixRoom, owner: RoomMatrixOwner, account: RoomMatrixAccount) -> [RoomRowAction] {
-        guard let peer = contact.peer else { return [] }
-        let preference = matrixOrganization(peer, account: account)
-        let archived = preference.visibility == .archived
+    private func matrixActions(_ contact: EncryptedContact, owner: RoomMatrixOwner, account: RoomMatrixAccount) -> [RoomRowAction] {
+        let preference = contact.preference
+        let target = RoomMatrixContactPreferenceTarget(matrix: matrix, owner: owner, account: account, room: contact.room)
         let sessionID = store.accountSessionID
-        let organize: (RoomDirectoryOrganization.Action) -> Void = { action in
-            guard matrix.owner == owner, matrix.account == account, matrix.rooms.contains(contact) else { return }
-            store.organize(.encryptedContact(account, peer: peer), action: action, sessionID: sessionID)
+        @MainActor func isCurrent() -> Bool {
+            store.accountSessionID == sessionID && store.matrixOwner == owner
+                && matrix.permitsContactPreferences(contact.room, owner: owner, account: account)
         }
-        return [
-            .pin("room-matrix-contact-pin-action", pinned: preference.pinned) { organize(.pin) },
-            .archive("room-matrix-contact-archive-action", title: archived ? "Restore contact" : "Archive contact",
-                     archived: archived) { organize(archived ? .restore : .archive) },
-            .init(id: "room-matrix-contact-share-action", title: "Share contact", symbol: "square.and.arrow.up",
-                  position: .trailing) {
-                if store.accountSessionID == sessionID, matrix.account == account {
-                    shareMatrixContact(contact, peer: peer, owner: owner)
+        @MainActor func update(_ field: WritableKeyPath<RoomContactPreference, Bool>, value: Bool) {
+            guard isCurrent(), let original = store.matrixContactPreference(contact.room, owner: owner, matrix: matrix) else { return }
+            var updated = original
+            updated[keyPath: field] = value
+            Task {
+                do {
+                    try await matrix.saveContactPreference(updated, original: original, room: contact.room,
+                        owner: owner, account: account, isCurrent: isCurrent)
+                } catch is CancellationError {
+                    return
+                } catch {
+                    if isCurrent() { store.errorMessage = error.localizedDescription }
                 }
             }
-        ].filter { !archived || $0.position != .leading }
+        }
+        return [
+            .pin("room-matrix-contact-pin-action", pinned: preference.favorite) { update(\.favorite, value: !preference.favorite) },
+            .archive("room-matrix-contact-archive-action", title: preference.hidden ? "Restore contact" : "Archive contact",
+                     archived: preference.hidden) { update(\.hidden, value: !preference.hidden) },
+            .init(id: "room-matrix-contact-edit-action", title: "Edit contact", symbol: "pencil") {
+                if isCurrent(), let current = store.matrixContactPreference(contact.room, owner: owner, matrix: matrix) {
+                    sheet = .editMatrix(target, current, sessionID: sessionID)
+                }
+            },
+            .init(id: "room-matrix-contact-share-action", title: "Share contact", symbol: "square.and.arrow.up",
+                  position: .trailing) {
+                if isCurrent() {
+                    shareMatrixContact(contact, owner: owner)
+                }
+            }
+        ].filter { !preference.hidden || $0.position != .leading }
     }
 
-    private func shareMatrixContact(_ contact: RoomMatrixRoom, peer: String, owner: RoomMatrixOwner) {
+    private func shareMatrixContact(_ contact: EncryptedContact, owner: RoomMatrixOwner) {
         let componentCharacters = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        let peer = contact.preference.code
         guard store.matrixOwner == owner, matrix.owner == owner,
-              matrix.rooms.contains(where: { $0.id == contact.id && $0.peer == peer && $0.contactGeneration == contact.contactGeneration }),
               let encoded = peer.addingPercentEncoding(withAllowedCharacters: componentCharacters),
               let url = URL(string: "https://matrix.to/#/" + encoded) else { return }
-        sheet = .share(contact.title, url, encrypted: true)
+        sheet = .share(contact.displayName, url, encrypted: true)
     }
 
     private func updatePreference(_ preference: RoomContactPreference, route: RoomContactRoute) {

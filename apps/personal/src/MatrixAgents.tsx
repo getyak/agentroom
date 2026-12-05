@@ -86,7 +86,8 @@ export function MatrixAgents({ roomId, act, bridge, onOpenAgent, onImported, dir
   const [identity, setIdentity] = useState<string>();
   const { view, perform, pending, error } = useRoomAgents({ roomId, act, bridge }, true);
   const readyView = view?.ready ? view : undefined;
-  const names = readyView?.profileNames ?? (readyView?.friendAgentProfiles === undefined ? legacyPreviewNames : []);
+  const names = readyView?.profileNames ?? (!directoryOnly && readyView?.friendAgentProfiles === undefined ? legacyPreviewNames : []);
+  const sharedNames = readyView?.sharedProfileNames ?? readyView?.shared?.cards.map(card => card.name) ?? [];
 
   function edit() {
     if (!view) return;
@@ -105,6 +106,14 @@ export function MatrixAgents({ roomId, act, bridge, onOpenAgent, onImported, dir
       outgoing={readyView?.outgoing} waiting={directoryOnly ? (view && !readyView ? "资料暂时无法读取。" : "正在同步…") :
         (readyView ? undefined : "正在同步好友的 Agent…")}
       onCall={onOpenAgent} onIdentity={readyView?.friendshipOnly ? undefined : card => setIdentity(card.targetKey)} />
+    {directoryOnly && <section className="contact-agent-directory contact-agent-outgoing" aria-label="我共享给对方" data-testid="matrix-contact-agents-shared">
+      <h3>我共享给对方</h3>
+      {sharedNames.length ? <ul className="contact-agent-list" role="list">
+        {sharedNames.map((name, index) => <li key={`${name}-${index}`} className="contact-agent-entry" data-testid="matrix-contact-shared-agent">
+          <strong dir="auto">{name}</strong>
+        </li>)}
+      </ul> : <p className="contact-agent-empty" role="status">{readyView ? "你暂未向对方共享 Agent。" : view ? "资料暂时无法读取。" : "正在同步…"}</p>}
+    </section>}
     {view?.ready && <>
       {identity && !view.friendshipOnly && <IdentityEditor key={identity} roomId={roomId} card={view.cards.find(card => card.targetKey === identity)}
         outbox={view.identityOutbox.filter(item => item.targetKey === identity)} perform={perform} pending={pending} error={error}
