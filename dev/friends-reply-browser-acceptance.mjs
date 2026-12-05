@@ -265,7 +265,14 @@ try {
     { name: 'Audio note.wav', mimeType: 'audio/wav', buffer: wave },
   ]);
   await groupComposer.fill('');
-  await groupComposer.press('Enter');
+  await expect(groupSend).toBeEnabled();
+  const [mediaResponse] = await Promise.all([
+    page.waitForResponse(response => response.request().method() === 'POST' &&
+      response.request().postDataJSON()?.action === 'group-send' &&
+      response.request().postDataJSON()?.content?.parts?.some(part => part.type === 'media')),
+    groupComposer.press('Enter'),
+  ]);
+  assert.equal(mediaResponse.status(), 200, (await mediaResponse.json()).error?.code);
   const album = page.getByTestId('friends-group-message').filter({ has: page.getByTestId('friends-media-open').filter({ hasText: 'First photo.png' }) });
   await expect(album.getByTestId('friends-media-open')).toHaveCount(3);
   const deliveredMedia = (await peerView()).messages.at(-1);

@@ -19,8 +19,8 @@ export function useFriendMediaDraft(actorCode: string, target: FriendMediaTarget
 
   const select = (selected: FileList) => {
     if (upload.current || files.length >= 10) return;
-    setFiles(previous => [...previous, ...Array.from(selected).slice(0, 10 - previous.length)
-      .map(file => ({ file, id: newFriendMediaID(), progress: 0 }))]);
+    const additions = Array.from(selected, file => ({ file, id: newFriendMediaID(), progress: 0 }));
+    setFiles(previous => [...previous, ...additions.slice(0, 10 - previous.length)]);
   };
 
   const remove = (id: string) => {

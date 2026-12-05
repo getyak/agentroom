@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import { APIError, connectionIdentity, id, now } from './store.mjs';
+import { APIError, connectionIdentity, digest, id, now } from './store.mjs';
 import { friendGroupID, SOURCE_WORK_LIFETIME } from './friends-groups.mjs';
 import { createPlayExecutor } from './play-executor.mjs';
 import { codexAuthSource } from './codex-isolation.mjs';
@@ -32,7 +32,7 @@ export class FriendsAgentHost {
     this.publishedAppearances = new Map();
     this.nextAppearanceSync = 0;
     this.executor = createPlayExecutor(store, {
-      deps, folder: 'friends-group-work', directoryPattern: friendGroupID,
+      deps, folder: 'friends-group-work', directoryPattern: friendGroupID, groupReplyFiles: true,
       authorize: job => this.authorize(job.roomId, job.agentId),
     });
   }
@@ -443,7 +443,7 @@ export class FriendsAgentHost {
     for (const binding of this.rows().filter(binding => binding.pendingRemove)) await this.notifyRemoval(binding);
     if (!this.rows().some(binding => binding.active)) return;
     const sessionRef = this.friends.session?.credentialRef;
-    const { jobs, avatarAppearances, messageReceiptVersion } = await this.friends.call({ action: 'group-work' }, this.stop.signal);
+    const { jobs, avatarAppearances, messageReceiptVersion, friendMediaVersion } = await this.friends.call({ action: 'group-work' }, this.stop.signal);
     if (!Array.isArray(jobs) || this.suspended || this.stop.signal.aborted || this.friends.session?.credentialRef !== sessionRef) return;
     if (avatarAppearances === true) this.syncAppearances(sessionRef);
     const available = new Set(this.rows().filter(row => row.active).map(row => row.id));
@@ -451,7 +451,7 @@ export class FriendsAgentHost {
     const job = [...resumes, ...jobs].find(item => item && available.has(item.agentId) && !this.sourceJobs.has(item.id) &&
       (item.access === 'source' ? this.sourceJobs.size < 4 : !this.legacyRun));
     if (!job) return;
-    const active = { agentId: job.agentId, sessionRef, controller: new AbortController(), messageReceiptVersion };
+    const active = { agentId: job.agentId, sessionRef, controller: new AbortController(), messageReceiptVersion, friendMediaVersion };
     if (job.access === 'source') this.sourceJobs.set(job.id, active);
     else this.legacyRun = active;
     active.task = this.executeJob(job, active).catch(() => {}).finally(() => {
@@ -499,7 +499,32 @@ export class FriendsAgentHost {
     return !grant || !this.store.get(sourceWork, grant.jobId) || Boolean(this.sourceJobs.get(grant.jobId)?.verify);
   }
 
-  async executeJob(job, { sessionRef, controller, messageReceiptVersion }) {
+  async stageReplyFiles(job, files, sessionRef, signal) {
+    const references = [];
+    for (const file of files) {
+      signal.throwIfAborted();
+      this.authorize(job.groupId, job.agentId);
+      const session = this.friends.session;
+      if (!session?.profileCode || session.credentialRef !== sessionRef) throw revoked();
+      const bytes = Buffer.from(file.text, 'utf8');
+      const start = await this.friends.call({ action: 'media-start', actorCode: session.profileCode, groupId: job.groupId,
+        id: file.id, name: file.name, mime: 'text/plain', bytes: bytes.length, sha256: digest(bytes) }, signal);
+      if (start.id !== file.id || ![0, bytes.length].includes(start.offset)) {
+        throw new APIError(502, 'group_media_unconfirmed', '群聊附件尚未确认');
+      }
+      if (start.offset === 0) {
+        const stored = await this.friends.call({ action: 'media-append', actorCode: session.profileCode, id: file.id,
+          offset: 0, base64: bytes.toString('base64') }, signal);
+        if (stored.id !== file.id || stored.offset !== bytes.length) {
+          throw new APIError(502, 'group_media_unconfirmed', '群聊附件尚未确认');
+        }
+      }
+      references.push({ type: 'media', id: file.id });
+    }
+    return references;
+  }
+
+  async executeJob(job, { sessionRef, controller, messageReceiptVersion, friendMediaVersion }) {
     const scoped = job.access === 'source';
     const work = scoped && (this.store.get(sourceWork, job.id) || this.store.put(sourceWork, {
       id: job.id, agentId: job.agentId, groupId: job.groupId, access: job.access, origin: this.friends.origin,
@@ -519,6 +544,7 @@ export class FriendsAgentHost {
         throw error;
       }
       let text = '';
+      let replyFiles = [];
       try {
         const local = this.authorize(job.groupId, job.agentId);
         const binding = this.store.require(bindings, job.agentId);
@@ -526,14 +552,17 @@ export class FriendsAgentHost {
         if (context.dining) {
           answer = { catalogSearch: true };
         } else {
-          const result = scoped ? await this.sourceRun(job, context, local, claim, signal) : await this.executor.execute(context, signal, {
+          const result = scoped ? await this.sourceRun(job, context, local, claim, signal) : await this.executor.execute({ ...context, acceptsReplyFiles: friendMediaVersion === 1 && messageReceiptVersion === 1 }, signal, {
             id: job.id, roomId: job.groupId, agentId: job.agentId, backend: 'codex', executionSnapshot: local.execution,
           });
           text = outputText(result);
+          if (friendMediaVersion === 1 && messageReceiptVersion === 1 && !scoped) {
+            replyFiles = (result?.replyFiles ?? []).map(file => ({ ...file, id: randomUUID() }));
+          }
         }
       } catch { /* Failed work is recorded without leaking CLI errors into the room. */ }
       if (signal.aborted) return;
-      answer ??= { text, failed: !text };
+      answer ??= { text, failed: !text && !replyFiles.length, ...(replyFiles.length && { replyFiles }) };
       if (scoped) this.store.put(sourceWork, { ...this.store.require(sourceWork, job.id), answer });
     }
     if (!signal.aborted && this.friends.session?.credentialRef === sessionRef) {
@@ -544,8 +573,10 @@ export class FriendsAgentHost {
             this.authorize(job.groupId, job.agentId, { requireReady: false });
           }
           const wantsReceipt = messageReceiptVersion === 1 && !answer.catalogSearch && !answer.failed;
+          const files = answer.replyFiles ? await this.stageReplyFiles(job, answer.replyFiles, sessionRef, signal) : [];
           const payload = wantsReceipt
-            ? { content: { version: 1, parts: [{ type: 'text', text: answer.text }] }, failed: false, receiptVersion: 1 }
+            ? { content: { version: 1, parts: [...(answer.text ? [{ type: 'text', text: answer.text }] : []), ...files] },
+                failed: false, receiptVersion: 1 }
             : answer;
           const result = await this.friends.call(answer.catalogSearch ? { action: 'group-dining-search', jobId: job.id, claim } :
             { action: 'group-finish', jobId: job.id, claim, ...payload }, signal);

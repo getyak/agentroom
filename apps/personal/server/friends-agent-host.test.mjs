@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { FriendsAgentHost } from './friends-agent-host.mjs';
-import { PersonalStore } from './store.mjs';
+import { APIError, PersonalStore } from './store.mjs';
 
 test('replacing a Friends group Agent share commits all retirement markers together', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'agentroom-atomic-group-share-'));
@@ -44,4 +44,49 @@ test('replacing a Friends group Agent share commits all retirement markers toget
     assert.deepEqual(store.get(kind, retired.id), { ...retired, active: false, pendingRemove: true });
   }
   assert.deepEqual(store.get(kind, unrelated.id), unrelated);
+});
+
+test('a Friends Agent publishes the same verified reply attachment when its completion response is lost', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'agentroom-group-reply-files-'));
+  const store = new PersonalStore(directory);
+  const account = 'AR-AAAA-BBBB-CCCC', groupId = 'group', agentId = 'published-agent', jobId = 'job';
+  const origin = 'https://friends.test', credentialRef = 'session-fixture';
+  const attempts = [];
+  let received = 0, appends = 0;
+  const friends = { origin, session: { profileCode: account, credentialRef }, async call(input) {
+    if (input.action === 'group-claim') return { context: { request: 'Please send notes' } };
+    if (input.action === 'media-start') {
+      assert.equal(input.groupId, groupId);
+      assert.equal(input.actorCode, account);
+      return { id: input.id, offset: received };
+    }
+    if (input.action === 'media-append') {
+      appends++;
+      const bytes = Buffer.from(input.base64, 'base64');
+      received = bytes.length;
+      assert.equal(bytes.toString(), '# Generated notes');
+      return { id: input.id, offset: received };
+    }
+    if (input.action === 'group-finish') {
+      attempts.push(input);
+      if (attempts.length === 1) throw new APIError(503, 'unconfirmed', 'The response disappeared');
+      return { state: 'finished', replyId: 'reply', receipt: { version: 1, state: 'committed', clientId: jobId, messageId: 'reply' } };
+    }
+    assert.fail(input.action);
+  } };
+  store.put('friend_group_binding', { origin, accountCode: account, groupId, id: agentId, active: true, contactId: 'agent' });
+  const host = new FriendsAgentHost(store, friends);
+  host.authorize = () => ({ execution: {} });
+  host.executor.execute = async context => {
+    assert.equal(context.acceptsReplyFiles, true);
+    return { markdown: 'Attached', replyFiles: [{ name: 'Notes.md', text: '# Generated notes' }] };
+  };
+  t.after(async () => { await host.close(); store.close(); await rm(directory, { recursive: true, force: true }); });
+  await host.executeJob({ groupId, agentId, id: jobId }, {
+    sessionRef: credentialRef, controller: new AbortController(), messageReceiptVersion: 1, friendMediaVersion: 1,
+  });
+  assert.equal(appends, 1);
+  assert.equal(attempts.length, 2);
+  assert.deepEqual(attempts[0], attempts[1]);
+  assert.equal(attempts[0].content.parts[1].type, 'media');
 });
