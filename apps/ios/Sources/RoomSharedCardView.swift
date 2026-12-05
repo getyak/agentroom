@@ -295,7 +295,7 @@ struct RoomContactAgentsView: View {
                 Section {
                     identity(profile, bio: content?.bio)
                         .modifier(RoomIdentitySurface())
-                        .listRowInsets(EdgeInsets())
+                        .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 10, trailing: 16))
                 }
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
@@ -322,10 +322,7 @@ struct RoomContactAgentsView: View {
                 RoomReceivedAgentListControls(store: store)
             }
         }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .background(RoomTheme.page.ignoresSafeArea())
-        .contentMargins(.top, 10, for: .scrollContent)
+        .roomList()
         .navigationTitle("Contact")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -511,24 +508,30 @@ struct RoomContactAgentsView: View {
         Section("Private contact details") {
             if let preference {
                 if !preference.alias.isEmpty {
-                    field("Private alias", preference.alias).accessibilityIdentifier("room-contact-private-alias")
+                    field("Private alias", preference.alias)
+                        .roomDirectoryListRow()
+                        .accessibilityIdentifier("room-contact-private-alias")
                 }
                 if !preference.note.isEmpty {
-                    field("Private note", preference.note).accessibilityIdentifier("room-contact-private-note")
+                    field("Private note", preference.note)
+                        .roomDirectoryListRow()
+                        .accessibilityIdentifier("room-contact-private-note")
                 }
                 if !preference.labels.isEmpty {
                     field("Contact tags", preference.labels.joined(separator: " · "))
+                        .roomDirectoryListRow()
                 }
             }
             Button {
                 guard store.contactProfile(for: route) != nil, let preferences = store.contactPreferences else { return }
                 sheet = .edit(preferences[route.code] ?? .init(code: route.code))
             } label: {
-                Label("Edit contact", systemImage: "person.crop.circle.badge.checkmark").frame(minHeight: 44)
+                RoomDirectoryActionLabel(title: "Edit contact", symbol: "person.crop.circle.badge.checkmark")
             }
+            .roomDirectoryListRow()
             .accessibilityIdentifier("room-edit-contact")
         }
-        .listRowBackground(RoomTheme.surface)
+        .listSectionSeparator(.hidden)
     }
 
     private func field(_ title: LocalizedStringKey, _ value: String) -> some View {
@@ -536,6 +539,8 @@ struct RoomContactAgentsView: View {
             Text(title).font(.caption).foregroundStyle(.secondary)
             Text(verbatim: value).font(.subheadline)
         }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 9)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
     }

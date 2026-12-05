@@ -715,3 +715,7 @@
 "This build supports test notifications from this iPhone." = "此版本支持在本机发送测试通知。";
 "Couldn’t enable notifications" = "未能开启通知";
 "Test notification requested" = "已请求发送测试通知";
+"Notifications allowed" = "已允许通知";
+"Open notification settings" = "打开系统通知设置";
+"Enabling notifications" = "正在开启通知";
+"Live Activities" = "实时活动";
