@@ -155,9 +155,10 @@
 .friends-workspace-panel { flex: 1; display: flex; flex-direction: column; min-height: 0; gap: 0; }
 .friends-workspace-panel > .friends-card { flex: 1; overflow: auto; border: 0; border-radius: 0; padding: clamp(16px, 4vw, 40px); }
 .friends-workspace-chat { flex: 1; display: flex; flex-direction: column; min-height: 0; gap: 0; }
-.friends-workspace-timeline { display: flex; flex-direction: column; gap: 14px; }
-.friends-workspace-chat .friends-message { border: 0; border-radius: 18px; border-end-start-radius: 7px; background: var(--pile-incoming); color: var(--pile-ink); padding: 10px 14px; }
-.friends-workspace-chat .friends-message.mine { border-end-start-radius: 18px; border-end-end-radius: 7px; background: var(--friends-fill); color: #fff; }
+.friends-workspace-timeline { display: flex; flex-direction: column; }
+.friends-workspace-timeline > * { flex: none; }
+.friends-workspace-timeline .im-peer-message-body > .friends-reply-context { margin: 0; }
+.friends-workspace-timeline .im-peer-message-controls .friends-reply-action { color: var(--im-muted); }
 .friends-workspace-chat > :is(.friends-muted, .friends-error) { margin-inline: clamp(18px, 4vw, 64px); }
 .friends-friendship-notice { display: grid; justify-items: center; gap: 8px; align-self: center; text-align: center; margin-block: 10px 16px; }
 .friends-friendship-notice time { font-size: .75rem; color: var(--im-muted, var(--pile-muted, #59645e)); }
