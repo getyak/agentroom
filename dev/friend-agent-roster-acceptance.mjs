@@ -34,7 +34,7 @@ const friendAgentProfiles = [
   { key: 'busy-profile', name: '写作助手', avatar: null, status: 'busy' },
 ];
 const roster = { ready: true, friendshipOnly: true, cards: [publication], friendAgentProfiles, candidates: [], shared: null,
-  requests: [], grants: [], artifacts: [], identityRequests: [], identityOutbox: [] };
+  sharedProfileNames: ['我的资料管理员', '我的行程助手'], requests: [], grants: [], artifacts: [], identityRequests: [], identityOutbox: [] };
 const browser = await chromium.launch({ headless: true, ...(process.platform === 'darwin' && { channel: 'chrome' }) });
 try {
   const page = await browser.newPage({ viewport: { width: 1180, height: 820 } });
@@ -77,7 +77,13 @@ try {
   await page.getByTestId('im-nav-contacts').click();
   await page.getByTestId('matrix-contact-row').click();
   const card = page.getByTestId('matrix-contact-card');
-  const rows = card.getByTestId('federated-agent-card');
+  const received = card.getByTestId('matrix-contact-agents-received');
+  const shared = card.getByTestId('matrix-contact-agents-shared');
+  const rows = received.getByTestId('federated-agent-card');
+  await expect(received).toContainText('对方共享给我');
+  await expect(shared).toContainText('我共享给对方');
+  await expect(shared.getByTestId('matrix-contact-shared-agent')).toHaveText(['我的资料管理员', '我的行程助手']);
+  await expect(shared.getByTestId('federated-agent-call-open')).toHaveCount(0);
   const account = card.getByTestId('matrix-contact-account-toggle');
   await expect(card.getByTestId('matrix-contact-server')).toBeHidden();
   await expect(card.getByTestId('matrix-contact-mxid')).toBeHidden();
@@ -89,14 +95,11 @@ try {
   await expect(card.getByTestId('matrix-agents-waiting')).toBeVisible();
   profiles = [];
   await page.evaluate(() => window.refreshRoster());
-  await expect(card.getByTestId('federated-agent-cards')).toBeHidden();
+  await expect(received).toContainText('对方暂未共享 Agent。');
   profiles = friendAgentProfiles;
   await page.evaluate(() => window.refreshRoster());
   await expect(rows).toHaveCount(4);
-  const moreAgents = card.getByTestId('matrix-contact-more-agents');
-  await expect(moreAgents).toBeVisible();
-  await expect(rows.filter({ hasText: '写作助手' })).toBeHidden();
-  await moreAgents.click();
+  await expect(rows.filter({ hasText: '写作助手' })).toBeVisible();
   await expect(rows.filter({ hasText: '资料助手' })).toHaveCount(2);
   for (const state of ['available', 'offline', 'setup', 'busy']) {
     await expect(card.getByTestId('federated-agent-status').and(card.locator(`[data-status="${state}"]`))).toBeVisible();
@@ -126,6 +129,7 @@ try {
   await page.getByTestId('personal-modal-close').click();
   await page.getByTestId('matrix-chat-contact').click();
   await expect(rows).toHaveCount(4);
+  await expect(shared.getByTestId('matrix-contact-shared-agent')).toHaveCount(2);
   await page.setViewportSize({ width: 390, height: 720 });
   await expect(card).toBeVisible();
   assert(await card.evaluate(node => node.scrollWidth <= node.clientWidth), 'Friend roster should fit the narrow profile');

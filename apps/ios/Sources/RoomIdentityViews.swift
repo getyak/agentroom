@@ -1037,10 +1037,14 @@ private struct RoomPairedWorkspaceView: View {
 
 struct RoomAddFriendView: View {
     let store: RoomStore
+    let matrix: RoomMatrixTransport
     var opensScanner = false
+    var initialInput: String? = nil
+    let openMatrixContact: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var input = ""
     @State private var preview: RoomInvitePreview?
+    @State private var matrixPeer: String?
     @State private var previewedInput = ""
     @State private var lookingUp = false
     @State private var requesting = false
@@ -1063,6 +1067,8 @@ struct RoomAddFriendView: View {
                     inputSection
                     if let preview, previewedInput == normalizedInput {
                         previewSection(preview)
+                    } else if let matrixPeer, previewedInput == normalizedInput {
+                        matrixPreviewSection(matrixPeer)
                     }
                 }
             }
@@ -1080,13 +1086,14 @@ struct RoomAddFriendView: View {
         .task {
             guard !prepared else { return }
             prepared = true
-            if opensScanner { await prepareScanner() }
+            if let initialInput { useQR(initialInput) }
+            else if opensScanner { await prepareScanner() }
         }
     }
 
     private var inputSection: some View {
         Section {
-            TextField("Friend code or invite link", text: $input)
+            TextField("Friend code, Matrix ID or invite link", text: $input)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .keyboardType(.URL)
@@ -1139,6 +1146,39 @@ struct RoomAddFriendView: View {
         }
     }
 
+    private func matrixPreviewSection(_ peer: String) -> some View {
+        Section("Friend preview") {
+            if let owner = store.matrixOwner, matrix.owner == owner {
+                if let room = matrix.verifiedContact(for: peer, owner: owner) {
+                    let alias = store.matrixContactPreference(room, owner: owner, matrix: matrix)?.alias ?? ""
+                    RoomIdentityRow(name: alias.isEmpty ? room.contactDisplayName : alias, detail: peer, kind: .person)
+                        .accessibilityIdentifier("room-matrix-friend-preview")
+                    Button("Open contact", systemImage: "person.crop.circle") { openMatrixContact(peer) }
+                        .accessibilityIdentifier("room-open-matrix-friend")
+                } else {
+                    RoomContactTechnicalField(title: "Matrix ID", value: peer)
+                        .accessibilityIdentifier("room-matrix-friend-preview")
+                    if let account = matrix.account {
+                        if account.userId.utf8.elementsEqual(peer.utf8) {
+                            Text("This is your Matrix account.").foregroundStyle(.secondary)
+                        } else {
+                            Text("Send or accept Matrix friend requests in Pile In on your Mac.")
+                                .foregroundStyle(.secondary)
+                        }
+                    } else {
+                        NavigationLink("Connect encrypted contacts") {
+                            RoomMatrixAccountView(store: store, matrix: matrix, owner: owner)
+                        }
+                    }
+                }
+            } else {
+                RoomContactTechnicalField(title: "Matrix ID", value: peer)
+                    .accessibilityIdentifier("room-matrix-friend-preview")
+                Text("Connect your Matrix account to open encrypted contacts.").foregroundStyle(.secondary)
+            }
+        }
+    }
+
     private var scanner: some View {
         ZStack(alignment: .topTrailing) {
             RoomCameraScanner { payload in
@@ -1186,10 +1226,20 @@ struct RoomAddFriendView: View {
         guard !submitted.isEmpty, !lookingUp, !requesting else { return }
         lookingUp = true
         preview = nil
+        matrixPeer = nil
+        let sessionID = store.accountSessionID
         Task {
-            preview = await store.previewInvite(submitted)
+            defer { lookingUp = false }
+            if let peer = RoomMatrixFriendAddress.peer(in: submitted) {
+                if let owner = store.matrixOwner { await matrix.refreshContacts(owner: owner) }
+                guard store.accountSessionID == sessionID, !Task.isCancelled else { return }
+                matrixPeer = peer
+            } else {
+                let result = await store.previewInvite(submitted)
+                guard store.accountSessionID == sessionID, !Task.isCancelled else { return }
+                preview = result
+            }
             previewedInput = submitted
-            lookingUp = false
         }
     }
 

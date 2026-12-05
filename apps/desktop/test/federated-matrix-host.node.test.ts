@@ -130,6 +130,21 @@ it("requires the original Matrix account and device for a contact card send", as
   expect(win.commands.some(command => command.action === "send")).toBe(false);
 });
 
+it("rejects contact preference writes from stale Matrix accounts and devices before sending to the runtime", async () => {
+  const { host } = await managedFixture();
+  await host.request({ action: "connect-managed" });
+  const win = electron.windows.at(-1)!;
+  const { deviceId, userId } = lastRestore().session;
+  const command = { action: "contact-preference-set", roomId: "!room:fixture.test",
+    peerMxid: "@carol:remote.test", change: { field: "pinned", value: true } };
+  expect(() => host.request({ ...command, expectedAccount: userId })).toThrow("请重新打开 Matrix 联系人");
+  await expect(host.request({ ...command, expectedAccount: "@earlier:fixture.test", expectedDeviceId: deviceId }))
+    .rejects.toThrow("Matrix 账号或设备已变化");
+  await expect(host.request({ ...command, expectedAccount: userId, expectedDeviceId: "earlier-device" }))
+    .rejects.toThrow("Matrix 账号或设备已变化");
+  expect(win.commands.some(item => item.action === "contact-preference-set")).toBe(false);
+});
+
 it("preserves a custom Matrix session when a managed connection is requested", async () => {
   const { host, account, open } = await managedFixture();
   await host.request({ action: "register", homeserver: "https://fixture.test", username: "owner", password: "synthetic" });

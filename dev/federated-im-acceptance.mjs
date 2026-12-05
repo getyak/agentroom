@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { mkdirSync, openSync, closeSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
@@ -90,7 +90,7 @@ async function homeserver(label, managedSecret) {
     server_name: serverName, public_baseurl: `${endpoint}/`, report_stats: false,
     pid_file: join(dir, 'synapse.pid'), signing_key_path: join(dir, 'signing.key'), media_store_path: join(dir, 'media'),
     tls_certificate_path: cert, tls_private_key_path: key,
-    suppress_key_server_warning: true, trusted_key_servers: [],
+    suppress_key_server_warning: true, trusted_key_servers: [], presence: { enabled: true },
     enable_registration: true, enable_registration_without_verification: true,
     federation_verify_certificates: false, ip_range_blacklist: [],
     ...(managedSecret && { jwt_config: { enabled: true, algorithm: 'HS256', secret: managedSecret,
@@ -177,7 +177,117 @@ async function assertMessage(page, text) {
   await page.getByTestId('matrix-message-text').filter({ hasText: text }).waitFor({ timeout: 30_000 });
 }
 
-async function verifyFriendPresence(a, b) {
+async function requestMatrixFriend(page, address, peer) {
+  await page.getByTestId('friends-search').fill(address);
+  await page.getByTestId('friends-find').click();
+  const preview = page.getByTestId('friends-matrix-result').filter({ hasText: peer });
+  await preview.waitFor({ timeout: 20_000 });
+  assert.equal(await page.getByTestId('matrix-outgoing').count(), 0, 'Preview must not send a request');
+  await preview.getByTestId('friends-matrix-request').click();
+  await page.getByTestId('matrix-outgoing').waitFor({ timeout: 20_000 });
+}
+
+async function readSyncedContactManagement(account, peer, expected) {
+  const login = await fetch(`${account.endpoint}/_matrix/client/v3/login`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ type: 'm.login.password', identifier: { type: 'm.id.user', user: account.mxid }, password: account.password }),
+  });
+  assert.equal(login.status, 200, 'The separate owner device must authenticate');
+  const { access_token: token } = await login.json();
+  const headers = { Authorization: `Bearer ${token}` };
+  try {
+    const key = createHash('sha256').update(peer).digest('hex');
+    for (const [field, value] of Object.entries(expected)) {
+      const type = `com.agentstudio.contact.preferences.v1.${key}.${field}`;
+      const url = `${account.endpoint}/_matrix/client/v3/user/${encodeURIComponent(account.mxid)}/account_data/${type}`;
+      const response = await fetch(url, { headers });
+      assert.equal(response.status, 200, `${field} must be saved in the owner's account`);
+      assert.deepEqual(await response.json(), { value });
+    }
+  } finally {
+    await fetch(`${account.endpoint}/_matrix/client/v3/logout`, { method: 'POST', headers });
+  }
+}
+
+async function verifyFriendshipParity(a, b) {
+  const evaluationId = randomBytes(12).toString('hex');
+  const message = '好友关系验收消息';
+  const alias = '好友关系验收备注';
+  const note = '这条笔记只保存在我自己的联系人资料里。';
+  const label = '验收标签';
+  await desktop('parity-recipient', async page => {
+    await matrixAccount(page, b.mxid, b);
+    const status = await page.evaluate(() => window.agentStudioPersonal.matrix({ action: 'status' }));
+    assert.equal(status.account.sharePresence, false);
+  }, evaluationId);
+  await desktop('parity-sender', async page => {
+    await matrixAccount(page, a.mxid, a);
+    await requestMatrixFriend(page, `https://matrix.to/#/${encodeURIComponent(b.mxid)}`, b.mxid);
+  }, evaluationId);
+  await desktop('parity-recipient', async page => {
+    await matrixAccount(page, b.mxid);
+    const invitation = page.getByTestId('matrix-invitation').filter({ hasText: a.mxid });
+    await invitation.getByTestId('matrix-accept').click({ timeout: 30_000 });
+    await page.getByTestId('matrix-composer').fill(message, { timeout: 40_000 });
+    await page.getByTestId('matrix-send').click();
+    await assertMessage(page, message);
+  }, evaluationId);
+  await verifyFriendPresence(a, b, { clientName: 'parity-sender', evaluationId, name: 'bob' });
+  await desktop('parity-sender', async page => {
+    await matrixAccount(page, a.mxid);
+    const friends = page.getByTestId('matrix-account');
+    await friends.getByTestId('matrix-room-row').click({ timeout: 30_000 });
+    await assertMessage(page, message);
+    await page.getByTestId('matrix-message-contact').first().click();
+    const card = page.getByTestId('matrix-contact-card');
+    assert.equal(await card.getByTestId('matrix-contact-server').isVisible(), false);
+    await card.getByTestId('matrix-contact-agents-received').waitFor();
+    await card.getByTestId('matrix-contact-agents-shared').waitFor();
+    await card.getByTestId('matrix-contact-account-toggle').click();
+    assert.equal(await card.getByTestId('matrix-contact-mxid').innerText(), b.mxid);
+    await card.getByTestId('matrix-contact-alias').click();
+    await card.getByTestId('matrix-contact-alias-input').fill(alias);
+    await card.getByTestId('matrix-contact-alias-save').click();
+    await card.getByTestId('matrix-contact-alias-form').waitFor({ state: 'hidden' });
+    await assertContactCard(page, alias);
+    await card.getByTestId('matrix-contact-note').click();
+    await card.getByTestId('matrix-contact-note-input').fill(note);
+    await card.getByTestId('matrix-contact-note-save').click();
+    await card.getByTestId('matrix-contact-private-note').filter({ hasText: note }).waitFor();
+    await card.getByTestId('contact-label-edit').click();
+    await card.getByTestId('contact-label-input').fill(label);
+    await card.getByTestId('contact-label-add').click();
+    await card.getByTestId('contact-label-edit').click();
+    const pin = card.getByTestId('matrix-contact-pin');
+    const archive = card.getByTestId('matrix-contact-archive');
+    await pin.click();
+    await page.waitForFunction(async peer => (await window.agentStudioPersonal.matrix({ action: 'status' }))
+      .rooms.find(room => room.peerMxid === peer)?.contactPreferences?.pinned === true, b.mxid);
+    await archive.click();
+    await page.waitForFunction(async peer => (await window.agentStudioPersonal.matrix({ action: 'status' }))
+      .rooms.find(room => room.peerMxid === peer)?.contactPreferences?.archived === true, b.mxid);
+    await readSyncedContactManagement(a, b.mxid, { alias, note, labels: [label], pinned: true, archived: true });
+    await archive.click();
+    await page.waitForFunction(async peer => (await window.agentStudioPersonal.matrix({ action: 'status' }))
+      .rooms.find(room => room.peerMxid === peer)?.contactPreferences?.archived === false, b.mxid);
+    await card.getByTestId('matrix-contact-account-toggle').click();
+    await page.getByTestId('personal-modal-close').click();
+
+    await openFriendsPanel(page);
+    const remove = friends.getByTestId('matrix-friend-remove');
+    await remove.click();
+    await friends.getByTestId('matrix-friend-remove-confirm').click();
+    await remove.waitFor({ state: 'hidden' });
+    await page.getByTestId('friends-search').fill(b.mxid);
+    await page.getByTestId('friends-find').click();
+    await page.getByTestId('friends-matrix-request').waitFor();
+    console.log('PASS friend preview, confirmation, encrypted message, cross-device preferences, removal and new invitation');
+  }, evaluationId);
+}
+
+async function verifyFriendPresence(a, b, {
+  clientName = 'alice', evaluationId, name = testFriendOnboarding ? 'Bob River' : 'bob',
+} = {}) {
   const login = await fetch(`${b.endpoint}/_matrix/client/v3/login`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ type: 'm.login.password', identifier: { type: 'm.id.user', user: b.mxid }, password: b.password }),
@@ -200,8 +310,7 @@ async function verifyFriendPresence(a, b) {
     assert.fail('Synthetic Matrix presence update stayed rate limited');
   };
   try {
-    await desktop('alice', async page => {
-      const name = testFriendOnboarding ? 'Bob River' : 'bob';
+    await desktop(clientName, async page => {
       await matrixAccount(page, a.mxid);
       await page.getByTestId('personal-modal').getByTestId('matrix-room-row').filter({ hasText: name }).click({ timeout: 30_000 });
       const header = page.getByTestId('matrix-chat-contact');
@@ -237,8 +346,8 @@ async function verifyFriendPresence(a, b) {
       }
       assert.equal(published, 'online');
       await setting.uncheck();
-      console.log('Matrix friend presence verified across two homeservers in chat, avatar, contact directory, and contact card');
-    });
+      console.log('PASS friend presence in chat, avatar, contact directory and contact card');
+    }, evaluationId);
   } finally {
     await fetch(`${b.endpoint}/_matrix/client/v3/logout`, { method: 'POST', headers });
   }
@@ -673,9 +782,7 @@ async function exercise(stage, { a, b, evaluationId }) {
       }, { friendAgentName, passiveAgentName, model: requestedAgentModel });
       assert.deepEqual(agents, [201, 201]);
     }
-    await page.getByTestId('friends-search').fill(b.mxid);
-    await page.getByTestId('friends-find').click();
-    await page.getByTestId('matrix-outgoing').waitFor({ timeout: 20_000 });
+    await requestMatrixFriend(page, b.mxid, b.mxid);
   }, evaluationId);
   else if (stage === 'bob-register') await desktop(label, async page => {
     await matrixAccount(page, b.mxid, b);
@@ -1399,22 +1506,29 @@ if (remoteClient) {
     if (process.argv.includes('--managed-friends')) {
       await managedFriends();
     } else {
-      const aHome = await homeserver('server-a'), bHome = await homeserver('server-b');
+      const parity = process.argv.includes('--friendship-parity');
+      const sameServer = parity && process.argv.includes('--same-homeserver');
+      const aHome = await homeserver('server-a'), bHome = sameServer ? aHome : await homeserver('server-b');
       const a = aHome.account('alice'), b = bHome.account('bob');
-      const evaluationId = randomBytes(12).toString('hex');
-      assert.notEqual(a.mxid.split(':').at(-1), b.mxid.split(':').at(-1));
-      const presence = process.argv.includes('--presence');
-      assert(!presence || !remote, 'The presence fixture runs both clients on one host');
-      const stages = presence ? ['alice-register', 'bob-register'] :
-        ['alice-register', 'bob-register', 'alice-restart', 'bob-restart', ...(testQuoteUnavailable && !remote ? ['alice-quote-redacted'] : []), ...(testReactions ? ['alice-reactions'] : [])];
-      for (const stage of stages) {
-        if (remote && stage.startsWith('alice-')) await remoteExercise(remote, runner, stage, { a, b, evaluationId });
-        else await exercise(stage, { a, b });
-      }
-      if (presence) await verifyFriendPresence(a, b);
-      else {
-        if (testFriendOnboarding && !remote) await verifyAgentRequest(a, b);
-        console.log(`Cross-homeserver encrypted friend request, approval, messages and restart verified ${remote ? 'across two desktop hosts' : 'on one host'}`);
+      assert.equal(aHome.serverName === bHome.serverName, sameServer);
+      if (parity) {
+        assert(!remote, 'Friendship parity uses isolated local homeservers');
+        await verifyFriendshipParity(a, b);
+      } else {
+        const evaluationId = randomBytes(12).toString('hex');
+        const presence = process.argv.includes('--presence');
+        assert(!presence || !remote, 'The presence fixture runs both clients on one host');
+        const stages = presence ? ['alice-register', 'bob-register'] :
+          ['alice-register', 'bob-register', 'alice-restart', 'bob-restart', ...(testQuoteUnavailable && !remote ? ['alice-quote-redacted'] : []), ...(testReactions ? ['alice-reactions'] : [])];
+        for (const stage of stages) {
+          if (remote && stage.startsWith('alice-')) await remoteExercise(remote, runner, stage, { a, b, evaluationId });
+          else await exercise(stage, { a, b });
+        }
+        if (presence) await verifyFriendPresence(a, b);
+        else {
+          if (testFriendOnboarding && !remote) await verifyAgentRequest(a, b);
+          console.log(`Cross-homeserver encrypted friend request, approval, messages and restart verified ${remote ? 'across two desktop hosts' : 'on one host'}`);
+        }
       }
     }
   } finally {

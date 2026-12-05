@@ -18,7 +18,18 @@
 .friends-card, .friends-list, .friends-result, .friends-invite-preview { border: 1px solid var(--friends-border); border-radius: 13px; padding: 12px; }
 .friends-card, .friends-list, .friends-field, .friends-chat { display: grid; gap: 9px; }
 .friends-chat[hidden] { display: none; }
-.friends-chat-contact { margin-inline-start: auto; min-height: 44px; }
+.friends-chat-avatar {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  padding: 3px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  cursor: pointer;
+}
+.friends-chat-avatar:hover { background: var(--im-hover, var(--pile-incoming)); }
+.friends-chat-avatar:focus-visible { outline: 2px solid var(--friends-accent); outline-offset: 1px; }
 .friends-peer-profile { align-content: start; gap: 16px; min-width: 0; }
 .friends-peer-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .friends-peer-details { position: relative; }
@@ -58,12 +69,20 @@
 .friends-contact-identity > .friends-field :is(input, button) { padding: 4px 7px; }
 .friends-peer-service, .friends-peer-service dd { margin: 0; }
 .friends-peer-service > div { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 12px; }
-.friends-peer-profile > .received-agent-invitations {
-  padding: 0;
-  border: 0;
+.friends-profile-rosters { display: grid; gap: 14px; min-width: 0; }
+.friends-profile-rosters > section {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding-block-start: 10px;
   border-block-start: 1px solid var(--friends-border);
-  border-radius: 0;
 }
+.friends-profile-rosters > section + section > h3 { color: var(--profile-muted); font-size: .855rem; }
+.friends-profile-rosters .received-agent-invitations { padding: 0; border: 0; }
+.friends-profile-agent-names { display: grid; gap: 3px; margin: 0; padding: 0; list-style: none; }
+.friends-profile-agent-names li { display: flex; align-items: center; gap: 9px; min-width: 0; padding-block: 6px; font-size: .875rem; }
+.friends-profile-agent-names svg { flex: none; color: var(--social-accent); }
+.friends-profile-agent-names span { min-width: 0; overflow-wrap: anywhere; }
 .friends-field { min-width: 0; }
 .friends-dining-form { display: grid; gap: 9px; margin-block: 8px; }
 .friends-portrait-label { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }

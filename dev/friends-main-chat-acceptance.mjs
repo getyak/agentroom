@@ -154,6 +154,7 @@ try {
   await page.getByTestId('im-nav-contacts').click();
   await page.getByTestId('im-search').fill('小林');
   await page.getByTestId(`im-tagged-friend-${peer.code}`).click();
+  await page.getByTestId('friends-peer-profile').getByTestId('friends-social-message').click();
   await expect(chat.getByTestId('friends-message')).toContainText('你好，小林！');
   await page.getByTestId('im-nav-chats').click();
   await row.click();

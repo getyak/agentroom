@@ -529,8 +529,14 @@ export class FederatedAgentUtility {
     }
     if (!profiles.size) return {};
     const now = this.clock();
-    const names = [...profiles.values()].filter(item => now - item.createdAt < friendAgentProfileLifetime).flatMap(profileNames);
-    return { profileNames: [...new Set(names)] };
+    return { profileNames: [...profiles.values()].filter(item => now - item.createdAt < friendAgentProfileLifetime).flatMap(profileNames) };
+  }
+
+  #sharedProfile(scope, directory, selected) {
+    const profile = this.store.get(ownProfiles, digest(scope.ownerMxid));
+    if (!profile) return { revision: 0, cards: [] };
+    return { epoch: profile.epoch, revision: profile.revision + (directory?.revision ?? 0),
+      cards: selected ? profile.cards.filter(card => selected.has(card.id)) : profile.cards };
   }
 
   #templateRuntimes() {
@@ -828,9 +834,15 @@ export class FederatedAgentUtility {
     const artifacts = this.host.artifactDrafts?.list(matchesRequest) ?? [];
     const workspaceEdits = this.host.workspaceEdits?.list(matchesRequest) ?? [];
     const identityRequests = groupRoomId ? [] : this.#deviceIdentityRequests(channel, scopeKey);
-    return { ready: true, cards, candidates: this.directory.candidates(owner.ownerMxid), shared: groupRoomId ? null : this.directory.view(scope), ...templateOptions,
+    const shared = groupRoomId ? null : this.directory.view(scope);
+    const profileSelection = groupRoomId ? null : this.directory.profileSelection(scope);
+    const sharedProfileNames = groupRoomId ? undefined : [...new Map([
+      ...this.#sharedProfile(scope, shared, profileSelection).cards.map(({ id, name }) => [id, name]),
+      ...(shared?.cards ?? []).map(({ agentId, name }) => [agentId, name]),
+    ]).values()];
+    return { ready: true, cards, candidates: this.directory.candidates(owner.ownerMxid), shared, ...templateOptions,
       ...(channel.friendshipOnly && { friendshipOnly: true }),
-      ...(groupRoomId ? {} : { sharedSelections: this.directory.selections(scope), showAllFriendProfiles: this.directory.profileSelection(scope) === null }),
+      ...(groupRoomId ? {} : { sharedSelections: this.directory.selections(scope), showAllFriendProfiles: profileSelection === null, sharedProfileNames }),
       ...(groupRoomId ? {} : this.#friendProfiles(channel, scopeKey)),
       requests, grants, artifacts, workspaceEdits, outgoing, identityOutbox, identityRequests };
   }
@@ -1027,12 +1039,8 @@ export class FederatedAgentUtility {
     if (action === 'profile-shared') {
       if (command.scope?.ownerMxid !== ownerMxid) throw changed();
       this.#deviceScope(owner, command.scope);
-      const profile = this.store.get(ownProfiles, digest(ownerMxid));
-      if (!profile) return { revision: 0, cards: [] };
       const directory = this.directory.view(command.scope);
-      const selected = this.directory.profileSelection(command.scope);
-      return { epoch: profile.epoch, revision: profile.revision + (directory?.revision ?? 0),
-        cards: selected ? profile.cards.filter(card => selected.has(card.id)) : profile.cards };
+      return this.#sharedProfile(command.scope, directory, this.directory.profileSelection(command.scope));
     }
     if (action === 'approval-inbox') return this.#approvalInbox(owner);
     if (action === 'owner-activity') return this.#ownerActivity(owner);

@@ -1702,6 +1702,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
         cardShareApproval: true,
         cardShareOnboarding: true,
         cardOwnedShares: true,
+        cardContactShares: true,
         cardAccessApprovals: true,
         cardSentRequests: true,
         cardShareExpiration: true,

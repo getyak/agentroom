@@ -1,4 +1,5 @@
 import CryptoKit
+import CoreFoundation
 import CoreGraphics
 import Foundation
 import MatrixRustSDK
@@ -16,6 +17,25 @@ struct RoomMatrixAccount: Codable, Equatable, Sendable {
     let homeserver: URL
     let userId: String
     let deviceId: String
+}
+
+enum RoomMatrixFriendAddress {
+    static func peer(in raw: String) -> String? {
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if isExact(value) { return value }
+        guard let parts = URLComponents(string: value), parts.scheme?.lowercased() == "https",
+              parts.host?.lowercased() == "matrix.to", parts.port == nil || parts.port == 443,
+              parts.user == nil, parts.password == nil, parts.percentEncodedPath == "/", parts.query == nil,
+              let fragment = parts.percentEncodedFragment, fragment.hasPrefix("/"),
+              let path = fragment.dropFirst().split(separator: "?", maxSplits: 1).first,
+              let peer = path.removingPercentEncoding, isExact(peer) else { return nil }
+        return peer
+    }
+
+    private static func isExact(_ value: String) -> Bool {
+        value.utf8.count <= 255 && value.wholeMatch(of: /@[^:\s\/?#]+:[^\s\/?#]+/) != nil
+            && value.unicodeScalars.allSatisfy { $0.properties.generalCategory != .control }
+    }
 }
 
 struct RoomMatrixRoom: Identifiable, Equatable, Sendable {
@@ -38,6 +58,99 @@ struct RoomMatrixRoom: Identifiable, Equatable, Sendable {
             }
         }
         return name.isEmpty ? String(localized: "Contact") : name
+    }
+}
+
+private enum MatrixContactPreferenceField: String, CaseIterable {
+    case alias, note, labels, pinned, archived
+
+    enum Value: Equatable {
+        case text(String), labels([String]), flag(Bool)
+
+        func encoded() throws -> String {
+            let value: Any = switch self {
+            case .text(let text): text.isEmpty ? NSNull() : text as Any
+            case .labels(let labels): labels
+            case .flag(let flag): flag
+            }
+            return String(decoding: try JSONSerialization.data(withJSONObject: ["value": value]), as: UTF8.self)
+        }
+    }
+
+    static func key(for peer: String) -> String {
+        SHA256.hash(data: Data(peer.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    func eventType(_ key: String) -> String {
+        "com.agentstudio.contact.preferences.v1.\(key).\(rawValue)"
+    }
+
+    func decode(_ raw: String) -> Value? {
+        guard raw.utf8.count <= 16_384,
+              let content = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any],
+              let value = content["value"] else { return nil }
+        switch self {
+        case .alias, .note:
+            if value is NSNull { return .text("") }
+            guard let text = value as? String, let normalized = normalizedText(text) else { return nil }
+            return .text(normalized)
+        case .labels:
+            guard let labels = value as? [String], let normalized = Self.normalizedLabels(labels) else { return nil }
+            return .labels(normalized)
+        case .pinned, .archived:
+            guard let flag = value as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID() else { return nil }
+            return .flag(flag.boolValue)
+        }
+    }
+
+    func value(in preference: RoomContactPreference) -> Value? {
+        switch self {
+        case .alias: normalizedText(preference.alias).map(Value.text)
+        case .note: normalizedText(preference.note).map(Value.text)
+        case .labels: Self.normalizedLabels(preference.labels).map(Value.labels)
+        case .pinned: .flag(preference.favorite)
+        case .archived: .flag(preference.hidden)
+        }
+    }
+
+    func apply(_ value: Value, to preference: inout RoomContactPreference) {
+        switch (self, value) {
+        case (.alias, .text(let text)): preference.alias = text
+        case (.note, .text(let text)): preference.note = text
+        case (.labels, .labels(let labels)): preference.labels = labels
+        case (.pinned, .flag(let flag)): preference.favorite = flag
+        case (.archived, .flag(let flag)): preference.hidden = flag
+        default: break
+        }
+    }
+
+    private func normalizedText(_ text: String) -> String? {
+        let note = self == .note
+        let normalized = (note ? text.replacingOccurrences(of: "\r\n", with: "\n") : text)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard normalized.unicodeScalars.count <= (note ? 512 : 80),
+              Self.isSafeText(normalized, allowsLineFeed: note) else { return nil }
+        return normalized
+    }
+
+    private static func normalizedLabels(_ values: [String]) -> [String]? {
+        guard values.count <= 12 else { return nil }
+        var labels: [String] = []
+        var keys = Set<String>()
+        for value in values {
+            let label = value.precomposedStringWithCompatibilityMapping.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !label.isEmpty, label.unicodeScalars.count <= 24, isSafeText(label) else { return nil }
+            if keys.insert(RoomContactPreference.labelKey(label)).inserted { labels.append(label) }
+        }
+        return labels
+    }
+
+    private static func isSafeText(_ text: String, allowsLineFeed: Bool = false) -> Bool {
+        text.unicodeScalars.allSatisfy { scalar in
+            if allowsLineFeed && scalar.value == 10 { return true }
+            return scalar.properties.generalCategory != .control && !(0x202A...0x202E).contains(scalar.value)
+                && !(0x2066...0x2069).contains(scalar.value)
+        }
     }
 }
 
@@ -88,6 +201,14 @@ struct RoomMatrixTextFilePreview: Identifiable {
 @MainActor
 @Observable
 final class RoomMatrixTransport {
+    private typealias PreferenceFields = [MatrixContactPreferenceField: MatrixContactPreferenceField.Value]
+
+    private struct PendingPreference {
+        let previous: MatrixContactPreferenceField.Value?
+        let value: MatrixContactPreferenceField.Value
+        let expires: ContinuousClock.Instant
+    }
+
     private(set) var account: RoomMatrixAccount?
     private(set) var rooms: [RoomMatrixRoom] = []
     private(set) var messages: [String: [RoomMatrixMessage]] = [:]
@@ -99,6 +220,8 @@ final class RoomMatrixTransport {
     private(set) var imagePreview: RoomMatrixImagePreview?
     private(set) var textFilePreview: RoomMatrixTextFilePreview?
     private(set) var contactInspection: RoomMatrixContactInspection?
+    private(set) var sharesPresence = false
+    private var contactPreferences: [String: PreferenceFields] = [:]
     var errorMessage: String?
 
     private(set) var owner: RoomMatrixOwner?
@@ -110,6 +233,9 @@ final class RoomMatrixTransport {
     @ObservationIgnored private var epoch = UUID()
     @ObservationIgnored private var selectedTimeline: MatrixOpenTimeline?
     @ObservationIgnored private var contactScopes: [String: ContactHistoryScope] = [:]
+    @ObservationIgnored private var syncedPreferences: [String: PreferenceFields] = [:]
+    @ObservationIgnored private var pendingPreferences: [String: [MatrixContactPreferenceField: PendingPreference]] = [:]
+    @ObservationIgnored private var savingPreferences = Set<String>()
     @ObservationIgnored private var contactScopeExpiry: Task<Void, Never>?
     @ObservationIgnored private var imagePreviewTask: Task<Void, Never>?
     @ObservationIgnored private var textFilePreviewTask: Task<Void, Never>?
@@ -195,9 +321,10 @@ final class RoomMatrixTransport {
             let matrix = try await Self.makeClient(home: saved.account.homeserver, device: saved.device)
             try Task.checkCancellation()
             try await matrix.restoreSession(session: saved.sdkSession)
+            let sharesPresence = await Self.configurePresence(matrix, saved: saved)
             try Task.checkCancellation()
             guard epoch == currentEpoch else { return }
-            activate(matrix, saved: saved, epoch: currentEpoch)
+            activate(matrix, saved: saved, sharesPresence: sharesPresence, epoch: currentEpoch)
         } catch {
             report("Couldn’t restore Matrix on this iPhone.", epoch: currentEpoch)
         }
@@ -329,11 +456,12 @@ final class RoomMatrixTransport {
         try Task.checkCancellation()
         guard epoch == currentEpoch, isCurrent() else { throw CancellationError() }
         try await matrix.restoreSession(session: saved.sdkSession)
+        let sharesPresence = await Self.configurePresence(matrix, saved: saved)
         guard try await authorize() else { throw CancellationError() }
         try Task.checkCancellation()
         guard epoch == currentEpoch, isCurrent() else { throw CancellationError() }
         try saved.insert()
-        activate(matrix, saved: saved, epoch: currentEpoch)
+        activate(matrix, saved: saved, sharesPresence: sharesPresence, epoch: currentEpoch)
     }
 
     @discardableResult
@@ -434,6 +562,94 @@ final class RoomMatrixTransport {
 
     func closeContact(roomID: String, owner: RoomMatrixOwner) {
         if self.owner == owner, contactInspection?.roomID == roomID { contactInspection = nil }
+    }
+
+    func verifiedContact(for peer: String, owner: RoomMatrixOwner) -> RoomMatrixRoom? {
+        guard self.owner == owner, let account else { return nil }
+        return rooms.first { room in
+            room.peer?.utf8.elementsEqual(peer.utf8) == true && permitsContactPreferences(room, owner: owner, account: account)
+        }
+    }
+
+    func contactPreference(_ room: RoomMatrixRoom, owner: RoomMatrixOwner,
+                           legacy: RoomDirectoryOrganization) -> RoomContactPreference? {
+        guard self.owner == owner, let account, let peer = room.peer,
+              permitsContactPreferences(room, owner: owner, account: account) else { return nil }
+        var preference = RoomContactPreference(code: peer, favorite: legacy.pinned, hidden: legacy.visibility == .archived)
+        for (field, value) in contactPreferences[MatrixContactPreferenceField.key(for: peer)] ?? [:] {
+            field.apply(value, to: &preference)
+        }
+        return preference
+    }
+
+    func permitsContactPreferences(_ room: RoomMatrixRoom, owner: RoomMatrixOwner, account: RoomMatrixAccount) -> Bool {
+        guard self.owner == owner, self.account == account, room.kind == .contact, let peer = room.peer,
+              !room.contactGeneration.isEmpty, let current = rooms.first(where: { $0.id == room.id && $0.kind == .contact }),
+              current.peer?.utf8.elementsEqual(peer.utf8) == true,
+              current.contactGeneration == room.contactGeneration else { return false }
+        return true
+    }
+
+    func saveContactPreference(_ draft: RoomContactPreference, original: RoomContactPreference,
+                               room entry: RoomMatrixRoom, owner: RoomMatrixOwner, account: RoomMatrixAccount,
+                               isCurrent: @MainActor () -> Bool) async throws {
+        guard let peer = entry.peer, draft.code.utf8.elementsEqual(peer.utf8), original.code.utf8.elementsEqual(peer.utf8),
+              let client, let verifier = contactVerifier else { throw CancellationError() }
+        let currentEpoch = epoch
+        let scopeIsCurrent = {
+            !Task.isCancelled && self.epoch == currentEpoch && isCurrent()
+                && self.permitsContactPreferences(entry, owner: owner, account: account)
+        }
+        guard scopeIsCurrent() else { throw CancellationError() }
+        let changes = try MatrixContactPreferenceField.allCases.compactMap { field -> (MatrixContactPreferenceField, MatrixContactPreferenceField.Value)? in
+            guard let new = field.value(in: draft) else {
+                throw RoomServerError(status: 0, message: String(localized: "Check the length and characters in the contact settings."))
+            }
+            return new == field.value(in: original) ? nil : (field, new)
+        }
+        guard !changes.isEmpty else { return }
+        let key = MatrixContactPreferenceField.key(for: peer)
+        guard savingPreferences.insert(key).inserted else {
+            throw RoomServerError(status: 0, message: String(localized: "This contact’s settings are already being saved."))
+        }
+        defer { if epoch == currentEpoch { savingPreferences.remove(key) } }
+        guard let room = try client.getRoom(roomId: entry.id),
+              let scope = try await verifier.historyScope(for: room),
+              scope.peer(for: account.userId)?.utf8.elementsEqual(peer.utf8) == true,
+              [scope.initiatorState.id, scope.recipientState.id] + scope.policyEventIds == entry.contactGeneration,
+              scopeIsCurrent() else { throw CancellationError() }
+        for (field, value) in changes {
+            guard scopeIsCurrent(), try await RoomMatrixContactVerifier.localScope(room, matches: scope),
+                  scopeIsCurrent() else { throw CancellationError() }
+            try await client.setAccountData(eventType: field.eventType(key), content: value.encoded())
+            guard scopeIsCurrent() else { throw CancellationError() }
+            // The SDK's account data store receives writes on the next sync.
+            pendingPreferences[key, default: [:]][field] = .init(previous: syncedPreferences[key]?[field], value: value,
+                                                                expires: .now.advanced(by: .seconds(45)))
+            contactPreferences[key, default: [:]][field] = value
+        }
+    }
+
+    func setSharePresence(_ enabled: Bool, owner: RoomMatrixOwner, account: RoomMatrixAccount) async {
+        guard self.owner == owner, self.account == account, let client, let session, !isBusy, enabled != sharesPresence else { return }
+        let currentEpoch = epoch
+        let previous = sharesPresence
+        isBusy = true
+        defer { finish(currentEpoch) }
+        do {
+            try RoomKeychain.save(enabled, key: session.presencePreferenceKey)
+            do {
+                try await client.setPresence(presence: enabled ? .online : .offline, immediate: false)
+            } catch {
+                // Keep the saved device preference and the SDK's sync setting aligned on retry.
+                try? RoomKeychain.save(previous, key: session.presencePreferenceKey)
+                throw error
+            }
+            guard epoch == currentEpoch else { return }
+            sharesPresence = enabled
+        } catch {
+            report(String(localized: "Couldn’t update Matrix presence sharing."), epoch: currentEpoch)
+        }
     }
 
     private func invalidateContactInspection() {
@@ -857,6 +1073,7 @@ final class RoomMatrixTransport {
                 errorMessage = "Removed the local Matrix sign-in data."
                 return
             }
+            RoomKeychain.remove(saved.presencePreferenceKey)
             let currentEpoch = epoch
             isBusy = true
             defer { finish(currentEpoch) }
@@ -902,6 +1119,10 @@ final class RoomMatrixTransport {
         contactScopeExpiry?.cancel()
         contactScopeExpiry = nil
         contactScopes.removeAll()
+        contactPreferences.removeAll()
+        syncedPreferences.removeAll()
+        pendingPreferences.removeAll()
+        savingPreferences.removeAll()
         session = nil
         self.owner = owner
         account = nil
@@ -909,15 +1130,34 @@ final class RoomMatrixTransport {
         errorMessage = nil
         isBusy = false
         hasSavedAccount = false
+        sharesPresence = false
     }
 
-    private func activate(_ client: Client, saved: MatrixSavedSession, epoch currentEpoch: UUID) {
+    private static func configurePresence(_ client: Client, saved: MatrixSavedSession) async -> Bool? {
+        let enabled = RoomKeychain.data(Bool.self, key: saved.presencePreferenceKey) ?? false
+        do {
+            // The SDK changes the local setting for future sync requests without calling the presence endpoint.
+            try await client.setPresence(presence: enabled ? .online : .offline, immediate: false)
+            return enabled
+        } catch {
+            return nil
+        }
+    }
+
+    private func activate(_ client: Client, saved: MatrixSavedSession, sharesPresence: Bool?, epoch currentEpoch: UUID) {
         self.client = client
         session = saved
         account = saved.account
+        self.sharesPresence = sharesPresence ?? false
         hasSavedAccount = true
         scheduleRoomRefresh(epoch: currentEpoch)
         syncTask = Task { [weak self] in
+            if sharesPresence == nil {
+                // Keep the account connected and recover with privacy enabled if local SDK configuration failed.
+                self?.report(String(localized: "Couldn’t update Matrix presence sharing."), epoch: currentEpoch)
+                do { try await client.setPresence(presence: .offline, immediate: false) }
+                catch { return }
+            }
             var fullState = true
             var backoffSeconds = 1
             while !Task.isCancelled, self?.epoch == currentEpoch {
@@ -1020,6 +1260,7 @@ final class RoomMatrixTransport {
                     available[index].contactGeneration = scope.map { [$0.state.initiatorState.id, $0.state.recipientState.id] + $0.state.policyEventIds } ?? []
                 }
             }
+            await refreshContactPreferences(client, contacts: available, epoch: currentEpoch)
             guard epoch == currentEpoch, !Task.isCancelled else { return }
             contactScopes = scopes
             scheduleContactScopeExpiry(epoch: currentEpoch)
@@ -1057,6 +1298,38 @@ final class RoomMatrixTransport {
             }
         }
         if epoch == currentEpoch { roomRefresh = nil }
+    }
+
+    private func refreshContactPreferences(_ client: Client, contacts: [RoomMatrixRoom], epoch currentEpoch: UUID) async {
+        let peers = Set(contacts.filter { !$0.contactGeneration.isEmpty }
+            .compactMap { $0.peer.map(MatrixContactPreferenceField.key(for:)) })
+        var next: [String: PreferenceFields] = [:]
+        for key in peers {
+            for field in MatrixContactPreferenceField.allCases {
+                guard epoch == currentEpoch, !Task.isCancelled else { return }
+                do {
+                    if let raw = try await client.accountData(eventType: field.eventType(key)), let value = field.decode(raw) {
+                        next[key, default: [:]][field] = value
+                    }
+                } catch {
+                    next[key, default: [:]][field] = syncedPreferences[key]?[field]
+                }
+            }
+        }
+        guard epoch == currentEpoch, !Task.isCancelled else { return }
+        syncedPreferences = next
+        pendingPreferences = pendingPreferences.filter { peers.contains($0.key) }
+        for (key, pending) in pendingPreferences {
+            for (field, write) in pending {
+                if next[key]?[field] == write.previous, write.expires > .now {
+                    next[key, default: [:]][field] = write.value
+                } else {
+                    pendingPreferences[key]?[field] = nil
+                }
+            }
+            if pendingPreferences[key]?.isEmpty == true { pendingPreferences[key] = nil }
+        }
+        if contactPreferences != next { contactPreferences = next }
     }
 
     private static func sortRooms(_ entries: [RoomMatrixRoom]) -> [RoomMatrixRoom] {
@@ -1387,6 +1660,13 @@ private struct MatrixSavedSession: Codable, Sendable {
     let device: MatrixLocalDevice
     let accessToken: String
     let refreshToken: String?
+
+    var presencePreferenceKey: String {
+        let identity = Data([owner.origin.absoluteString, owner.code, account.homeserver.absoluteString,
+                             account.userId, account.deviceId].joined(separator: "\0").utf8)
+        let fingerprint = SHA256.hash(data: identity).map { String(format: "%02x", $0) }.joined()
+        return "matrix-presence-" + fingerprint
+    }
 
     var sdkSession: Session {
         Session(accessToken: accessToken, refreshToken: refreshToken, userId: account.userId,

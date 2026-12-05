@@ -259,9 +259,10 @@ struct RoomContactDirectoryFilter: Equatable {
         scope == .encrypted || label == nil
     }
 
-    func includesEncrypted(_ preference: RoomDirectoryOrganization) -> Bool {
-        includesEncrypted && (showHidden || preference.visibility == .active)
-            && (scope != .favorites || preference.pinned)
+    func includesEncrypted(_ preference: RoomDirectoryOrganization, labels: [String] = []) -> Bool {
+        guard (showHidden || preference.visibility == .active), scope != .favorites || preference.pinned else { return false }
+        guard let label else { return true }
+        return labels.contains { RoomContactPreference.labelKey($0) == label }
     }
 
     func includes(_ preference: RoomContactPreference?) -> Bool {

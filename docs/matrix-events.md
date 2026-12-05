@@ -32,7 +32,9 @@ Mac 接受新的好友邀请并验证原有加密确认事件后，会另外发�
 
 好友会话提供 Matrix 表情或数字核验。用户可以在支持首次上传的 homeserver 上创建交叉签名身份。已有身份时需从其他受信设备恢复。好友详情的核验状态以 SDK 的当前交叉签名信任为依据。
 
-桌面在登录并开始同步后尝试为尚无交叉签名密钥的账号初始化身份。已有身份需要恢复时保留服务器上的密钥，聊天仍可用。在「Matrix 好友」设置公开显示名，其他成员同步后可见。联系人名片的备注按当前账号和设备保存，只用于本机显示和搜索。
+桌面在登录并开始同步后尝试为尚无交叉签名密钥的账号初始化身份。已有身份需要恢复时保留服务器上的密钥，聊天仍可用。在「Matrix 好友」设置公开显示名，其他成员同步后可见。
+
+已确认 Matrix 联系人的备注名、私人笔记、标签、置顶和归档保存在当前登录账号自己的 homeserver，通过该账号的全局 `account_data` 跨设备同步。每个对方账号和字段使用独立事件 `com.agentstudio.contact.preferences.v1.<对方完整 Matrix ID 的 UTF-8 SHA-256 小写十六进制>.<alias|note|labels|pinned|archived>`，内容为 `{value: …}`。备注名和笔记清空为 `null`，标签清空为 `[]`，取消置顶或归档为 `false`。字段缺少服务器记录时继续读取该客户端已有的本地设置。资料由当前账号的 homeserver 保管，仅通过该账号认证访问。[Matrix 账号数据](https://spec.matrix.org/latest/client-server-api/#put_matrixclientv3useruseridaccount_datatype)
 
 Mac 好友列表、聊天顶部和名片显示双方已加入的加密好友会话中，对方由 Matrix 服务器提供的在线、暂离或离线状态。服务器未提供状态、当前同步中断或对方离开好友会话时，界面隐藏状态。「设置 → 账号 → 共享 Matrix 在线状态」默认关闭，按本机的 Matrix 账号和设备保存。开启后，本机在常规同步中发布在线状态，Matrix 服务器可向同房间的成员分发。关闭后，本机停止发布，服务器按自己的规则更新该账号的状态，其他设备仍可发布。 [Matrix Presence](https://spec.matrix.org/latest/client-server-api/#presence)
 

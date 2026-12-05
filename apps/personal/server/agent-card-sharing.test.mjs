@@ -61,6 +61,57 @@ async function fixture(t) {
   } };
 }
 
+test('contact rosters expose only current shares between the exact verified friends', async t => {
+  const f = await fixture(t);
+  const owner = await f.login('roster-owner@example.test');
+  const friend = await f.login('roster-friend@example.test', true);
+  const other = await f.login('roster-other@example.test', true);
+  const [ownerCode, friendCode, otherCode] = [owner, friend, other].map(account => account.profile.code);
+  const owned = (recipientCode, auth = owner.auth) => f.ok('card-owned-shares', { actorCode: ownerCode, recipientCode }, auth);
+  const received = (ownerCode, auth = friend.auth) => f.ok('card-received', { actorCode: friendCode, ownerCode }, auth);
+  const email = async (recipient, options = {}) => (await f.create(owner.auth, { audience: 'email', recipient, ...options })).card;
+  const addressed = await email('roster-friend@example.test', { requireApproval: true });
+  const similar = await email('roster-other@example.test', { requireApproval: true });
+  assert.deepEqual((await owned(friendCode)).shares, []);
+  assert.deepEqual((await received(ownerCode)).invitations, []);
+  assert.deepEqual((await f.received(friend)).invitations.map(invitation => invitation.id), [addressed.id]);
+
+  const { relationship } = await f.ok('request', { code: friendCode, version: 0 }, owner.auth);
+  const accepted = await f.ok('respond', { code: ownerCode, version: relationship.version, decision: 'accept' }, friend.auth);
+  const direct = async options => (await f.create(owner.auth, { audience: 'friend', recipient: friendCode, ...options })).card;
+  const anotherGrant = await direct({});
+  const distinctAgent = await direct({ localAgentId: 'other-agent' });
+  const revoked = await direct({});
+  const expired = await direct({ shareDuration: '1d' });
+  const declined = await direct({});
+  const publicCard = (await f.create(owner.auth)).card;
+  await f.open(publicCard, {}, friend.auth);
+  await f.ok('card-revoke', { cardId: revoked.id }, owner.auth);
+  await f.ok('card-received-answer', { actorCode: friendCode, cardId: declined.id, decision: 'decline' }, friend.auth);
+  await f.ok('card-received-answer', { actorCode: friendCode, cardId: expired.id, decision: 'accept' }, friend.auth);
+  f.advance(86_400_001);
+
+  const outgoing = (await owned(friendCode)).shares;
+  const incoming = (await received(ownerCode)).invitations;
+  const expected = [addressed.id, anotherGrant.id, distinctAgent.id].sort();
+  assert.deepEqual(outgoing.map(share => share.id).sort(), expected);
+  assert.deepEqual(incoming.map(invitation => invitation.id).sort(), expected);
+  assert.equal(new Set(incoming.map(invitation => invitation.agent.name)).size, 1);
+  assert.equal(new Set(incoming.map(invitation => invitation.agent.id)).size, 2);
+  for (const row of incoming) assert.equal(outgoing.find(share => share.id === row.id)?.agentId, row.agent.id);
+  assert.equal(incoming.find(invitation => invitation.id === addressed.id).requiresApproval, true);
+  assert.deepEqual((await owned(otherCode)).shares, []);
+  assert.deepEqual((await received(otherCode)).invitations, []);
+  assert.equal((await f.raw('card-owned-shares', { actorCode: ownerCode, recipientCode: friendCode }, other.auth)).status, 409);
+  assert.equal((await f.raw('card-received', { actorCode: friendCode, ownerCode }, other.auth)).status, 409);
+  assert.ok((await f.ok('card-owned-shares', { actorCode: ownerCode }, owner.auth)).shares.some(share => share.id === similar.id));
+  assert.ok((await f.received(friend)).invitations.some(invitation => invitation.id === expired.id));
+
+  await f.ok('respond', { code: ownerCode, version: accepted.relationship.version, decision: 'remove' }, friend.auth);
+  assert.deepEqual((await owned(friendCode)).shares, []);
+  assert.deepEqual((await received(ownerCode)).invitations, []);
+});
+
 test('Agent share onboarding is an audience-scoped, immutable presentation snapshot', async t => {
   const f = await fixture(t);
   const owner = await f.login('guide-owner@example.test');

@@ -1,0 +1,54 @@
+name: Friendship parity
+
+on:
+  pull_request:
+    paths:
+      - 'apps/desktop/**'
+      - 'apps/personal/**'
+      - 'packages/**'
+      - 'dev/desktop-test-env.mjs'
+      - 'dev/federated-im-acceptance.mjs'
+      - '.github/workflows/friendship-parity.yml'
+      - 'pnpm-lock.yaml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: friendship-parity-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  friendship:
+    name: Friendship (${{ matrix.topology }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        topology: [same-server, two-homeservers]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install 'matrix-synapse[jwt]==1.164.1'
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @agentstudio/core build
+      - run: pnpm --filter @agentstudio/desktop build
+      - name: Run the same journey against isolated Synapse accounts
+        env:
+          TOPOLOGY: ${{ matrix.topology }}
+        shell: bash
+        run: |
+          export AGENTROOM_EVIDENCE_DIR="$RUNNER_TEMP/friendship-${TOPOLOGY}"
+          export AGENTROOM_SYNAPSE_PYTHON="$(command -v python)"
+          flags=(--friendship-parity)
+          if [[ "$TOPOLOGY" == same-server ]]; then flags+=(--same-homeserver); fi
+          xvfb-run -a node dev/federated-im-acceptance.mjs "${flags[@]}"

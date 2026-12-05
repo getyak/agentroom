@@ -100,6 +100,7 @@ export type FederatedRoomAgents = {
   friendshipOnly?: true;
   profileNames?: string[];
   friendAgentProfiles?: FederatedFriendAgentProfile[];
+  sharedProfileNames?: string[];
   showAllFriendProfiles?: boolean;
   ready: boolean; cards: FederatedRemoteAgentCard[]; candidates: FederatedAgentCandidate[];
   shared: FederatedAgentDirectorySnapshot | null; outgoing: FederatedOutgoingCall[];

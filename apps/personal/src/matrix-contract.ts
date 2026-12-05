@@ -1,6 +1,7 @@
 import { avatarChoices, normalizeAgentAvatar, type AgentAvatar } from "../server/agent-avatar.mjs";
 import type { AgentCallDuration, AgentIdentityProposalInput, AgentTemplateImport, FederatedAgentConversation, FederatedApproval, FederatedAgentSelection, FederatedGroupAgents, FederatedInvitationSelection, FederatedRoomAgents, FederatedWorkspaceEdit, ImportedAgent, OwnerAgentActivity, OwnerAgentActivityHistory } from "./federated-agent-contract";
 import type { WorkspaceReference } from "./conversation-state";
+import type { MatrixContactPreferenceChange, MatrixContactPreferences } from "./matrix-contact-preference";
 
 export const MATRIX_REACTION_EMOJI = ["👍", "❤️", "😂", "🎉", "🤔", "👀", "✅"] as const;
 export type MatrixReactionEmoji = typeof MATRIX_REACTION_EMOJI[number];
@@ -143,12 +144,14 @@ export type MatrixCommand = (MatrixAgentCommand
   | { action: "profile-name-set"; name: string }
   | { action: "presence-share-set"; enabled: boolean }
   | { action: "contact-alias-set"; roomId: string; name: string }
+  | { action: "contact-preference-set"; roomId: string; peerMxid: string; change: MatrixContactPreferenceChange }
   | { action: "contact-preview-view"; roomId: string }
   | { action: "contact-preview-share"; roomId: string; entries: { agentId: string; name: string; visibilityVersion: number }[] }
   | { action: "login"; homeserver: string; username: string; password: string }
   | { action: "register"; homeserver: string; username: string; password: string }
   | { action: "keys-export"; passphrase: string }
   | { action: "keys-import"; passphrase: string }
+  | { action: "friend-preview"; mxid: string }
   | { action: "friend-request"; mxid: string; note?: string }
   | { action: "group-create"; title: string; members: string[] }
   | { action: "group-invite"; roomId: string; mxid: string }
@@ -178,6 +181,7 @@ export interface MatrixRoomSummary {
   id: string;
   title: string;
   alias?: string;
+  contactPreferences?: MatrixContactPreferences;
   agentPreview?: string[];
   previewSelections?: FederatedAgentSelection[];
   kind: MatrixRoomKind;
@@ -231,10 +235,17 @@ export interface MatrixMessage {
   reactions?: { sender: string; senderName: string; emoji: MatrixReactionEmoji }[];
 }
 
+export type MatrixFriendPreview = {
+  mxid: string; name?: string;
+  relationship?: "accepted" | "incoming" | "outgoing";
+  roomId?: string;
+};
+
 export interface MatrixSnapshot {
   state: "signed-out" | "connecting" | "ready" | "offline";
   account?: { mxid: string; homeserver: string; deviceId?: string; managed?: boolean; displayName?: string; identityReady?: boolean; sharePresence?: boolean };
   profileAgents?: { id: string; name: string }[];
+  friendPreview?: MatrixFriendPreview;
   rooms: MatrixRoomSummary[];
   officialWelcomeRoom?: { roomId: string; joined: boolean; cardSent: boolean; left?: true };
   activeRoomId?: string;
