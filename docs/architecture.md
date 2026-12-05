@@ -2,6 +2,8 @@
 
 状态基线：`v0.2.0-alpha.1`。本文说明当前实现；标为「后续设计」的内容进入[实施方案](plans/architecture-evolution.md)，不代表已经上线。主仓库为 [getyak/agentroom](https://github.com/getyak/pile-in)。
 
+[IM 架构评估](personal/im-architecture.md)记录消息、权限、传输和客户端的现有边界与富消息对齐路线。
+
 ## 产品与运行范围
 
 Pile In 围绕同一份个人工作区组织联系人、对话、运行、决定与作品。阿屋 Roo 是首次进入的向导，复用现有联系人和执行系统。工作区由一台 Mac 上的 Electron 应用持有；外部模型、个人服务和其他设备按明确连接参与。
