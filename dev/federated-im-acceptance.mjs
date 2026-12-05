@@ -874,8 +874,14 @@ async function exercise(stage, { a, b, evaluationId }) {
       await page.getByTestId('matrix-agent-card-draft').filter({ hasText: mentionedCardName }).waitFor();
       assert.equal((await composer.inputValue()).trim(), mentionedCardCaption);
       await page.getByTestId('matrix-send').click();
-      await page.getByTestId('matrix-agent-card').filter({ hasText: mentionedCardName }).waitFor();
+      const sentCards = page.getByTestId('matrix-agent-card').filter({ hasText: mentionedCardName });
+      await sentCards.waitFor();
       await assertMessage(page, mentionedCardCaption);
+      await composer.fill('@Travel Research');
+      await choice.waitFor();
+      await composer.press('Enter');
+      await sentCards.nth(1).waitFor();
+      assert.equal(await composer.inputValue(), '', 'Returning from a standalone Agent result sends the card without a caption');
     }
     if (testOwnAgent) {
       const composer = page.getByTestId('matrix-composer');
@@ -908,11 +914,15 @@ async function exercise(stage, { a, b, evaluationId }) {
     await assertMessage(page, 'Federated encrypted reply after Alice restart');
     if (testAgentCardMention) {
       const shared = page.getByTestId('matrix-agent-card').filter({ hasText: mentionedCardName });
-      await shared.waitFor();
-      assert.equal(await shared.count(), 1);
-      assert.equal(await shared.getByTestId('matrix-agent-card-open').count(), 0);
+      await shared.nth(1).waitFor();
+      assert.equal(await shared.count(), 2);
+      await shared.last().click();
+      const details = page.getByTestId('matrix-agent-card-details');
+      await details.waitFor();
+      assert.equal(await details.getByTestId('matrix-agent-card-open').count(), 0);
+      await page.getByTestId('personal-modal-close').click();
       await assertMessage(page, mentionedCardCaption);
-      console.log('Agent card selected with @, delivered once with its caption and no new invocation access');
+      console.log('Both standalone and captioned Agent cards are discoverable without grant changes');
     }
     await page.getByTestId('im-nav-contacts').click();
     await page.getByTestId('matrix-contact-row').filter({ hasText: 'alice' }).click();
@@ -1052,10 +1062,11 @@ async function verifyAgentRequest(a, b) {
         const composer = alice.getByTestId('matrix-composer');
         await composer.fill('@Arrival');
         await alice.getByTestId('matrix-mention-option').filter({ hasText: friendAgentName }).click();
-        await alice.getByTestId('matrix-send').click();
+        await composer.press('Enter');
         await bob.getByTestId('personal-modal-close').click();
         const shared = bob.getByTestId('matrix-agent-card').filter({ hasText: friendAgentName });
-        await shared.getByTestId('matrix-agent-card-open').click({ timeout: 30_000 });
+        await shared.click({ timeout: 30_000 });
+        await bob.getByTestId('matrix-agent-card-details').getByTestId('matrix-agent-card-open').click();
         await alice.getByTestId('matrix-contact-agents-open').click();
         console.log('Agent card opened the already published Agent from the encrypted friend chat');
       } else await openCall.click();

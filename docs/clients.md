@@ -364,16 +364,18 @@ Matrix chat keeps unsent text and quote IDs in the desktop renderer's local stor
 
 好友档案在聊天标题、消息头像和通讯录都默认展示已同步的 Agent，包括仅供查看或暂不可用的 Agent。`federated-agent-card` 对应一条 Agent 记录，仅展示的 Agent 显示名称，可申请对话的条目用 `federated-agent-status` 显示目录最近同步的可用性。`matrix-agents-waiting` 表示尚未收到完整列表。可以申请对话的 Agent 提供 `federated-agent-call-open`。首次请求进入所有者审批，已有授权按其有效期和范围使用。`matrix-agent-show-all-profiles` 可调整这位好友看到的范围。
 
-加密好友私聊和群聊可用回形针发送图片、音频和其他文件，也可用麦克风录制并试听语音。单份附件最多 20 MiB，单次录音最多 5 分钟。确认发送后才上传，失败可在当前会话重试同一附件。切换会话会保留当前账号和设备的附件草稿，退出或重启后清除。收到图片或语音后可在气泡中打开，也可用系统对话框保存附件。
+加密好友私聊和群聊可用回形针发送图片、音频和其他文件，也可用麦克风录制并试听语音。单份附件最多 20 MiB，单次录音最多 5 分钟。确认发送后才上传，失败可在当前会话重试同一附件。切换会话会保留当前账号和设备的附件草稿，退出或重启后清除。收到图片或语音后可在气泡中打开，也可用系统对话框保存附件。点已载入的图片（`matrix-media-image-open`）可查看大图（`matrix-image-viewer`）。文件卡显示文件名、扩展名和已知大小，点整张卡片即可保存（`matrix-media-save`）。
 
 Matrix 私聊使用联系人昵称、人物头像和左右气泡。点击聊天标题或对方的消息头像时，名片在点击位置旁打开。联系人列表选中的好友在详情区显示同一张名片。从名片发送消息会回到已有的私聊，完整的 Matrix ID 可以在「Matrix 账号」中展开。好友申请通过后，名片同步可见的 Agent 名称。对话目录提供申请、查看待审申请和继续对话入口。「我 → 我的 Agent」可控制展示。好友 Agent 的首条消息进入主人审批，查看名片和申请普通对话均无需手动核验。群 Agent、身份文件和模板沿用加密身份核验。获准后的回复使用与本机 Agent 一样的气泡、Markdown、表格和代码块。在已接受的加密好友私聊中，点击输入栏的「请我的 Agent 回答」可选择已添加的本机 Agent。只有勾选近期私聊记录时，Agent 才会使用本条消息之前已解密且可见的近期消息。回答以标明归属的气泡回到原会话。执行失败时，仅发起者在对应消息下看到简短提示。
 
 
 ## Agent cards in encrypted friend chats
 
-在已建立的 Matrix 好友私聊和加密群聊里，输入 `@` 或点击 `matrix-mention-open` 可以搜索已保存、可分享的 Agent 与已添加的 Matrix 或 Pile In 好友。搜索支持名称、备注和账号标识。选中后可在 `matrix-agent-card-draft` 或 `matrix-contact-card-draft` 预览并移除名片。名片可以单独发送，也可以附言。`matrix-ask-agent` 仍用于在好友私聊中请本机 Agent 回答。
+在已建立的 Matrix 好友私聊和加密群聊里，输入 `@` 或点击 `matrix-mention-open` 可以搜索已保存、可分享的 Agent 与已添加的 Matrix 或 Pile In 好友。搜索支持名称、备注和账号标识。输入独立的 Agent 搜索词后，回车直接发送高亮的 Agent 名片。按 Tab 或点结果，先在 `matrix-agent-card-draft` 或 `matrix-contact-card-draft` 预览，再用回车或发送按钮发送。附言可选。已有附言时，第一次回车保留附言并选中名片。`matrix-ask-agent` 仍用于在好友私聊中请本机 Agent 回答。
 
-聊天中的 `matrix-agent-card` 显示头像、简介和已知的来源、配置模型、提供商与技能。头像使用分享的快照或内置头像。私聊中现有的 Agent 分享授权仍可通过 `matrix-agent-card-open` 打开原对话。
+聊天中的 `matrix-agent-card` 显示头像、名称和简介。所有能看到消息的人都可点卡片，打开 `matrix-agent-card-details` 查看分享时的完整资料。拥有原有分享入口的私聊收件人可在详情通过 `matrix-agent-card-open` 打开 Agent 对话。
+
+单独发送完整的 HTTP(S) 网页地址会显示 `matrix-web-link-card`。卡片只使用地址中的域名和路径，点击后在外部浏览器打开。正文中的地址、已有邀请和回复仍走原消息逻辑。其他卡片类型的呈现和版本设计见[聊天卡片设计](personal/chat-cards.md)。
 
 收到 `matrix-shared-contact-card` 后，可通过 `matrix-shared-contact-add` 核对账号并用 `matrix-shared-contact-confirm` 发送好友申请。已添加的好友可打开原聊天，已发送或收到的申请会显示对应状态。带好友码的 Pile In 名片会打开已保存的联系人档案，或在添加好友页填入好友码。好友码由收件人使用的同一 Friends 服务解析。
 

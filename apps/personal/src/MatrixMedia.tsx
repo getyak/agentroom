@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { AudioLines, Download, File as FileIcon, ImageIcon, Paperclip, X } from "lucide-react";
+import { Modal } from "./ConversationPanels";
 import { VoiceRecording } from "./VoiceRecording";
 import type { MatrixAction } from "./MatrixConversations";
 import { matrixMediaLimit, type MatrixMedia, type MatrixSnapshot } from "./matrix-contract";
@@ -115,6 +116,7 @@ export function MatrixMediaMessage({ media, eventId, scope, act }: {
   media: MatrixMedia; eventId: string; scope?: MediaScope; act: MatrixAction;
 }) {
   const [blob, setBlob] = useState<Blob>();
+  const [imageOpen, setImageOpen] = useState(false);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const busy = useRef(false);
@@ -135,18 +137,36 @@ export function MatrixMediaMessage({ media, eventId, scope, act }: {
     } catch (error) { setError(errorMessage(error, "无法下载附件")); }
     finally { busy.current = false; setPending(false); }
   }
+  const sizeOrDuration = media.duration !== undefined ? formatDuration(media.duration) : media.size !== undefined ? formatSize(media.size) : undefined;
+  const fileType = media.kind === "file" ? media.name.match(/\.([a-z0-9]{1,8})$/i)?.[1]?.toUpperCase() ?? "文件" : undefined;
+  const label = <>
+    <Icon size={18} aria-hidden="true" />
+    <span className="matrix-media-label">
+      <strong dir="auto">{media.name}</strong>
+      <small>{[fileType, sizeOrDuration].filter(Boolean).join(" · ")}</small>
+    </span>
+  </>;
   return <div className="matrix-chat-bubble matrix-media-message" data-testid="matrix-message-media" data-media-kind={media.kind}>
-    <div className="matrix-media-file">
-      <Icon size={18} aria-hidden="true" />
-      <div className="matrix-media-label">
-        <strong dir="auto">{media.name}</strong>
-        <small>{media.duration !== undefined ? formatDuration(media.duration) : media.size !== undefined ? formatSize(media.size) : ""}</small>
-      </div>
-      {scope && <button type="button" className="im-icon" data-testid="matrix-media-save" title="保存附件" aria-label="保存附件" disabled={pending}
-        onClick={() => void access("media-save")}><Download size={17} /></button>}
-    </div>
-    {url && media.kind === "image" && <img data-testid="matrix-media-image" src={url} alt={media.name}
-      onError={() => { setBlob(undefined); setError("此图片无法预览，可以保存附件。"); }} />}
+    {fileType && scope ?
+      <button type="button" className="matrix-media-file matrix-media-download" data-testid="matrix-media-save"
+        aria-label={`保存附件 ${media.name}`} disabled={pending} onClick={() => void access("media-save")}>
+        {label}<Download size={17} aria-hidden="true" />
+      </button> :
+      <div className="matrix-media-file">
+        {label}
+        {scope && <button type="button" className="im-icon" data-testid="matrix-media-save" title="保存附件" aria-label="保存附件" disabled={pending}
+          onClick={() => void access("media-save")}><Download size={17} /></button>}
+      </div>}
+    {url && media.kind === "image" && <>
+      <button type="button" className="matrix-media-image-open" data-testid="matrix-media-image-open"
+        aria-label={`放大图片 ${media.name}`} aria-haspopup="dialog" onClick={() => setImageOpen(true)}>
+        <img data-testid="matrix-media-image" src={url} alt={media.name}
+          onError={() => { setImageOpen(false); setBlob(undefined); setError("此图片无法预览，可以保存附件。"); }} />
+      </button>
+      {imageOpen && <Modal title={media.name} className="im-dialog matrix-message-dialog matrix-image-dialog" onClose={() => setImageOpen(false)}>
+        <img className="matrix-image-viewer" data-testid="matrix-image-viewer" src={url} alt={media.name} />
+      </Modal>}
+    </>}
     {url && media.kind === "audio" && <audio data-testid="matrix-media-audio" src={url} aria-label={media.name} controls preload="metadata"
       onError={() => { setBlob(undefined); setError("此音频无法播放，可以保存附件。"); }} />}
     {canPreview && scope && !url && <button type="button" className="im-text-button" data-testid="matrix-media-preview" disabled={pending}

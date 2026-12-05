@@ -94,6 +94,29 @@
   background: var(--im-well);
   color: var(--im-ink);
 }
+.matrix-agent-card-preview { text-align: start; cursor: pointer; }
+.matrix-agent-card-preview:hover { border-color: var(--im-blue); }
+.matrix-agent-card-preview:focus-visible { outline: 2px solid var(--im-blue); outline-offset: 2px; }
+.matrix-agent-card-summary { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.matrix-agent-card-summary > .matrix-agent-card-heading { flex: 1; }
+.matrix-agent-card-summary > svg { flex: none; color: var(--im-muted); }
+.matrix-agent-card-description {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  overflow: hidden; overflow-wrap: anywhere; font-size: 12px; line-height: 1.45; color: var(--im-muted);
+}
+.im-app .im-dialog.matrix-message-dialog.modal {
+  position: fixed; height: auto; max-height: calc(100dvh - 24px); margin: auto;
+}
+.im-app .im-dialog.matrix-message-dialog .modal-inner { height: auto; max-height: calc(100dvh - 24px); }
+.im-app .im-dialog.matrix-message-dialog .modal-header h2 { overflow-wrap: anywhere; min-width: 0; }
+.im-app .im-dialog.matrix-card-dialog.modal { width: min(24rem, calc(100vw - 24px)); }
+@media (max-width: 600px) {
+  .im-app .im-dialog.matrix-card-dialog.modal { inset: auto 0 0; width: 100%; border-radius: 18px 18px 0 0; }
+}
+.matrix-web-link { grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; text-decoration: none; }
+.matrix-web-link > svg { color: var(--im-muted); }
+.matrix-web-link .matrix-agent-card-name small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.matrix-agent-card-profile { width: 100%; padding: 14px 16px; border: 0; background: transparent; }
 .matrix-agent-card-draft { margin-block-end: 7px; }
 .matrix-agent-card-heading { display: flex; align-items: center; gap: 9px; min-width: 0; }
 .matrix-agent-card-heading > .im-avatar { flex: 0 0 38px; width: 38px; height: 38px; }
@@ -203,8 +226,14 @@
 .matrix-media-label { display: grid; gap: 2px; min-width: 0; flex: 1 1 8rem; overflow-wrap: anywhere; }
 .matrix-media-label small { font-size: 11px; opacity: .8; }
 .matrix-media-label small:empty { display: none; }
+.matrix-media-download { width: 100%; padding: 0; color: inherit; text-align: start; cursor: pointer; }
+.matrix-media-download:hover .matrix-media-label strong { text-decoration: underline; }
+.matrix-media-download:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; border-radius: 4px; }
 .matrix-media-message { display: grid; gap: 7px; min-width: min(16rem, 100%); }
-.matrix-media-message > img { display: block; max-width: min(100%, 340px); max-height: 280px; border-radius: 8px; }
+.matrix-media-image-open { justify-self: start; max-width: 100%; padding: 0; border-radius: 8px; cursor: zoom-in; }
+.matrix-media-image-open img { display: block; max-width: min(100%, 340px); max-height: 280px; border-radius: inherit; }
+.im-app .im-dialog.matrix-image-dialog.modal { width: fit-content; max-width: calc(100vw - 24px); }
+.matrix-image-viewer { display: block; max-width: min(100%, 85vw); max-height: 75vh; margin: 0 auto; object-fit: contain; }
 .matrix-media-message .im-icon, .matrix-media-message .im-text-button { color: inherit; }
 .matrix-media-message .im-text-button { justify-self: start; }
 .matrix-media-draft audio, .matrix-media-message audio { width: min(100%, 16rem); height: 36px; }

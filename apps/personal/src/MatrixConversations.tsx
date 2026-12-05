@@ -1,13 +1,13 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
-import { ArrowDown, ArrowLeft, ChevronRight, Copy, Ellipsis, Hash, LockKeyhole, MessageCircle, Pencil, Reply, Server, Sparkles, Users } from "lucide-react";
-import { isMatrixInvitation, isMatrixOutgoingRequest, matrixAgentCardBody, matrixContactCardBody, matrixReactionEmoji, type MatrixCommand, type MatrixMessage, type MatrixReactionEmoji, type MatrixRoomSummary, type MatrixSnapshot } from "./matrix-contract";
+import { ArrowDown, ArrowLeft, ChevronRight, Copy, Ellipsis, Globe, Hash, LockKeyhole, MessageCircle, Pencil, Reply, Server, Sparkles, Users } from "lucide-react";
+import { isMatrixInvitation, isMatrixOutgoingRequest, matrixAgentCardBody, matrixChatWebLink, matrixContactCardBody, matrixReactionEmoji, type MatrixCommand, type MatrixMessage, type MatrixReactionEmoji, type MatrixRoomSummary, type MatrixSnapshot } from "./matrix-contract";
 import type { PersonalDesktopBridge } from "./desktop-contract";
 import { MatrixAgents, MatrixFriendAgentProfile, MatrixGroupAgentPanel, type MatrixAgentTarget } from "./MatrixAgents";
 import { Avatar } from "./ContactAvatar";
 import { ChatBubble, CopyMessageButton } from "./ChatMessage";
 import { ContactSummary, ConversationIdentity } from "./MessengerIdentity";
 import { Modal } from "./ConversationPanels";
-import { GroupInvitationMessage } from "./GroupInvitationMessage";
+import { GroupInvitationMessage, groupInvitationUrl } from "./GroupInvitationMessage";
 import { MatrixMediaMessage, type MatrixMediaDrafts } from "./MatrixMedia";
 import { MatrixChatComposer, type MatrixMentionPerson } from "./MatrixChatComposer";
 import { MatrixAgentCard, MatrixSharedContactCard } from "./MatrixAgentCard";
@@ -607,7 +607,7 @@ function MatrixChatMessage({ message, room, mxid, ownName, continued, failedAgen
   message: MatrixMessage; room?: MatrixRoomSummary; mxid?: string; ownName?: string; continued: boolean; failedAgent?: string; reacting: boolean;
   original?: MatrixMessage; mediaScope?: Parameters<typeof MatrixMediaMessage>[0]["scope"]; act: MatrixAction; onReact?(emoji: MatrixReactionEmoji | null): void; onReply?(): void;
   onCopyStatus(message: string): void; onJump?(id: string): void; onOpenContact?(trigger: HTMLButtonElement): void;
-  onOpenSharedAgent?(): Promise<void>;
+  onOpenSharedAgent?(signal: AbortSignal): Promise<void>;
   sharedContact?: ReactNode;
 }) {
   const mine = message.sender === mxid;
@@ -643,6 +643,7 @@ function MatrixChatMessage({ message, room, mxid, ownName, continued, failedAgen
   const cardLabel = agentCard ? matrixAgentCardBody(agentCard) : contactCard ? matrixContactCardBody(contactCard) : undefined;
   const caption = message.text === cardLabel ? undefined :
     cardLabel && message.text?.startsWith(`${cardLabel}\n\n`) ? message.text.slice(cardLabel.length + 2) : message.text;
+  const webLink = matrixChatWebLink(message.text);
   const bubble = message.unsupportedAttachment
     ? <p className="matrix-chat-bubble" data-testid="matrix-unsupported-attachment">加密附件 · 无法预览</p>
     : message.media ? <MatrixMediaMessage key={mediaScope?.expectedDeviceId ?? "unavailable"}
@@ -651,6 +652,13 @@ function MatrixChatMessage({ message, room, mxid, ownName, continued, failedAgen
       {caption && <p className="matrix-chat-bubble" dir="auto" data-testid="matrix-message-text">{caption}</p>}
       {agentCard ? <MatrixAgentCard card={agentCard} onOpen={onOpenSharedAgent} /> : sharedContact}
     </div> :
+    webLink && !groupInvitationUrl(webLink.href) ?
+      <a className="matrix-agent-card matrix-agent-card-preview matrix-web-link" data-testid="matrix-web-link-card"
+        href={webLink.href} target="_blank" rel="noreferrer noopener">
+        <Globe size={19} aria-hidden="true" />
+        <span className="matrix-agent-card-name"><strong dir="ltr">{webLink.host}</strong><small dir="ltr">{webLink.pathname}</small></span>
+        <ChevronRight size={16} aria-hidden="true" />
+      </a> :
     <p className="matrix-chat-bubble" dir="auto" data-testid="matrix-message-text" title={!isGroup && sentAt ? matrixChatTime.format(sentAt) : undefined}>{message.text === null ? "正在等待解密密钥" : isGroup ? message.text : <GroupInvitationMessage text={message.text} />}</p>;
   return <article className={`matrix-chat-message ${isGroup ? "matrix-group-message" : "matrix-direct-message"} ${mine ? "mine" : ""} ${continued ? "continued" : ""}`}
     data-testid="matrix-message" data-message-id={message.id} tabIndex={-1}>
@@ -786,9 +794,9 @@ export function MatrixChat({ roomId, room, mxid, deviceId, ownName, ownAgents, s
     .map(candidate => [candidate.peerMxid ?? candidate.inviterMxid, candidate]));
   const name = room ? matrixRoomName(room) : "正在同步会话";
   const peer = room?.peerMxid;
-  async function openSharedAgent(publicationId: string) {
+  async function openSharedAgent(publicationId: string, signal: AbortSignal) {
     const result = await act({ action: "agent-view", roomId, expectedAccount: mxid, expectedDeviceId: deviceId });
-    if (!timeline.current) return;
+    if (signal.aborted || !timeline.current) return;
     const card = result.agents?.cards.find(candidate => candidate.publicationId === publicationId);
     if (!card) throw new Error("该 Agent 暂不可用，可能仍在同步或已取消共享。");
     onOpenAgent({ roomId, publicationId, targetKey: card.targetKey, name: card.name, avatar: card.avatar });
@@ -842,7 +850,7 @@ export function MatrixChat({ roomId, room, mxid, deviceId, ownName, ownAgents, s
           return <Fragment key={message.id}>
             {startsDay && <div className="im-date matrix-chat-date" data-testid="matrix-chat-date"><span>{matrixChatDay.format(day)}</span></div>}
             <MatrixChatMessage message={message} room={room} mxid={mxid} ownName={ownName} mediaScope={mediaScope} act={act} continued={!isGroup && continuesMatrixMessage(message, previous, startsDay)}
-              onOpenSharedAgent={publicationId ? () => openSharedAgent(publicationId) : undefined}
+              onOpenSharedAgent={publicationId ? signal => openSharedAgent(publicationId, signal) : undefined}
               sharedContact={card && <MatrixSharedContactCard card={card} action={contactAction} status={contactStatus}
                 onAdd={contactMxid && mxid && deviceId && !contactAction && !contactStatus ? async () => {
                   await act({ action: "friend-request", mxid: contactMxid, expectedAccount: mxid, expectedDeviceId: deviceId });
