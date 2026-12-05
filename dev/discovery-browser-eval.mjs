@@ -340,6 +340,7 @@ try {
   await expect(tools).toBeVisible();
   await expect(tools.getByTestId('im-quick-chat-tool-preset-deepwiki')).toBeVisible();
   await expect(tools.getByTestId('im-quick-chat-tool-preset-exa')).toBeVisible();
+  await screenshot('desktop-chat-tool-presets');
   await paste(tools.getByTestId('im-quick-chat-tool-address'), `${providerOrigin}/mcp`);
   await expect(tools.getByTestId('im-quick-chat-tool-preview-result')).toContainText(toolName);
   const toolConfirm = tools.getByTestId('im-quick-chat-tool-confirm');
@@ -390,21 +391,37 @@ try {
   check('authorizing an already discovered tool rejects an endpoint or credential change after preview');
 
   step = 'select a built-in MCP preset and attach it to one Agent in the current group';
+  await tools.getByTestId('im-quick-chat-tool-refresh').click();
+  await expect(tools.getByTestId('im-quick-chat-tool-preset-deepwiki')).toHaveCount(0);
   await page.setViewportSize({ width: 390, height: 844 });
   await tools.getByTestId('im-quick-chat-tool-token-toggle').click();
   await tools.getByTestId('im-quick-chat-tool-token').fill('synthetic-custom-only-token');
-  const beforePreset = mcpMethods.length;
+  const presetConnection = () => app.store.list('connection').find(connection => connection.url === `${providerOrigin}/mcp/search`);
+  const beforeSelection = mcpMethods.length;
   await tools.getByTestId('im-quick-chat-tool-preset-exa').click();
   await expect(toolConfirm).toBeDisabled();
-  assert.equal(mcpMethods.length, beforePreset);
+  assert.equal(mcpMethods.length, beforeSelection);
   await tools.getByTestId(`im-quick-chat-tool-preview-agent-${otherAgent.id}`).check();
   await expect(toolConfirm).toBeEnabled();
   await screenshot('narrow-chat-tool-preset');
+  const catalogRoute = '**/api/mcp/access';
+  await page.route(catalogRoute, async route => {
+    const connection = presetConnection();
+    if (connection) app.store.delete('connection', connection.id);
+    await route.continue();
+  });
   await toolConfirm.click();
-  const presetConnection = () => app.store.list('connection').find(connection => connection.url === `${providerOrigin}/mcp/search`);
+  await expect(tools.getByTestId('im-quick-chat-tool-error')).toContainText('请重新选择');
+  await expect(toolConfirm).toHaveCount(0);
+  await page.unroute(catalogRoute);
+  await tools.getByTestId('im-quick-chat-tool-preset-exa').click();
+  await tools.getByTestId(`im-quick-chat-tool-preview-agent-${otherAgent.id}`).check();
+  const beforePreset = mcpMethods.length;
+  await toolConfirm.click();
   await expect.poll(() => app.store.get('mcp_access', presetConnection()?.id || '')?.threadContactIds).toEqual({
     [otherChat.id]: [otherAgent.id],
   });
+  assert.deepEqual(app.store.require('mcp_access', presetConnection().id).threadIds, [otherChat.id]);
   const presetEnabled = tools.getByTestId(`im-quick-chat-tool-enabled-${presetConnection().id}`);
   await expect(presetEnabled).toBeVisible();
   await expect(tools.getByTestId('im-quick-chat-tool-preset-exa')).toHaveCount(0);

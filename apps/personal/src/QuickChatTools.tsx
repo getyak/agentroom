@@ -115,8 +115,8 @@ export function QuickChatTools({ threadId, onClose, onSaved }: {
       if (!mounted.current) return;
       setError(describeError(cause));
       if (cause instanceof RequestError && cause.code === "integration_preview_changed") setPreview(null);
-      if (cause instanceof RequestError && ["version_conflict", "mcp_chat_already_enabled", "mcp_connection_changed"].includes(cause.code)) {
-        if (cause.code === "mcp_connection_changed") setPreview(null);
+      if (cause instanceof RequestError && ["version_conflict", "mcp_chat_already_enabled", "mcp_connection_changed", "not_found"].includes(cause.code)) {
+        if (["mcp_connection_changed", "not_found"].includes(cause.code)) setPreview(null);
         await reload().catch(() => { if (mounted.current) setError("工具范围已有更新。请刷新后再试。"); });
       }
     } finally {
@@ -162,7 +162,7 @@ export function QuickChatTools({ threadId, onClose, onSaved }: {
     if (!mounted.current) return;
     setCatalog(latest);
     const connection = latest.connections.find(item => item.id === connectionId);
-    if (!connection) throw new Error("工具连接已变化。请刷新后再试。");
+    if (!connection) throw new RequestError("工具连接已移除，请重新选择。", "mcp_connection_changed", 409);
     if (!reviewedBinding || connection.quickBinding !== reviewedBinding) {
       throw new RequestError("工具地址或凭据已更新，请重新核对后再保存", "mcp_connection_changed", 409);
     }
@@ -248,7 +248,7 @@ export function QuickChatTools({ threadId, onClose, onSaved }: {
         </div>
         <p className="field-help">授权范围仅用于当前聊天。每次调用仍需审批。</p>
         {presets.length > 0 && <>
-          <ul className="im-quick-tool-list">{presets.map(preset => {
+          <ul className="im-quick-tool-list im-quick-tool-presets">{presets.map(preset => {
             const selected = preset.id === selectedPreset;
             return <li key={preset.id} className="im-quick-tool-row">
               <div className="integration-row">

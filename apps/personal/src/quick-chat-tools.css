@@ -15,5 +15,7 @@
 .im-quick-tool-preview .im-quick-tool-agents { margin: 0; }
 .im-quick-tool-preview button { justify-self: start; }
 @media (max-width: 520px) {
+  .im-quick-tool-presets .integration-row { flex-wrap: nowrap; align-items: center; }
+  .im-quick-tool-presets .integration-copy { flex-basis: 0; }
   .im-quick-tool-address input:not([type="checkbox"]) { font-size: 16px; }
 }
