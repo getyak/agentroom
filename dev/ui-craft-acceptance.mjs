@@ -121,8 +121,10 @@ try {
     await page.getByTestId('im-refresh').click();
     await page.getByTestId(`im-chat-${direct.id}`).click();
     await page.getByTestId('im-nav-library').click();
+    await expect(page.getByTestId('artifact-library')).toContainText('本地整理报告');
+    await page.getByTestId('library-scope-works').click();
     await expect(page.getByTestId('library-empty')).toContainText('还没有作品');
-    await expect(page.getByTestId('library-welcome')).toContainText('聊天资料和共创作品');
+    await expect(page.getByTestId('library-welcome')).toContainText('打开一项资料');
     await shot('02b-library-empty');
     await page.getByTestId('library-start-group').click();
     await expect(page.getByTestId('im-group-editor')).toBeVisible();
