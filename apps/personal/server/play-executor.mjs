@@ -12,7 +12,7 @@ import { APIError } from './store.mjs';
 export { guestCodexSession } from './codex-isolation.mjs';
 
 const tools = [{ name: 'room_read', description: 'Read the published context of this invitation room. No other files, conversations or accounts are available.', inputSchema: { type: 'object', properties: {}, additionalProperties: false } }];
-const groupReplyFileTool = {
+export const groupReplyFileTool = {
   name: 'group_reply_file',
   description: 'Attach a new UTF-8 text document to your reply in the current Friends group. Use when the request calls for a file. Supply the generated contents directly.',
   inputSchema: { type: 'object', properties: {
@@ -21,7 +21,7 @@ const groupReplyFileTool = {
   }, required: ['name', 'text'], additionalProperties: false },
 };
 
-function addGroupReplyFile(store, files, args) {
+export function addGroupReplyFile(store, files, args) {
   const { name, text } = args;
   if (files.length >= 3 || typeof name !== 'string' || name.length > 120 || !/^[^\\/\p{Cc}\p{Bidi_Control}]+\.(?:md|txt|csv|json)$/iu.test(name) ||
       typeof text !== 'string' || !text.isWellFormed() || text.includes('\0') ||

@@ -373,6 +373,12 @@ export async function createPersonalServer(options = {}) {
   worker.options.friendsAgentCanDispatch = thread => friendsAgentHost.canDispatch(thread);
   worker.options.assertDeviceRun = (thread, run) => thread.friendAgentGrant ? friendsAgentHost.assertRun(thread, run) : sharing.assertRun(thread, run);
   worker.options.revalidateSharedAgentRun = (thread, run) => thread.friendAgentGrant ? friendsAgentHost.revalidate(thread, run) : sharing.assertRun(thread, run);
+  const friendsReplyFiles = {
+    tools: (threadId, runId) => friendsAgentHost.sourceReplyFileTools(threadId, runId),
+    call: (threadId, runId, args, callId) => friendsAgentHost.stageSourceReplyFile(threadId, runId, args, callId),
+  };
+  worker.options.friendsReplyFiles = friendsReplyFiles;
+  creation.runtime.options.friendsReplyFiles = friendsReplyFiles;
   const playExecutor = createPlayExecutor(store, { deps: localAgentDeps, authorize: job => {
     const room = store.require('play_room', job.roomId); playrooms.active(room);
     if (!room.participants.some(p => p.id === job.actorId && !p.removedAt)) throw new APIError(403, 'guest_removed', '访客已经离开房间');

@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { APIError, connectionIdentity, digest, id, now } from './store.mjs';
 import { friendGroupID, SOURCE_WORK_LIFETIME } from './friends-groups.mjs';
-import { createPlayExecutor } from './play-executor.mjs';
+import { addGroupReplyFile, createPlayExecutor, groupReplyFileTool } from './play-executor.mjs';
 import { codexAuthSource } from './codex-isolation.mjs';
 import { nativeContactPhoto } from './native-agent-card-portrait.mjs';
 import { contactPhoto, sharedAppearance } from './peer-avatars.mjs';
@@ -118,6 +118,32 @@ export class FriendsAgentHost {
     this.assertRun(thread, run);
   }
 
+  sourceReplyFileTools(threadId, runId) {
+    const thread = this.store.get('thread', threadId);
+    const grant = thread?.friendAgentGrant;
+    const active = this.sourceJobs.get(grant?.jobId);
+    const run = thread?.runs?.find(candidate => candidate.id === runId);
+    if (!run || !active?.verify || active.friendMediaVersion !== 1 || active.messageReceiptVersion !== 1 ||
+        this.store.get(sourceWork, grant.jobId)?.replyFilesRunId !== runId) return [];
+    this.assertRun(thread, run);
+    return [groupReplyFileTool];
+  }
+
+  async stageSourceReplyFile(threadId, runId, input, callId) {
+    if (!this.sourceReplyFileTools(threadId, runId).length || typeof callId !== 'string') throw revoked();
+    const thread = this.store.require('thread', threadId), jobId = thread.friendAgentGrant.jobId;
+    const run = thread.runs.find(candidate => candidate.id === runId);
+    await this.revalidate(thread, run);
+    if (!this.sourceReplyFileTools(threadId, runId).length) throw revoked();
+    return this.store.idempotent(`friend-reply-file:${jobId}:${runId}`, digest(callId), input, () => {
+      const work = this.store.require(sourceWork, jobId);
+      const replyFiles = [...(work.replyFiles ?? [])];
+      const receipt = addGroupReplyFile(this.store, replyFiles, input);
+      this.store.put(sourceWork, { ...work, replyFiles });
+      return receipt;
+    });
+  }
+
   async sourceRun(job, context, local, claim, signal) {
     const binding = this.store.require(bindings, job.agentId);
     const authorized = value => value?.access === 'source' && same(binding.recipients, value.recipients) &&
@@ -140,6 +166,10 @@ export class FriendsAgentHost {
     });
     if (!same(thread.friendAgentGrant, accepted.friendAgentGrant) || accepted.runs[0]?.contactId !== local.id) throw revoked();
     const runId = accepted.runs[0].id;
+    const currentWork = this.store.require(sourceWork, job.id);
+    if (currentWork.replyFilesRunId !== runId) {
+      this.store.put(sourceWork, { ...currentWork, replyFilesRunId: runId, replyFiles: [] });
+    }
     const cancel = () => {
       if (this.stop.signal.aborted) return; // A subsequent source process resumes the same approved task.
       for (const run of this.store.require('thread', threadId).runs) this.worker.cancel(threadId, run.id);
@@ -182,7 +212,8 @@ export class FriendsAgentHost {
             const messages = current.messages.filter(message => message.role === 'assistant' && message.runId).map(message => message.text);
             if (works.some(item => item.status === 'completed')) messages.push('已在来源设备完成并核验作品。');
             if (current.runs.some(item => item.id !== runId && ['blocked', 'failed', 'unknown'].includes(item.status))) messages.push('有一项来源操作未完成，请由来源方核查。');
-            return { markdown: messages.join('\n\n') };
+            return { markdown: messages.join('\n\n'),
+              replyFiles: run.status === 'completed' ? this.store.require(sourceWork, job.id).replyFiles : [] };
           }
         }
         if (Date.now() >= verifyAt) await this.revalidate(current, run);
@@ -556,7 +587,7 @@ export class FriendsAgentHost {
             id: job.id, roomId: job.groupId, agentId: job.agentId, backend: 'codex', executionSnapshot: local.execution,
           });
           text = outputText(result);
-          if (friendMediaVersion === 1 && messageReceiptVersion === 1 && !scoped) {
+          if (friendMediaVersion === 1 && messageReceiptVersion === 1) {
             replyFiles = (result?.replyFiles ?? []).map(file => ({ ...file, id: randomUUID() }));
           }
         }

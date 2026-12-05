@@ -332,6 +332,10 @@ test('verified Friends use source Pi and A2A, and approved MCP resumes once afte
         observed.contacts = await call('list_contacts', {});
         observed.tools = (await call('mcp_search', { query: 'write' })).tools;
         assert.deepEqual(observed.tools.map(tool => tool.name), ['write_shared']);
+        const notes = { name: 'Source notes.md', text: '# Notes from the source workspace' };
+        const attachment = await call('group_reply_file', notes);
+        assert.equal(attachment.staged, true);
+        assert.deepEqual(await call('group_reply_file', notes), attachment);
         const tool = observed.tools[0];
         observed.approval = await call('mcp_request', { connectionId: tool.connectionId, catalogFingerprint: tool.catalogFingerprint,
           toolName: tool.name, arguments: { value: 'synthetic approved value' } });
@@ -416,9 +420,14 @@ test('verified Friends use source Pi and A2A, and approved MCP resumes once afte
     }
   };
   const messages = await wait();
-  const piReply = messages.find(message => message.agentId === localShare.agentId).text;
-  assert.match(piReply, /Pi source reply/);
-  assert.match(piReply, /APPROVED_MCP_RECEIPT/);
+  const piReply = messages.find(message => message.agentId === localShare.agentId);
+  assert.match(piReply.text, /Pi source reply/);
+  assert.match(piReply.text, /APPROVED_MCP_RECEIPT/);
+  const files = piReply.content.parts.filter(part => part.type === 'file');
+  assert.equal(files.length, 1);
+  assert.equal(files[0].name, 'Source notes.md');
+  const original = await peer.act('media-read', { actorCode: peer.code, groupId, messageId: piReply.id, id: files[0].id });
+  assert.equal(Buffer.from(original.base64, 'base64').toString(), '# Notes from the source workspace');
   assert.equal(transientClaimFailures, 1);
   assert.equal(messages.find(message => message.agentId === remoteShare.agentId).text, 'A2A source reply');
   assert.equal(invocations.length, 1);

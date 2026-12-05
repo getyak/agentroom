@@ -241,8 +241,11 @@ export class CollaborationRuntime {
     const chat = context.mode === 'conversation' && !context.sharedGroup ? this.options.chatTools : null;
     const workspace = chat?.messenger.workspaces;
     const attachments = chat?.attachmentTools({ threadId, runId }) || [];
+    const replyFiles = chat ? this.options.friendsReplyFiles?.tools(threadId, runId) ?? [] : [];
+    const isReplyFile = name => replyFiles.some(tool => tool.name === name);
     if (chat) { chat.context({ threadId, runId }); this.store.updateThread(threadId, thread => { thread.runs.find(r => r.id === runId).chatToolsEnabled = true; }); }
-    const session = this.broker.open({ threadId, runId }, [...this.service.tools(context), ...attachments, ...(chat ? CHAT_TOOLS : []), ...(mcp ? MCP_AGENT_TOOLS : []), ...(workspace?.runTools(threadId, runId) || [])], (trusted, name, args, callId) => {
+    const session = this.broker.open({ threadId, runId }, [...this.service.tools(context), ...attachments, ...replyFiles, ...(chat ? CHAT_TOOLS : []), ...(mcp ? MCP_AGENT_TOOLS : []), ...(workspace?.runTools(threadId, runId) || [])], (trusted, name, args, callId) => {
+      if (isReplyFile(name)) return this.options.friendsReplyFiles.call(threadId, runId, args, callId);
       if (chat && name === readMessageAttachmentTool.name) return chat.readMessageAttachment(trusted, args);
       if (workspace && name === 'workspace_read') return workspace.readRunFile(threadId, runId, args);
       if (chat && CHAT_TOOLS.some(tool => tool.name === name)) return chat.call(trusted, name, args, callId);
@@ -250,8 +253,8 @@ export class CollaborationRuntime {
       if (mcp && name === 'mcp_request') return mcp.request(trusted, args, callId);
       return this.service.call({ ...trusted, signal: trusted.signal }, name, args, callId);
     }, {
-      retainResult: name => !CHAT_TOOLS.some(tool => tool.name === name && tool.annotations.readOnlyHint) && !['artifact_read', 'mcp_search', 'mcp_request', 'workspace_read', readMessageAttachmentTool.name].includes(name) && !name.startsWith('group_') && !name.startsWith('project_'),
-      validate: (_trusted, name, args, callId) => chat && (name === 'workspace_read' || name === readMessageAttachmentTool.name || CHAT_TOOLS.some(tool => tool.name === name)) ? chat.context({ threadId, runId }) : mcp && ['mcp_search', 'mcp_request'].includes(name) ? mcp.context({ threadId, runId }) : this.service.validateSessionCall(threadId, runId, name, args, callId),
+      retainResult: name => isReplyFile(name) || !CHAT_TOOLS.some(tool => tool.name === name && tool.annotations.readOnlyHint) && !['artifact_read', 'mcp_search', 'mcp_request', 'workspace_read', readMessageAttachmentTool.name].includes(name) && !name.startsWith('group_') && !name.startsWith('project_'),
+      validate: (_trusted, name, args, callId) => chat && (isReplyFile(name) || name === 'workspace_read' || name === readMessageAttachmentTool.name || CHAT_TOOLS.some(tool => tool.name === name)) ? chat.context({ threadId, runId }) : mcp && ['mcp_search', 'mcp_request'].includes(name) ? mcp.context({ threadId, runId }) : this.service.validateSessionCall(threadId, runId, name, args, callId),
     });
     this.activeSessions.set(runId, session);
     const abort = () => session.close(); signal?.addEventListener('abort', abort, { once: true });
