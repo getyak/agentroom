@@ -100,9 +100,10 @@ export function MatrixAgents({ roomId, act, bridge, onOpenAgent, onImported, dir
   }
 
   return <div className="matrix-agent-panel" data-testid="matrix-agent-panel">
-    <FederatedAgentCards cards={readyView?.cards} profiles={readyView?.friendAgentProfiles} names={names}
+    <FederatedAgentCards cards={readyView?.cards} profiles={readyView?.friendAgentProfiles} names={names} compact={directoryOnly}
       profilesSynced={readyView?.profileNames !== undefined || readyView?.friendAgentProfiles !== undefined}
-      outgoing={readyView?.outgoing} waiting={readyView ? undefined : "正在同步好友的 Agent…"}
+      outgoing={readyView?.outgoing} waiting={directoryOnly ? (view && !readyView ? "资料暂时无法读取。" : "正在同步…") :
+        (readyView ? undefined : "正在同步好友的 Agent…")}
       onCall={onOpenAgent} onIdentity={readyView?.friendshipOnly ? undefined : card => setIdentity(card.targetKey)} />
     {view?.ready && <>
       {identity && !view.friendshipOnly && <IdentityEditor key={identity} roomId={roomId} card={view.cards.find(card => card.targetKey === identity)}

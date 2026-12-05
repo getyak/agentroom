@@ -25,6 +25,20 @@ struct RoomMatrixRoom: Identifiable, Equatable, Sendable {
     var peer: String? = nil
     var contactGeneration: [String] = []
     var avatarURL: String? = nil
+
+    var contactDisplayName: String {
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let account = name.wholeMatch(of: /@([^:\s]+):\S+/) {
+            return String(account.1)
+        }
+        if let peer {
+            let suffix = " (\(peer))"
+            if name.hasSuffix(suffix), name.count > suffix.count {
+                return String(name.dropLast(suffix.count))
+            }
+        }
+        return name.isEmpty ? String(localized: "Contact") : name
+    }
 }
 
 struct RoomMatrixAvatarRequest: Hashable {

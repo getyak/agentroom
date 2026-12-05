@@ -24,6 +24,10 @@
 "Accept %@" = "接受%@";
 "Decline %@" = "拒绝%@";
 "Open Agent conversation for %@" = "打开 %@ 的对话";
+"Continue conversation for %@" = "继续与 %@ 的对话";
+"Open Agent card" = "打开 Agent 名片";
+"Open Agent card for %@" = "打开 %@ 的名片";
+"Sample work" = "作品示例";
 "View access for %@" = "查看 %@ 的访问权限";
 "Shared Agents from %@" = "%@ 共享的 Agent";
 "Agent invitations" = "Agent 邀请";
@@ -41,12 +45,14 @@
 "Guest chat available" = "访客聊天已开放";
 "Chat available until" = "可对话至";
 "Open Agent conversation" = "打开对话";
+"Continue conversation" = "继续对话";
 "View access" = "查看访问权限";
 "Sharing link expired" = "分享已到期";
 "This Agent invitation changed. Refresh and try again." = "Agent 邀请已变化，请刷新后重试。";
 "Couldn’t update this Agent invitation. Refresh and try again." = "无法更新这份 Agent 邀请，请刷新后重试。";
 "Couldn’t open this shared conversation. Refresh and try again." = "无法打开共享聊天，请刷新后重试。";
 "Matrix ID" = "Matrix 账号";
+"Matrix server" = "Matrix 服务器";
 "Homeserver" = "主服务器";
 "HTTPS homeserver address" = "主服务器 HTTPS 地址";
 "Matrix password" = "Matrix 密码";

@@ -315,12 +315,25 @@ try {
   await contact.focus();
   await contact.press('Enter');
   await expect(page.getByTestId('friends-chat')).toBeHidden();
-  const identity = page.getByTestId('friends-peer-identity');
-  await expect(identity).toContainText(peer.code);
-  await expect(identity).toContainText(new URL(service.origin).hostname);
-  await expect(identity).toContainText('好友');
-  const backToChat = page.getByTestId('friends-peer-profile-back');
+  const profile = page.getByTestId('friends-peer-profile');
+  const identity = profile.getByTestId('friends-peer-identity');
+  const more = profile.getByTestId('friends-peer-more');
+  const backToChat = profile.getByTestId('friends-peer-profile-back');
   await expect(backToChat).toBeFocused();
+  await expect(identity).toBeHidden();
+  await expect(profile.getByTestId('friends-social-profile')).toContainText('Read Peer');
+  await expect(profile.getByTestId('friends-social-message')).toBeVisible();
+  await more.press('Enter');
+  await expect(identity).toBeVisible();
+  await expect(identity.getByTestId('friends-peer-code')).toHaveValue(peer.code);
+  await expect(identity).toContainText(new URL(service.origin).hostname);
+  await expect(identity.getByTestId('friends-peer-code-copy')).toBeVisible();
+  await more.press('Enter');
+  await expect(identity).toBeHidden();
+  const peerInvitations = profile.getByTestId('received-agent-invitations');
+  await expect(peerInvitations.getByTestId('received-agent-open')).toHaveAttribute('href', invitation.url);
+  await expect(peerInvitations.getByTestId('received-agent-owner-code')).toHaveCount(0);
+  await expect(peerInvitations).not.toContainText('分享给我的 Agent');
   const duringCard = await sendDM('A message arriving while the contact card is visible');
   await directUnread(page, true);
   assert.equal(await read({ code: peer.code }), added.id);
@@ -331,7 +344,7 @@ try {
   await dmRow(duringCard.id).scrollIntoViewIfNeeded();
   await expect.poll(() => read({ code: peer.code })).toBe(duringCard.id);
   await composer.clear();
-  console.log('PASS keyboard contact details keep the direct screen draft and do not mark covered messages read');
+  console.log('PASS compact keyboard contact details preserve access, drafts and unread messages while hiding account identity until expanded');
 
   await focus(page);
   await scrollState(dmRow(history[0].id), true);
@@ -530,6 +543,8 @@ try {
   await cardPage.goto(`${service.origin}/app?person=${cardOwner.code}`);
   await cardPage.getByTestId('friends-chat-contact').click();
   await expect(cardPage.getByTestId('friends-peer-profile-agent')).toHaveText('Friend-only fixture Agent');
+  await expect(cardPage.getByTestId('friends-social-profile')).not.toContainText('好友可见的 Agent');
+  await expect(cardPage.getByTestId('received-agent-invitations')).toHaveCount(0);
   await cardPage.screenshot({ path: join(evidence, 'friends-contact-card-430.png') });
   await cardPage.getByTestId('web-nav-contacts').click();
   await cardPage.getByTestId(`friends-profile-open-${cardOwner.code}`).click();
@@ -552,7 +567,10 @@ try {
     await act(cardViewer.context, 'respond', { code: cardOwner.code, version: accepted.version, decision: 'remove' });
     await expect.poll(() => heldCard).toBe(true);
     await expect(cardPage.getByTestId('friends-peer-profile-agent')).toHaveCount(0);
-    await expect(cardPage.getByTestId('friends-peer-identity')).toContainText(cardOwner.code);
+    await expect(cardPage.getByTestId('friends-peer-identity')).toBeHidden();
+    await cardPage.getByTestId('friends-peer-more').click();
+    await expect(cardPage.getByTestId('friends-peer-identity')).toBeVisible();
+    await expect(cardPage.getByTestId('friends-peer-code')).toHaveValue(cardOwner.code);
     await expect(cardPage.getByTestId('friends-social-message')).toHaveCount(0);
   } finally { reread.resolve(); }
   assert.deepEqual(errors, []);

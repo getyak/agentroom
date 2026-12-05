@@ -261,11 +261,21 @@ struct RoomRootView: View {
                 ContentUnavailableView("Chat unavailable", systemImage: "bubble.left")
             }
         case .contact(let route):
-            RoomContactAgentsView(store: store, route: route) { chat in
+            RoomContactAgentsView(store: store, route: route, isActive: isActive) { chat in
                 guard tab == owner, path.wrappedValue.last == destination,
                       store.contactProfile(for: route) != nil else { return }
                 openedChats[chat.id] = chat
                 follow(.chat(.init(chat, store: store)), in: path)
+            } openFeaturedAgent: { url, relationship in
+                @MainActor func isCurrent() -> Bool {
+                    !Task.isCancelled && tab == owner && path.wrappedValue.last == destination && sheet == nil &&
+                        scenePhase == .active && store.contactProfile(for: route)?.relationship == relationship
+                }
+                guard isCurrent() else { return }
+                let preview = await store.previewSharedCard(url.absoluteString, reportError: { message in
+                    if isCurrent() { store.errorMessage = message }
+                })
+                if let preview, preview.isPublic, isCurrent() { sheet = .sharedCard(preview) }
             }
         case .encryptedChats(let owner):
             if store.matrixOwner == owner, matrix.owner == owner, matrix.account != nil {
@@ -1464,8 +1474,8 @@ private struct RoomFriendsList: View {
                             ForEach(encryptedRows) { contact in
                                 let preference = contact.peer.map { matrixOrganization($0, account: matrixAccount) }
                                 matrixContactLink(contact, owner: owner) {
-                                    RoomDirectoryRow(name: contact.title,
-                                                     detail: contact.title == contact.peer ? "" : contact.peer ?? "",
+                                    RoomDirectoryRow(name: contact.contactDisplayName,
+                                                     detail: "",
                                                      status: preference?.visibility == .archived ? String(localized: "Archived contact") : "",
                                                      pinned: preference?.pinned == true) {
                                         RoomMatrixAvatarView(matrix: matrix, owner: owner, room: contact, size: RoomDirectoryMetrics.portraitSize)

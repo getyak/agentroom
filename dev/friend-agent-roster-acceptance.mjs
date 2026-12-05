@@ -78,13 +78,25 @@ try {
   await page.getByTestId('matrix-contact-row').click();
   const card = page.getByTestId('matrix-contact-card');
   const rows = card.getByTestId('federated-agent-card');
+  const account = card.getByTestId('matrix-contact-account-toggle');
+  await expect(card.getByTestId('matrix-contact-server')).toBeHidden();
+  await expect(card.getByTestId('matrix-contact-mxid')).toBeHidden();
+  await account.click();
+  await expect(card.getByTestId('matrix-contact-server')).toHaveText('example.test');
+  await expect(card.getByTestId('matrix-contact-mxid')).toHaveText(room.peerMxid);
+  await account.press('Escape');
+  await expect(card.getByTestId('matrix-contact-server')).toBeHidden();
   await expect(card.getByTestId('matrix-agents-waiting')).toBeVisible();
   profiles = [];
   await page.evaluate(() => window.refreshRoster());
-  await expect(card.getByTestId('federated-agent-cards')).toContainText('这位好友暂无可见的 Agent');
+  await expect(card.getByTestId('federated-agent-cards')).toBeHidden();
   profiles = friendAgentProfiles;
   await page.evaluate(() => window.refreshRoster());
   await expect(rows).toHaveCount(4);
+  const moreAgents = card.getByTestId('matrix-contact-more-agents');
+  await expect(moreAgents).toBeVisible();
+  await expect(rows.filter({ hasText: '写作助手' })).toBeHidden();
+  await moreAgents.click();
   await expect(rows.filter({ hasText: '资料助手' })).toHaveCount(2);
   for (const state of ['available', 'offline', 'setup', 'busy']) {
     await expect(card.getByTestId('federated-agent-status').and(card.locator(`[data-status="${state}"]`))).toBeVisible();

@@ -1,7 +1,7 @@
 import { AccountDraftConflict, useAccountConversationDraft } from "./account-conversation-draft";
 import type { ConversationRead, ConversationReadHead } from "./conversation-reading";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
-import { ArrowLeft, Check, ContactRound, Hand, ImagePlus, Link2, RefreshCw, UserPlus } from "lucide-react";
+import { ArrowLeft, Check, ContactRound, Ellipsis, Hand, ImagePlus, Link2, RefreshCw, UserPlus } from "lucide-react";
 import { api, key, RequestError } from "./api";
 import { FriendMessageReactions, FriendRoom, FriendRooms, type FriendReaction, type FriendRoomSummary, type SourceAgent } from "./FriendsGroups";
 import { FriendReplyButton, FriendReplyPreview, FriendReplyQuote, jumpToFriendMessage, type FriendReplyTarget } from "./FriendReply";
@@ -28,7 +28,7 @@ import { ReceivedAgentInvitations } from "./ReceivedAgentInvitations";
 import type { ReceivedAgentInvitation } from "./received-agent-api";
 import { PairedRunnerPanel } from "./PairedRunnerPanel";
 import { matrixFriendAddress, matrixFriendLink } from "./matrix-friend-address";
-import { ProfileActions, SocialProfileCard, SocialProfileEditor, type Person, type SocialContact, type SocialProfile, type SocialProfileInput } from "./SocialProfile";
+import { ProfileActions, ProfileStats, SocialProfileCard, SocialProfileEditor, type Person, type SocialContact, type SocialProfile, type SocialProfileInput } from "./SocialProfile";
 import type { Contact } from "./types";
 import { useFriendReadPosition } from "./use-friend-read-position";
 import type { ConversationPreference } from "./conversation-preferences";
@@ -126,6 +126,7 @@ function FriendProfile({ person, viewer, social, origin, serviceHost, relationsh
   const [agents, setAgents] = useState<{ items: { name: string }[]; friendVersion?: number }>();
   const [loaded, setCard] = useState<{ profile: SocialProfile; friendVersion?: number }>();
   const [error, setError] = useState("");
+  const [copyNotice, setCopyNotice] = useState("");
   useEffect(() => {
     let current = true;
     let refreshing = false;
@@ -155,26 +156,39 @@ function FriendProfile({ person, viewer, social, origin, serviceHost, relationsh
     if (friendVersion !== undefined && loaded.friendVersion === friendVersion) return loaded.profile;
     return { ...loaded.profile, presence: undefined, friendAgents: undefined };
   }, [loaded, friendVersion]);
-  const names = social ? card?.friendAgents?.filter(name => !card.agents.some(agent => agent.name === name))
+  // Each showcase Agent comes from the published list. Remove one occurrence per Agent to retain distinct same-name entries.
+  const showcased = card?.agents.map(agent => agent.name) ?? [];
+  const names = social ? card?.friendAgents?.filter(name => {
+    const alreadyShown = showcased.indexOf(name);
+    if (alreadyShown === -1) return true;
+    showcased.splice(alreadyShown, 1);
+    return false;
+  })
     : friendVersion !== undefined && agents?.friendVersion === friendVersion ? agents.items.map(agent => agent.name) : undefined;
-  const identity = <div className="friends-contact-identity" data-testid="friends-peer-identity">
-    <bdi><span className="sr-only">好友码 </span>{person.code}</bdi>
-    {serviceHost && <bdi><span className="sr-only">好友服务 </span>{serviceHost}</bdi>}
-    {relationship && <span className="friends-contact-relationship">{relationship}</span>}
-  </div>;
-  return <section className="friends-card" data-testid="friends-peer-profile">
-    <button type="button" className="friends-button social-profile-back"
-      data-testid="friends-peer-profile-back" onClick={back} autoFocus><ArrowLeft size={16} />返回</button>
-    {(!social || !card) && <><h3>{person.name}</h3>{identity}{!social && <ContactLabels target={labelTarget} />}</>}
-    {card && <SocialProfileCard profile={card} origin={origin} identity={identity} labels={<ContactLabels target={labelTarget} />}
-      actions={viewer.code !== person.code && <ProfileActions profile={{ ...card, canMessage: Boolean(relationship) && card.canMessage }}
-        busy={busy} onFollow={onFollow} onMessage={onMessage} />} />}
-    {!!names?.length && <><h3>好友可见的 Agent</h3><ul className="friends-profile-agents">{names.map((name, index) =>
-      <li key={index} data-testid="friends-peer-profile-agent">{name}</li>)}</ul></>}
+  const canMessage = Boolean(relationship) && (card?.canMessage ?? true);
+  return <section className="friends-card friends-peer-profile" data-testid="friends-peer-profile">
+    <div className="friends-peer-toolbar">
+      <button type="button" className="friends-button social-profile-back"
+        data-testid="friends-peer-profile-back" onClick={back} autoFocus><ArrowLeft size={16} aria-hidden="true" />返回</button>
+      <details className="friends-peer-details">
+        <summary aria-label="更多资料" title="更多资料" data-testid="friends-peer-more"><Ellipsis size={19} aria-hidden="true" /></summary>
+        <div className="friends-contact-identity" data-testid="friends-peer-identity">
+          <ShareField label="好友码" value={person.code} testId="friends-peer-code" onCopied={setCopyNotice} />
+          {copyNotice && <small className={copyNotice === "已复制" ? "sr-only" : undefined} role="status">{copyNotice}</small>}
+          {serviceHost && <dl className="friends-peer-service"><div><dt>好友服务</dt><dd><bdi>{serviceHost}</bdi></dd></div></dl>}
+          {card && <ProfileStats counts={card.counts} />}
+        </div>
+      </details>
+    </div>
+    <SocialProfileCard profile={card} peer={{ person, agentNames: names }} origin={origin}
+      labels={<ContactLabels target={labelTarget} />}
+      actions={viewer.code !== person.code && (canMessage || card) && <ProfileActions
+        profile={{ following: card?.following ?? false, followsYou: card?.followsYou ?? false, canMessage }}
+        busy={busy} showFollow={Boolean(card)} onFollow={onFollow} onMessage={onMessage} />} />
     {error ? <p role="alert" className="friends-error">{error}</p> : !card && !agents &&
       <p className="friends-muted" role="status">正在读取名片…</p>}
-    {editable && <SyncedFriendContactPreferences actorCode={viewer.code} code={person.code} />}
     {receivedInvitations}
+    {editable && <SyncedFriendContactPreferences actorCode={viewer.code} code={person.code} />}
   </section>;
 }
 
