@@ -6,7 +6,7 @@ import { api, key, RequestError } from "./api";
 import { FriendMessageReactions, FriendRoom, FriendRooms, type FriendReaction, type FriendRoomSummary, type SourceAgent } from "./FriendsGroups";
 import { FriendReplyButton, FriendReplyPreview, FriendReplyQuote, jumpToFriendMessage, type FriendReplyTarget } from "./FriendReply";
 import { Avatar, friendPersonPortrait } from "./ContactAvatar";
-import { abandonFriendMedia } from "./friend-media";
+import { abandonFriendMedia, friendMediaNeedsReselection } from "./friend-media";
 import { FriendMediaCards, FriendMediaDraftList, FriendMediaPicker, friendMediaParts, useFriendMediaDraft } from "./FriendMedia";
 import { ChatComposer } from "./ChatComposer";
 import { ChatSendButton } from "./ChatMessage";
@@ -396,7 +396,7 @@ function FriendChat({ profile, friend, friendshipAt, workspace, social, revision
       void refresh();
     } catch (failure) {
       if (active.current && pending.current[0]?.clientId === submission.clientId && !upload.current?.signal.aborted) {
-        if (failure instanceof RequestError && failure.code === "friend_media_expired") outbox.markMediaExpired(clientId);
+        if (friendMediaNeedsReselection(failure)) outbox.markMediaExpired(clientId);
         setError(errorText(failure));
       }
     } finally {

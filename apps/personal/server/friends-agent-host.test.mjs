@@ -52,10 +52,11 @@ test('a Friends Agent publishes the same verified reply attachment when its comp
   const account = 'AR-AAAA-BBBB-CCCC', groupId = 'group', agentId = 'published-agent', jobId = 'job';
   const origin = 'https://friends.test', credentialRef = 'session-fixture';
   const attempts = [];
-  let received = 0, appends = 0;
+  let received = 0, appends = 0, starts = 0;
   const friends = { origin, session: { profileCode: account, credentialRef }, async call(input) {
     if (input.action === 'group-claim') return { context: { request: 'Please send notes' } };
     if (input.action === 'media-start') {
+      starts++;
       assert.equal(input.groupId, groupId);
       assert.equal(input.actorCode, account);
       return { id: input.id, offset: received };
@@ -85,6 +86,7 @@ test('a Friends Agent publishes the same verified reply attachment when its comp
   await host.executeJob({ groupId, agentId, id: jobId }, {
     sessionRef: credentialRef, controller: new AbortController(), messageReceiptVersion: 1, friendMediaVersion: 1,
   });
+  assert.equal(starts, 1);
   assert.equal(appends, 1);
   assert.equal(attempts.length, 2);
   assert.deepEqual(attempts[0], attempts[1]);

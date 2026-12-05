@@ -5,7 +5,7 @@ import { api, key, RequestError } from "./api";
 import { SyncedAgentAvatar } from "./SyncedAgentAvatar";
 import { Avatar, friendPersonPortrait, type SyncedAgentAppearance } from "./ContactAvatar";
 import { ChatWebLink } from "./ChatWebLink";
-import { abandonFriendMedia } from "./friend-media";
+import { abandonFriendMedia, friendMediaNeedsReselection } from "./friend-media";
 import { FriendMediaCards, FriendMediaDraftList, FriendMediaPicker, friendMediaParts, useFriendMediaDraft } from "./FriendMedia";
 import { ChatComposer } from "./ChatComposer";
 import { ChatSendButton } from "./ChatMessage";
@@ -251,7 +251,7 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, li
       void refresh();
     } catch (failure) {
       if (pending.current[0]?.clientId === submission.clientId) {
-        if (failure instanceof RequestError && failure.code === "friend_media_expired") outbox.markMediaExpired(clientId);
+        if (friendMediaNeedsReselection(failure)) outbox.markMediaExpired(clientId);
         setError(friendError(failure));
       }
     } finally {

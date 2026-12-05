@@ -674,7 +674,8 @@ test('media commits to the exact conversation and survives receipt loss for huma
   assert.equal(Buffer.from((await peer.act('media-read', read)).base64, 'base64').toString(), 'first.txt');
   assert.equal((await stranger.call('media-read', { ...read, actorCode: stranger.code })).status, 404);
 
-  const { room } = await owner.act('group-create', { title: 'Media test', people: [peer.code], clientId: randomUUID() });
+  await befriend(owner, stranger);
+  const { room } = await owner.act('group-create', { title: 'Media test', people: [peer.code, stranger.code], clientId: randomUUID() });
   await peer.act('group-answer', { groupId: room.id, decision: 'join' });
   const groupTarget = { groupId: room.id };
   const groupFields = { ...groupTarget, actorCode: owner.code, clientId: randomUUID(), receiptVersion: 1 };
@@ -703,6 +704,14 @@ test('media commits to the exact conversation and survives receipt loss for huma
   assert.equal(reply.agentId, agent);
   const agentRead = { ...groupTarget, actorCode: peer.code, messageId: reply.id, id: agentFile.id };
   assert.equal(Buffer.from((await peer.act('media-read', agentRead)).base64, 'base64').toString(), 'agent.txt');
+  const stale = await upload(groupTarget, 'selected before membership change.txt');
+  await stranger.act('group-answer', { ...groupTarget, decision: 'join' });
+  const denied = await owner.call('group-send', { ...groupFields, clientId: randomUUID(),
+    content: { version: 1, parts: [stale] } });
+  assert.equal(denied.status, 409);
+  assert.equal(denied.body.error.code, 'friend_media_audience_changed');
+  assert.deepEqual(await owner.act('group-finish', answer), posted);
+  assert.equal((await stranger.call('media-read', { ...agentRead, actorCode: stranger.code })).status, 403);
   await peer.act('group-answer', { ...groupTarget, decision: 'leave' });
   assert.equal((await peer.call('media-read', agentRead)).status, 403);
 });

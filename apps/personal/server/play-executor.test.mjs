@@ -107,9 +107,11 @@ test('a Friends group execution stages a generated text attachment within the ac
         body: JSON.stringify({ name: 'group_reply_file', arguments: { name, text }, callId }),
       });
       assert.equal((await send('../private.txt', 'Do not stage paths', 'bad-path')).status, 400);
-      const staged = await send('Workshop notes.md', '# Summary\nCollect the agreed examples.', 'generated-text');
-      assert.equal(staged.status, 200);
-      assert.deepEqual((await staged.json()).result, { staged: true, name: 'Workshop notes.md' });
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const staged = await send('Workshop notes.md', '# Summary\nCollect the agreed examples.', 'generated-text');
+        assert.equal(staged.status, 200);
+        assert.deepEqual((await staged.json()).result, { staged: true, name: 'Workshop notes.md' });
+      }
       attachmentScope = false;
       assert.equal((await send('No longer allowed.txt', 'This is outside the grant.', 'revoked')).status, 403);
       return { markdown: 'Here are the workshop notes.' };

@@ -566,6 +566,7 @@ export class FriendsAgentHost {
       if (scoped) this.store.put(sourceWork, { ...this.store.require(sourceWork, job.id), answer });
     }
     if (!signal.aborted && this.friends.session?.credentialRef === sessionRef) {
+      let files;
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
           if (scoped) {
@@ -573,7 +574,7 @@ export class FriendsAgentHost {
             this.authorize(job.groupId, job.agentId, { requireReady: false });
           }
           const wantsReceipt = messageReceiptVersion === 1 && !answer.catalogSearch && !answer.failed;
-          const files = answer.replyFiles ? await this.stageReplyFiles(job, answer.replyFiles, sessionRef, signal) : [];
+          files ??= answer.replyFiles ? await this.stageReplyFiles(job, answer.replyFiles, sessionRef, signal) : [];
           const payload = wantsReceipt
             ? { content: { version: 1, parts: [...(answer.text ? [{ type: 'text', text: answer.text }] : []), ...files] },
                 failed: false, receiptVersion: 1 }

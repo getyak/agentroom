@@ -75,7 +75,7 @@ export function createPlayExecutor(store, options = {}) {
           options.authorize?.(job);
           if (name === 'room_read' && Object.keys(args).length) throw new Error('Room read takes no arguments');
         },
-        retainResult: name => name === federatedDraftTool.name || name === workspaceEditTool.name,
+        retainResult: name => name === federatedDraftTool.name || name === workspaceEditTool.name || name === groupReplyFileTool.name,
       });
       signal.addEventListener('abort', session.close, { once: true });
       let isolated;

@@ -434,7 +434,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
 
         let incoming: FileReceipt = try await read("send-friend-file", at: endpoint)
         tap(identified("room-friend-media-open-" + incoming.id, in: app))
-        wait(app.staticTexts["The original file arrived from the desktop account."], timeout: 18)
+        wait(app.textViews["The original file arrived from the desktop account."], timeout: 18)
         capture("Original Friends attachment", in: app)
     }
 

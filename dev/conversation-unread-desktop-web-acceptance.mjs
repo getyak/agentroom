@@ -268,6 +268,24 @@ try {
   await expect.poll(() => app.evaluate(({ BrowserWindow }, url) => BrowserWindow.getAllWindows()
     .find(window => window.webContents.getURL() === url)?.__friendCardDestination, senderView), timeout).toBe(destination);
   check('The native Mac link card asks Electron to open the exact destination with the keyboard');
+  const photo = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aS5kAAAAASUVORK5CYII=', 'base64');
+  await mac.getByTestId('friends-media-input').setInputFiles([
+    { name: 'Mac original.png', mimeType: 'image/png', buffer: photo },
+  ]);
+  await expect(mac.getByTestId('friends-send')).toBeEnabled(timeout);
+  await composer.press('Enter');
+  const fileCard = mac.getByTestId('friends-media-open').filter({ hasText: 'Mac original.png' });
+  await expect(fileCard).toBeVisible(timeout);
+  const desktopAttachment = (await peerAction('messages', { code: owner.code })).messages
+    .find(message => message.content?.parts?.some(part => part.name === 'Mac original.png'));
+  assert.equal(desktopAttachment.content.parts[0].bytes, photo.length);
+  const { id } = desktopAttachment.content.parts[0];
+  const original = await peerAction('media-read', { code: owner.code, actorCode: peer.code, messageId: desktopAttachment.id, id });
+  assert.deepEqual(Buffer.from(original.base64, 'base64'), photo);
+  await fileCard.click();
+  const image = mac.getByRole('dialog', { name: 'Mac original.png' }).getByRole('img', { name: 'Mac original.png' });
+  await expect.poll(() => image.evaluate(element => element.naturalWidth), timeout).toBeGreaterThan(0);
+  check('The Mac composer sends a file, the other account reads its exact bytes, and the Mac viewer decodes it');
   assert.deepEqual(pageErrors, []);
 } finally {
   await app?.close();

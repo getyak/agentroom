@@ -1,4 +1,4 @@
-import { key } from "./api";
+import { key, RequestError } from "./api";
 import { friendAction } from "./friend-api";
 
 export type FriendMediaTarget = { code: string } | { groupId: string };
@@ -80,4 +80,8 @@ export const newFriendMediaID = key;
 
 export function abandonFriendMedia(actorCode: string, files: FriendMediaRef[] | undefined) {
   for (const file of files ?? []) void friendAction("media-abandon", { actorCode, id: file.id }).catch(() => {});
+}
+
+export function friendMediaNeedsReselection(error: unknown) {
+  return error instanceof RequestError && ["friend_media_expired", "friend_media_audience_changed"].includes(error.code);
 }
