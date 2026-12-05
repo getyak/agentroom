@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { api } from "./api";
 import { OwnerPermissionReview } from "./ArtifactOwnerReview";
-import { ProposalCard } from "./CreationCard";
+import { ProposalCard, proposalLabel } from "./CreationCard";
 import { MatrixApprovalCard, MatrixApprovalHistory, MatrixArtifactCard, MatrixWorkspaceEditCard } from "./MatrixAgents";
 import { MatrixInvitationCard, matrixRoomName, type MatrixAction } from "./MatrixConversations";
 import type { FriendsState } from "./Friends";
@@ -40,16 +40,16 @@ export function relationshipApprovals(friends?: FriendsState, matrix?: MatrixSna
   for (const group of collaboration) {
     for (const proposal of group.proposals) {
       const history = proposal.state === "approved" || proposal.state === "rejected";
-      result.push({ id: `proposal:${proposal.id}`, account: "local", source: "proposal", category: "groups", label: "共创方案",
+      result.push({ id: `proposal:${proposal.id}`, account: "local", source: "proposal", category: "groups", label: proposalLabel(proposal),
         state: history ? "history" : "incoming", status: proposal.state === "approved" ? "已同意" : proposal.state === "rejected" ? "已拒绝" : "待你决定",
-        title: proposal.title, actor: "共创方案", requestText: proposal.goal, description: group.title, threadId: group.threadId, proposal,
+        title: proposal.title, requestText: proposal.goal, description: group.title, threadId: group.threadId, proposal,
         occurredAt: proposal.decidedAt ?? proposal.createdAt, timeLabel: proposal.decidedAt ? "处理时间" : "申请时间" });
     }
     for (const request of group.permissionRequests) {
       const sender = contacts.find(contact => contact.id === request.requestedBy)?.name ?? "Agent";
       const status = request.state === "approved" ? "已同意" : request.state === "rejected" ? "已拒绝" : request.state === "revoked" ? "已撤销" : "待你决定";
-      result.push({ id: `permission:${request.id}`, account: "local", source: "permission", category: "groups", label: "共创权限",
-        state: status === "待你决定" ? "incoming" : "history", status, title: "申请共创权限", actor: sender,
+      result.push({ id: `permission:${request.id}`, account: "local", source: "permission", category: "groups", label: "额外权限",
+        state: status === "待你决定" ? "incoming" : "history", status, title: "申请额外权限", actor: sender,
         description: group.title, threadId: group.threadId, requestId: request.id, agentId: request.requestedBy,
         occurredAt: request.revokedAt ?? request.decidedAt ?? request.createdAt,
         timeLabel: request.revokedAt ? "撤销时间" : request.decidedAt ? "处理时间" : "申请时间" });

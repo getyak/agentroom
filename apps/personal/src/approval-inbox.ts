@@ -8,7 +8,7 @@ export type ApprovalMode = "pending" | "outgoing" | "history";
 export const approvalCategories = [
   ["all", "全部类型"],
   ["people", "好友申请"],
-  ["groups", "群聊与共创"],
+  ["groups", "群聊与作品"],
   ["agents", "Agent 授权"],
   ["operations", "操作授权"],
 ] as const;
