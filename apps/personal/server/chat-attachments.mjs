@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { APIError } from './store.mjs';
 
 export const chatAttachmentLimit = 20 * 1024 * 1024;
+export const chatMessageFileLimit = 5;
 const draftLifetime = 7 * 24 * 60 * 60 * 1000;
 
 const unavailable = () => new APIError(404, 'attachment_not_found', '这份附件不属于当前聊天，或草稿已过期');
@@ -12,6 +13,10 @@ const invalid = () => new APIError(400, 'invalid_attachment', '附件格式无�
 
 function descriptor(row) {
   return { name: row.name, text: '', size: row.size, media: { id: row.id, threadId: row.thread_id, kind: row.kind, mime: row.mime, size: row.size } };
+}
+
+export function chatAttachmentName(name) {
+  return name.replace(/[\\/:*?"<>|\p{Cc}\u202a-\u202e\u2066-\u2069]/gu, '_').trim().replace(/^\.+/, '') || '附件';
 }
 
 export function stageChatAttachment(store, threadId, { name, mime, data, uploadId }) {
@@ -24,7 +29,7 @@ export function stageChatAttachment(store, threadId, { name, mime, data, uploadI
   const kind = /^image\/(png|jpeg|gif|webp)$/.test(mimeType) ? 'image' :
     /^audio\/(webm|ogg|mpeg|mp4|wav|x-wav|aac|flac|x-m4a)$/.test(mimeType) ? 'audio' : 'file';
   const safeMime = /^(application|text|image|audio|video)\/[a-z0-9][a-z0-9.+_-]*$/.test(mimeType) ? mimeType : 'application/octet-stream';
-  name = name.replace(/[\\/:*?"<>|\p{Cc}\u202a-\u202e\u2066-\u2069]/gu, '_').trim().replace(/^\.+/, '') || '附件';
+  name = chatAttachmentName(name);
   const id = uploadId || randomUUID();
   const sha = createHash('sha256').update(bytes).digest('hex');
   return store.transaction(() => {
@@ -68,6 +73,25 @@ export function readChatAttachment(store, threadId, id, messageId) {
   const row = store.db.prepare('SELECT * FROM chat_attachments WHERE thread_id=? AND id=?').get(threadId, id);
   if (!row || (messageId && row.message_id !== messageId)) throw unavailable();
   return { ...descriptor(row), bytes: Buffer.from(row.bytes) };
+}
+
+export function captureChatAttachment(store, threadId, messageId, id) {
+  const row = store.db.prepare('SELECT name, size, sha, mime, kind FROM chat_attachments WHERE thread_id=? AND message_id=? AND id=?')
+    .get(threadId, messageId, id);
+  if (!row) throw unavailable();
+  return { id, name: row.name, size: row.size, sha: row.sha, mime: row.mime, kind: row.kind };
+}
+
+export function copyChatAttachment(store, sourceThreadId, sourceMessageId, source, threadId, messageId) {
+  const row = store.db.prepare(`
+    INSERT INTO chat_attachments (id,thread_id,message_id,name,mime,kind,size,sha,bytes,created_at)
+    SELECT ?,?,?,name,mime,kind,size,sha,bytes,? FROM chat_attachments
+      WHERE thread_id=? AND message_id=? AND id=? AND sha=? AND name=? AND size=? AND mime=? AND kind=?
+    RETURNING id,thread_id,name,mime,kind,size
+  `).get(randomUUID(), threadId, messageId, Date.now(), sourceThreadId, sourceMessageId,
+    source.id, source.sha, source.name, source.size, source.mime, source.kind);
+  if (!row) throw new APIError(409, 'attachment_source_changed', '审批中的原附件已经变化，请重新确认要发送的文件');
+  return descriptor(row);
 }
 
 export function runChatAttachments(store, threadId, message) {

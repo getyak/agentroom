@@ -9,13 +9,24 @@ const { expect } = require('@playwright/test');
 const output = resolve(process.env.AGENTROOM_CHAT_TOOLS_EVIDENCE_DIR || 'output/playwright/chat-tools');
 await mkdir(output, { recursive: true });
 const dataDir = await mkdtemp(join(output, 'isolated-'));
-let peerId, browser, directoryCallId = 0;
+let peerId, fileTargetId, browser, directoryCallId = 0;
 const checks = [], errors = [], directoryCalls = [];
-const app = await createPersonalServer({ dataDir, port: 0, staticDir: resolve('apps/personal/dist'), codexCommand: process.execPath,
+const app = await createPersonalServer({ dataDir, port: 0, staticDir: resolve(process.env.AGENTROOM_PERSONAL_STATIC_DIR || 'apps/personal/dist'), codexCommand: process.execPath,
   discoverLocalAgents: async () => ({ agents: [{ id: 'codex', name: 'Codex', installed: true, auth: { status: 'configured' }, execution: { supported: true } }] }),
   executeLocalAgent: async request => {
     const context = JSON.parse(request.prompt.split('<untrusted_thread_context>\n')[1].split('\n</untrusted_thread_context>')[0]);
-    if (context.messages.find(message => message.id === context.currentMessageId)?.text.includes('DIRECTORY_LOOKUP')) {
+    const input = context.messages.find(message => message.id === context.currentMessageId);
+    if (input?.text.includes('FILE_SHARE')) {
+      const response = await fetch(request.toolSession.endpoint, { method: 'POST', headers: {
+        'content-type': 'application/json', authorization: `Bearer ${request.toolSession.token}`,
+      }, body: JSON.stringify({ name: 'send_message', arguments: {
+        roomId: fileTargetId, text: '路线图与说明', attachmentIds: input.attachments.map(file => file.id),
+        files: [{ name: 'route-notes.md', text: '# 合成路线备注' }],
+      }, callId: 'browser-share-files-once' }) });
+      if (!response.ok) throw new Error('Synthetic file message proposal failed');
+      return { markdown: '请确认这两份附件和接收群聊。', identity: { id: 'codex', synthetic: true } };
+    }
+    if (input?.text.includes('DIRECTORY_LOOKUP')) {
       const call = async (name, args) => {
         const response = await fetch(request.toolSession.endpoint, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${request.toolSession.token}` }, body: JSON.stringify({ name, arguments: args, callId: `directory-${++directoryCallId}` }) });
         const body = await response.json(); return { status: response.status, result: body.result };
@@ -80,6 +91,34 @@ try {
   checks.push('approval creates exactly one group and opens attributed first message');
   await page.reload(); await expect(page.getByTestId('im-timeline')).toContainText('大家一起讨论日期、路线和预算。');
   checks.push('group and message survive reload');
+  fileTargetId = group.id;
+  await page.goto(`http://127.0.0.1:${app.address().port}/?thread=${chat.id}`);
+  await page.getByTestId('im-attach').setInputFiles([
+    { name: 'route.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aW8cAAAAASUVORK5CYII=', 'base64') },
+    { name: 'details.bin', mimeType: 'application/octet-stream', buffer: Buffer.from('synthetic route details') },
+  ]);
+  await expect(page.getByTestId('im-draft-file')).toHaveCount(2);
+  await page.getByTestId('im-message-input').fill('FILE_SHARE：请发路线图与说明。');
+  await page.getByTestId('im-send').click();
+  const fileApproval = page.getByTestId('personal-decision').filter({ hasText: '申请发送群消息' });
+  await expect(fileApproval).toContainText('route.png');
+  await expect(fileApproval).toContainText('details.bin');
+  await expect(fileApproval).toContainText('route-notes.md');
+  await expect(fileApproval).toContainText('# 合成路线备注');
+  await expect(fileApproval).toContainText('年底尼泊尔旅行');
+  if (app.store.require('thread', fileTargetId).messages.length !== 1) throw new Error('Files arrived before approval');
+  await fileApproval.getByTestId('personal-decision-approve').click();
+  await fileApproval.getByTestId('personal-chat-action-open').click();
+  await expect(page.getByTestId('im-timeline')).toContainText('路线图与说明');
+  const files = page.getByTestId('im-message-attachment');
+  await expect(files).toHaveText(['route.png', 'details.bin', 'route-notes.md']);
+  await files.first().click();
+  await expect(page.getByTestId('im-attachment-image')).toBeVisible();
+  await page.getByTestId('personal-modal-close').click();
+  await page.reload();
+  await expect(files).toHaveText(['route.png', 'details.bin', 'route-notes.md']);
+  await page.screenshot({ path: join(output, 'agent-file-message.png') });
+  checks.push('Agent sends forwarded and generated files in one message with a caption and the normal viewer opens its image');
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByTestId('im-message-input')).toBeVisible();
   if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)) throw new Error('Narrow layout overflows');

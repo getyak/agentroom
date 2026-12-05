@@ -82,6 +82,60 @@ for (const agent of ['codex', 'claude', 'pi']) test(`${agent}: native catalog ca
   assert.equal(groups.length, 1); assert.equal(groups[0].messages[0].contactId, f.actor.id);
 });
 
+test('owner-approved Agent file message is delivered through the ordinary attachment endpoint after restart', async t => {
+  const inputReady = Promise.withResolvers();
+  let requested;
+  const f = await fixture(t, { execute: async request => {
+    const args = await inputReady.promise;
+    const response = await fetch(request.toolSession.endpoint, { method: 'POST', headers: {
+      authorization: `Bearer ${request.toolSession.token}`, 'content-type': 'application/json',
+    }, body: JSON.stringify({ name: 'send_message', arguments: args, callId: 'share-approved-files' }) });
+    const result = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(result));
+    requested = result.result;
+    return { markdown: '已提交文件发送申请。', identity: { agent: 'codex' } };
+  } });
+  const target = (await f.api('/chats', { kind: 'group', title: '合成行程群', memberIds: [f.actor.id, f.peer.id], clientId: key() })).body;
+  const payloads = [
+    { name: 'itinerary.md', mime: 'text/markdown', data: Buffer.from('Synthetic itinerary').toString('base64') },
+    { name: 'map.json', mime: 'application/json', data: Buffer.from('{"synthetic":true}').toString('base64') },
+  ];
+  const files = [];
+  for (const payload of payloads) {
+    const staged = await f.api(`/threads/${f.chat.id}/attachments`, { ...payload, uploadId: key() });
+    assert.equal(staged.status, 201, JSON.stringify(staged.body));
+    files.push(staged.body.media.id);
+  }
+  const accepted = await f.api(`/threads/${f.chat.id}/messages`, {
+    text: '请分享本轮的资料', attachments: files.map(mediaId => ({ mediaId })), clientId: key(),
+  });
+  assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
+  const input = accepted.body.messages.findLast(message => message.role === 'user');
+  inputReady.resolve({ roomId: target.id, text: '行程附件', attachmentIds: input.attachments.map(file => file.id) });
+  await f.wait(f.chat.id, thread => thread.runs.at(-1)?.status === 'completed');
+  assert.equal(requested.status, 'pending_approval');
+  assert.equal((await f.api(`/threads/${target.id}`)).body.messages.length, 0);
+
+  await f.restart();
+  const approval = { clientId: key(), version: 1, choice: 'approve' };
+  assert.equal((await f.api(`/decisions/${requested.decisionId}`, approval)).status, 200);
+  assert.equal((await f.api(`/decisions/${requested.decisionId}`, approval)).status, 200);
+  const delivered = (await f.api(`/threads/${target.id}`)).body;
+  assert.equal(delivered.messages.length, 1);
+  assert.equal(delivered.runs.length, 0);
+  const message = delivered.messages[0];
+  assert.equal(message.contactId, f.actor.id);
+  assert.equal(message.text, '行程附件');
+  assert.deepEqual(message.attachments.map(file => file.name), payloads.map(file => file.name));
+  for (const [index, file] of message.attachments.entries()) {
+    const received = await f.api(`/threads/${target.id}/attachments/${file.media.id}`);
+    assert.equal(received.status, 200);
+    assert.equal(received.body.data, payloads[index].data);
+    assert.equal(received.body.media.mime, payloads[index].mime);
+    assert.equal((await f.api(`/threads/${f.chat.id}/attachments/${file.media.id}`)).status, 404);
+  }
+});
+
 test('A2A uses bounded JSON tool rounds without bearer callbacks and keeps chat approvals separate from dispatch', async t => {
   const sends = [], tasks = new Map(); let peer;
   const f = await fixture(t, { remoteHandler: async rpc => {

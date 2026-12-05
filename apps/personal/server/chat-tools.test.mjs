@@ -1,4 +1,4 @@
-import { bindChatAttachments, stageChatAttachment } from './chat-attachments.mjs';
+import { bindChatAttachments, readChatAttachment, stageChatAttachment } from './chat-attachments.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -416,4 +416,117 @@ test('attachment reader is scoped to the current accepted message', t => {
   const rest = f.tools.readMessageAttachment(f.context, { attachmentId: 'current', offset: first.nextOffset, encoding: 'utf8' });
   assert.equal(rest.text, '你好');
   assert.equal(rest.nextOffset, null);
+});
+
+function attachAcceptedFiles(f) {
+  const message = f.thread.messages[0];
+  for (const [name, text] of [['itinerary.txt', 'synthetic route'], ['map.bin', 'synthetic map']]) {
+    const attachment = stageChatAttachment(f.store, f.thread.id, { name, mime: 'application/octet-stream', data: Buffer.from(text).toString('base64') });
+    message.attachments.push({ ...attachment, id: name });
+  }
+  bindChatAttachments(f.store, f.thread.id, message);
+  f.store.put('thread', f.thread);
+  return message.attachments;
+}
+
+test('Agent file sharing freezes the exact approved files, preserves order and delivers once with its caption', t => {
+  const f = fixture(t), files = attachAcceptedFiles(f);
+  const target = f.messenger.createChat({ kind: 'group', title: '旅行群', memberIds: ['planner', 'writer'] });
+  const pending = f.call('send_message', { roomId: target.id, text: '看这两份地图资料', attachmentIds: ['map.bin', 'itinerary.txt'] });
+  assert.equal(f.store.require('thread', target.id).messages.length, 0);
+  const preview = f.store.require('thread', f.thread.id).decisions[0].preview;
+  assert.match(preview, /map\.bin/);
+  assert.match(preview, /itinerary\.txt/);
+  assert.doesNotMatch(preview, /synthetic route|synthetic map/);
+  f.approve(pending); f.approve(pending);
+  const saved = f.store.require('thread', target.id);
+  assert.equal(saved.messages.length, 1);
+  assert.equal(saved.runs.length, 0);
+  const [message] = saved.messages;
+  assert.equal(message.contactId, 'planner');
+  assert.equal(message.text, '看这两份地图资料');
+  assert.deepEqual(message.attachments.map(item => item.name), ['map.bin', 'itinerary.txt']);
+  assert.notEqual(message.attachments[0].media.id, files[1].media.id);
+  assert.equal(message.attachments[0].media.threadId, target.id);
+  assert.equal(readChatAttachment(f.store, target.id, message.attachments[0].media.id, message.id).bytes.toString(), 'synthetic map');
+  assert.throws(() => readChatAttachment(f.store, target.id, files[1].media.id), { code: 'attachment_not_found' });
+});
+
+test('Agent file sharing rejects unrelated, duplicate and changed sources and rolls back a partial copy', t => {
+  const f = fixture(t), files = attachAcceptedFiles(f);
+  const target = f.messenger.createChat({ kind: 'group', title: '旅行群', memberIds: ['planner', 'writer'] });
+  const roomId = target.id;
+  assert.throws(() => f.call('send_message', { roomId, attachmentIds: ['other-file'] }), { code: 'attachment_not_found' });
+  assert.throws(() => f.call('send_message', { roomId, attachmentIds: ['map.bin', 'map.bin'] }), { code: 'invalid_tool_input' });
+  const pending = f.call('send_message', { roomId, attachmentIds: ['itinerary.txt', 'map.bin'] });
+  f.store.db.prepare('UPDATE chat_attachments SET sha=? WHERE id=?').run('changed', files[1].media.id);
+  assert.throws(() => f.approve(pending), { code: 'attachment_source_changed' });
+  assert.equal(f.store.require('thread', target.id).messages.length, 0);
+  assert.equal(f.store.db.prepare('SELECT COUNT(*) AS count FROM chat_attachments WHERE thread_id=?').get(target.id).count, 0);
+});
+
+test('Agent can send a file without a caption to an adopted peer after approval', t => {
+  const f = fixture(t);
+  attachAcceptedFiles(f);
+  const pending = f.call('send_direct_message', { contactId: 'writer', text: '', attachmentIds: ['itinerary.txt'] });
+  f.approve(pending);
+  const thread = f.store.list('thread').find(item => item.agentDirect?.toContactId === 'writer');
+  assert.equal(thread.messages[0].text, '');
+  assert.equal(thread.messages[0].attachments[0].name, 'itinerary.txt');
+  assert.equal(thread.runs.length, 0);
+});
+
+test('Agent can propose generated text files with exact contents and send them with approved source files', t => {
+  const f = fixture(t);
+  attachAcceptedFiles(f);
+  const pending = f.call('send_message', {
+    text: '整理过的路线资料', attachmentIds: ['itinerary.txt'],
+    files: [{ name: 'report.csv', text: 'stop,cost\nstation,12\n' }],
+  });
+  const trace = f.store.require('thread', f.thread.id);
+  assert.equal(trace.messages.length, 1);
+  assert.match(trace.decisions[0].preview, /report\.csv/);
+  assert.match(trace.decisions[0].preview, /station,12/);
+  assert.equal(f.store.db.prepare('SELECT COUNT(*) AS count FROM chat_attachments').get().count, 2);
+  f.approve(pending); f.approve(pending);
+  const message = f.store.require('thread', f.thread.id).messages.find(item => item.chatActionId === pending.decisionId);
+  assert.deepEqual(message.attachments.map(item => item.name), ['itinerary.txt', 'report.csv']);
+  const [source, generated] = message.attachments;
+  assert.equal(readChatAttachment(f.store, f.thread.id, source.media.id, message.id).bytes.toString(), 'synthetic route');
+  const file = readChatAttachment(f.store, f.thread.id, generated.media.id, message.id);
+  assert.equal(file.bytes.toString(), 'stop,cost\nstation,12\n');
+  assert.equal(file.media.mime, 'text/csv');
+  assert.equal(f.store.db.prepare('SELECT COUNT(*) AS count FROM chat_attachments').get().count, 4);
+});
+
+test('Agent attachment approval refuses a peer conversation that has become a published room', t => {
+  const f = fixture(t);
+  attachAcceptedFiles(f);
+  const peerThread = f.messenger.createChat({ kind: 'group', title: '伙伴会话', memberIds: ['planner', 'writer'] });
+  peerThread.agentDirect = { fromContactId: 'planner', toContactId: 'writer' };
+  f.store.put('thread', peerThread);
+  const pending = f.call('send_direct_message', { contactId: 'writer', attachmentIds: ['itinerary.txt'] });
+  f.store.put('play_room', { id: 'published-peer-room', threadId: peerThread.id, state: 'published', scopeVersion: 1 });
+  assert.throws(() => f.approve(pending), { code: 'attachment_chat_scope' });
+  assert.equal(f.store.require('thread', peerThread.id).messages.length, 0);
+});
+
+test('generated files without a caption still check artifact scope and frozen bytes before delivery', t => {
+  const f = fixture(t);
+  let targetAllowed = true;
+  f.tools.options.creation = { readDependenciesAllowed: (_thread, _reads, audience) => !audience.includes('writer') || targetAllowed };
+  f.store.updateThread(f.thread.id, thread => {
+    thread.runs[0].artifactReads = [{ artifactId: 'sample', revisionId: 'rev-1', paths: ['notes.md'] }];
+  });
+  const request = { contactId: 'writer', files: [{ name: 'notes.md', text: 'approved text' }] };
+  const pending = f.call('send_direct_message', request);
+  targetAllowed = false;
+  assert.throws(() => f.approve(pending), { code: 'artifact_not_shared' });
+  targetAllowed = true;
+  const action = f.store.require('chat_action', pending.decisionId);
+  action.generatedFiles[0].text = 'changed bytes';
+  f.store.put('chat_action', action);
+  assert.throws(() => f.approve(pending), { code: 'attachment_source_changed' });
+  assert.ok(f.store.list('thread').every(thread => !thread.agentDirect));
+  assert.equal(f.store.db.prepare('SELECT COUNT(*) AS count FROM chat_attachments').get().count, 0);
 });
