@@ -6,7 +6,8 @@ import {
 } from "../src/shared/federated-matrix";
 import { isFriendshipAgentEnvelope, readAgentDeviceEnvelope, wireAgentDirectory, wireFriendAgentDirectory } from "../src/shared/matrix-agent-device";
 import { readEnabledGroupAgent } from "../src/shared/matrix-agent-authority";
-import { matrixChatWebLink, mayCancelMatrixApproval, type MatrixRoomSummary } from "../../personal/src/matrix-contract";
+import { mayCancelMatrixApproval, type MatrixRoomSummary } from "../../personal/src/matrix-contract";
+import { chatWebLink } from "../../personal/src/chat-web-link";
 import { beginMatrixSend, matrixAgentMentionAt, updateMatrixDraft } from "../../personal/src/matrix-draft";
 
 const alice = "@alice:a.example";
@@ -15,12 +16,12 @@ const carol = "@carol:b.example";
 const roomId = "!contact";
 
 test("the chat opens only standalone web links without credentials or control characters", () => {
-  assert.equal(matrixChatWebLink(" https://example.org:8443/report?q=2026#chart ")?.href,
+  assert.equal(chatWebLink(" https://example.org:8443/report?q=2026#chart ")?.href,
     "https://example.org:8443/report?q=2026#chart");
-  assert.equal(matrixChatWebLink("http://example.org")?.href, "http://example.org/");
+  assert.equal(chatWebLink("http://example.org")?.href, "http://example.org/");
   for (const text of ["look https://example.org", "https://example.org\nhttps://other.test",
     "https://trusted.test@other.test", "https://example.org/\u202Etxt", "https://example.org/\\path",
-    "file:///etc/hosts", "javascript:alert(1)"]) assert.equal(matrixChatWebLink(text), undefined, text);
+    "file:///etc/hosts", "javascript:alert(1)"]) assert.equal(chatWebLink(text), undefined, text);
 });
 
 test("Agent mentions accept multi-word queries and identify only the active token", () => {

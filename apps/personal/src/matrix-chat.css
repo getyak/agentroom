@@ -113,9 +113,6 @@
 @media (max-width: 600px) {
   .im-app .im-dialog.matrix-card-dialog.modal { inset: auto 0 0; width: 100%; border-radius: 18px 18px 0 0; }
 }
-.matrix-web-link { grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; text-decoration: none; }
-.matrix-web-link > svg { color: var(--im-muted); }
-.matrix-web-link .matrix-agent-card-name small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .matrix-agent-card-profile { width: 100%; padding: 14px 16px; border: 0; background: transparent; }
 .matrix-agent-card-draft { margin-block-end: 7px; }
 .matrix-agent-card-heading { display: flex; align-items: center; gap: 9px; min-width: 0; }

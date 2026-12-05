@@ -9,6 +9,7 @@ import { Avatar, friendPersonPortrait } from "./ContactAvatar";
 import { ChatComposer } from "./ChatComposer";
 import { ChatSendButton } from "./ChatMessage";
 import { ComposerEmojiButton, submitComposerOnEnter } from "./ComposerEmojiButton";
+import { ChatWebLink } from "./ChatWebLink";
 import { GroupInvitationMessage } from "./GroupInvitationMessage";
 import { useFriendsAccount } from "./FriendsAccount";
 import { FriendsFailure } from "./FriendsFailure";
@@ -433,7 +434,7 @@ function FriendChat({ profile, friend, friendshipAt, workspace, social, revision
         <div className={`friends-message ${message.from === profile.code ? "mine" : ""}`} data-testid="friends-message" data-friend-message-id={message.id} tabIndex={-1}>
           {message.replyTo && <FriendReplyQuote target={byMessageId.get(message.replyTo)}
             onJump={id => jumpToFriendMessage(list.current, id)} />}
-          <span data-friend-message-body>{message.image ? message.text : <GroupInvitationMessage text={message.text} ownMessage={message.from === profile.code} />}</span>
+          <span data-friend-message-body>{message.image ? message.text : <ChatWebLink text={message.text}><GroupInvitationMessage text={message.text} ownMessage={message.from === profile.code} /></ChatWebLink>}</span>
           {message.image && media && <FriendMessageImage key={media.relationshipVersion} image={message.image} messageId={message.id} actorCode={profile.code}
             code={friend.code} isCurrent={media.isCurrent} verifyAccess={media.verifyAccess} />}
           <time dateTime={message.createdAt}>{timestamp(message.createdAt)}</time>

@@ -1,0 +1,23 @@
+.chat-web-link {
+  display: inline-grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  width: min(17rem, 100%);
+  min-width: 0;
+  padding: 10px 11px;
+  border: 1px solid var(--im-line);
+  border-radius: 14px;
+  background: var(--im-well);
+  color: var(--im-ink);
+  line-height: 1.35;
+  text-decoration: none;
+  text-align: start;
+}
+
+.chat-web-link:hover { border-color: var(--im-blue); }
+.chat-web-link:focus-visible { outline: 2px solid var(--im-blue); outline-offset: 2px; }
+.chat-web-link > svg { color: var(--im-muted); }
+.chat-web-link-address { display: grid; gap: 2px; min-width: 0; }
+.chat-web-link-address strong { font-size: 14px; overflow-wrap: anywhere; }
+.chat-web-link-address small { color: var(--im-muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

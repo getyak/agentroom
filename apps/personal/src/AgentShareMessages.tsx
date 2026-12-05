@@ -1,3 +1,4 @@
+import { ChatWebLink } from "./ChatWebLink";
 import { ChatBubble, CopyMessageButton } from "./ChatMessage";
 import { Avatar } from "./ContactAvatar";
 import { RichText } from "./Markdown";
@@ -24,7 +25,7 @@ export function AgentShareMessages({ card, messages, onProfile, onError, onCopie
         messageId={message.id} testId={`agent-share-message-${message.role}`}
         avatar={incoming && <button type="button" className="im-message-avatar" aria-label="查看 Agent 名片" onClick={onProfile}><Avatar contact={portrait} size="small" /></button>}
         actions={<div className="im-message-actions"><CopyMessageButton text={message.text} onError={onError} onCopied={onCopied} /></div>}>
-        {incoming ? <RichText text={message.text} /> : <span className="agent-share-plain-message">{message.text}</span>}
+        <ChatWebLink text={message.text}>{incoming ? <RichText text={message.text} /> : <span className="agent-share-plain-message">{message.text}</span>}</ChatWebLink>
         {message.status === "withdrawn" && <small className="agent-share-message-receipt" data-testid="agent-share-message-withdrawn">申请已撤回</small>}
       </ChatBubble>
     </div>;

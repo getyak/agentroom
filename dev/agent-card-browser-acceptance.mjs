@@ -106,7 +106,7 @@ try {
   assert.ok(mobileChat.width >= 380 && mobileChat.height >= 820, 'mobile chat fills the viewport');
   await expect(guest.getByTestId('agent-share-message-input')).toBeInViewport();
   const firstMessage = '帮我安排两天的海边旅行。';
-  const firstReply = '先安排一条海边步道。';
+  const firstReply = 'https://example.org/walks/coast?day=1#start';
   await send(guest, firstMessage);
   await expect(guest.getByTestId('agent-share-conversation')).toHaveAttribute('data-access', 'pending');
   assert.equal((await ownerAction('card-work')).jobs.length, 0);
@@ -114,11 +114,11 @@ try {
   assert.equal(firstRequest.nickname, '访客甲');
   assert.equal(firstRequest.text, firstMessage);
   await reply(firstMessage, firstReply);
-  await expect(guest.getByTestId('agent-share-message-agent')).toContainText(firstReply);
+  await expect(guest.getByTestId('agent-share-message-agent').getByTestId('im-web-link-card')).toHaveAttribute('href', firstReply);
   await expect(guest.getByTestId('agent-share-conversation')).toHaveAttribute('data-access', 'allowed');
   assert.ok(await guest.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await guest.reload();
-  await expect(guest.getByTestId('agent-share-message-agent')).toContainText(firstReply);
+  await expect(guest.getByTestId('agent-share-message-agent').getByTestId('im-web-link-card')).toHaveAttribute('href', firstReply);
   if (evidence) await guest.screenshot({ path: join(evidence, 'approved-chat-390.png') });
   console.log('PASS anonymous profile, approval gated execution, reply, browser reload and mobile width');
 
@@ -228,14 +228,14 @@ try {
   assert.match(new URLSearchParams(desktopLink.hash.slice(1)).get('handoff'), /^[A-Za-z0-9_-]{43}$/);
   const macWindow = await newPage({ userAgent: `${macUserAgent} AgentRoomCardWindow/1` });
   await macWindow.goto(`${publicShare.url.split('#')[0]}${desktopLink.hash}`);
-  await expect(macWindow.getByTestId('agent-share-message-agent')).toContainText(firstReply);
+  await expect(macWindow.getByTestId('agent-share-message-agent').getByTestId('im-web-link-card')).toHaveAttribute('href', firstReply);
   await expect(macWindow.getByTestId('agent-share-timeline')).toBeVisible();
   const desktopChat = await macWindow.getByTestId('agent-share-conversation').boundingBox();
   assert.ok(desktopChat.width > 800 && desktopChat.height > 680, 'desktop IM uses the main conversation pane');
   await expect(macWindow).toHaveURL(publicShare.url);
   await expect(macWindow.getByTestId('agent-share-open-mac')).toHaveCount(0);
   await macWindow.reload();
-  await expect(macWindow.getByTestId('agent-share-message-agent')).toContainText(firstReply);
+  await expect(macWindow.getByTestId('agent-share-message-agent').getByTestId('im-web-link-card')).toHaveAttribute('href', firstReply);
   const macAction = (action, fields = {}) => macWindow.request.post(endpoint, {
     headers: { Origin: service.origin },
     data: { action, token: publicShare.card.token, ...fields },

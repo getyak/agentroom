@@ -80,6 +80,13 @@ try {
   await page.getByTestId('im-message-input').fill('整理这份合成代码资料');
   await page.getByTestId('im-send').click();
   await waitThread(first.id, t => t.status === 'completed' && t.runs.length === 4);
+  const lastResult = page.getByTestId('im-message-artifact').last();
+  await expect(page.getByTestId('im-message-artifact')).toHaveCount(4);
+  await lastResult.click();
+  await expect(page.getByTestId('personal-reader')).toContainText('synthetic.ts');
+  await expect(page.getByTestId('personal-reader-download')).toBeVisible();
+  await page.getByTestId('personal-modal-close').click();
+  check('the original Agent reply opens the matching saved artifact');
   await page.getByTestId('im-results').click();
   await expect(page.getByTestId('im-conversation-details')).toBeVisible();
   await expect(page.getByTestId('im-artifact')).toHaveCount(4);
@@ -153,6 +160,11 @@ try {
     await expect(page.getByTestId('im-message-input')).toBeVisible();
     check('narrow dark history keeps tools in the same shell without overflow');
   }
+  const sharedUrl = 'https://example.org/walks/kyoto?day=1#start';
+  await request(`/threads/${first.id}/messages`, { text: sharedUrl, mode: 'local', clientId: 'history-web-card' });
+  await open(first.id);
+  await expect(page.getByTestId('im-message').getByTestId('im-web-link-card')).toHaveAttribute('href', sharedUrl);
+  check('the original URL sent by a person is a clickable website card after reload');
   expect(errors).toEqual([]);
   await writeFile(join(output, 'receipt.json'), JSON.stringify({ synthetic: true, native, checks, errors }, null, 2));
   console.log(JSON.stringify({ output, checks: checks.length }));

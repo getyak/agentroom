@@ -123,15 +123,6 @@ export function readMatrixContactCard(value: unknown): MatrixContactCard | undef
       !cardControls.test(mxid) && /^@[^:\s/?#]+:[^\s/?#]+$/u.test(mxid)) return { name, mxid };
 }
 
-export function matrixChatWebLink(text: string | null) {
-  const value = text?.trim();
-  if (!value || !/^https?:\/\/[^\s\\\p{Cc}\p{Bidi_Control}]+$/iu.test(value)) return;
-  try {
-    const url = new URL(value);
-    if (url.hostname && !url.username && !url.password) return url;
-  } catch { /* Invalid URLs remain ordinary chat text. */ }
-}
-
 export function matrixAgentCardBody(card: MatrixAgentCard, caption = "") {
   return matrixCardBody("分享了 Agent 名片", card.name, caption);
 }

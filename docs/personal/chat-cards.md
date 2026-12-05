@@ -20,6 +20,8 @@ Agent 资料随消息被保存。能看见消息的成员可以查看同一张�
 
 ## 参考项目
 
+按产品的实现调研、Agent 发送能力及逐项验收见[功能对齐清单](chat-card-parity.md)。
+
 - Telegram 把同一次发送的照片和视频做成相册。用户能在发出前核对顺序，打开一张后在组内浏览。[Telegram 相册](https://telegram.org/blog/albums-saved-messages)
 - Telegram 在发送前可以选择预览哪条链接、缩略图尺寸和预览位置。[Telegram 链接预览](https://telegram.org/blog/reply-revolution#adjustable-link-previews)
 - Zulip 提供聊天内媒体预览、独立查看器，以及按条隐藏预览。[Zulip 图片、视频和网页预览](https://zulip.com/help/image-video-and-website-previews)

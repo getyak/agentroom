@@ -4,6 +4,7 @@ import { ArrowLeft, AtSign, Link2, Plus, Users } from "lucide-react";
 import { api, key, RequestError } from "./api";
 import { SyncedAgentAvatar } from "./SyncedAgentAvatar";
 import { Avatar, friendPersonPortrait, type SyncedAgentAppearance } from "./ContactAvatar";
+import { ChatWebLink } from "./ChatWebLink";
 import { ChatComposer } from "./ChatComposer";
 import { ChatSendButton } from "./ChatMessage";
 import { ComposerEmojiButton, submitComposerOnEnter } from "./ComposerEmojiButton";
@@ -351,7 +352,7 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, li
           </small>
           {message.replyTo && <FriendReplyQuote target={byMessageId.get(message.replyTo)}
             onJump={id => jumpToFriendMessage(timeline.current, id)} />}
-          <span data-friend-message-body={message.text ? true : undefined}>{message.text}</span>
+          <span data-friend-message-body={message.text ? true : undefined}><ChatWebLink text={message.text}>{message.text}</ChatWebLink></span>
           {message.jobState && message.jobState !== "finished" && <small data-friend-message-body={message.text ? undefined : true}>{({ queued: "等待来源设备", running: "Agent 正在回复", failed: "本次调用未完成" })[message.jobState]}</small>}
           <div className="friends-message-tools">
             {messageReplies && <FriendReplyButton disabled={busy} onReply={() => {

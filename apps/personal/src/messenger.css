@@ -238,6 +238,9 @@
 .im-result-row > span { min-width: 0; }
 .im-result-row strong { display: block; color: var(--im-ink); font-size: 12px; font-weight: 550; overflow-wrap: anywhere; }
 .im-result-row small { display: block; color: var(--im-muted); font-size: 10px; margin-top: 4px; }
+.im-message-result { width: min(17rem, 100%); min-width: 0; padding: 9px 10px; margin-block-start: 6px; border: 1px solid var(--im-line); text-align: start; }
+.im-message-result > svg { flex: none; }
+.im-message-result:focus-visible { outline: 2px solid var(--im-blue); outline-offset: 2px; }
 .im-execution-record { padding: 13px 0; border-bottom: 1px solid var(--im-line); font-size: 12px; }
 .im-execution-record:last-child { border-bottom: 0; }
 .im-execution-heading { display: flex; justify-content: space-between; gap: 15px; }
