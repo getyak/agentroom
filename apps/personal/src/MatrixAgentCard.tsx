@@ -1,25 +1,26 @@
 import { useRef, useState, type ReactNode } from "react";
-import { ArrowUpRight, UserPlus, X } from "lucide-react";
+import { ArrowUpRight, ChevronRight, UserPlus, X } from "lucide-react";
 import { AgentOriginTag } from "./AgentOriginTag";
 import { Avatar, type AvatarContact } from "./ContactAvatar";
 import { Modal } from "./ConversationPanels";
 import { matrixContactCardId, type MatrixAgentCard as AgentCard, type MatrixContactCard } from "./matrix-contract";
 
 function CardHeading({ name, label, portrait, testId, onRemove }: {
-  name: string; label: string; portrait: AvatarContact; testId: string; onRemove?: () => void;
+  name: string; label?: string; portrait: AvatarContact; testId?: string; onRemove?: () => void;
 }) {
-  return <div className="matrix-agent-card-heading">
+  return <span className="matrix-agent-card-heading">
     <Avatar contact={portrait} size="small" />
-    <span className="matrix-agent-card-name"><strong dir="auto">{name}</strong><small>{label}</small></span>
+    <span className="matrix-agent-card-name"><strong dir="auto">{name}</strong>{label && <small>{label}</small>}</span>
     {onRemove && <button className="im-icon" type="button" aria-label={`移除 ${name} 名片`}
       data-testid={testId} onClick={onRemove}><X size={16} /></button>}
-  </div>;
+  </span>;
 }
 
 export function MatrixAgentCard({ card, onRemove, onOpen }: {
   card: AgentCard; onRemove?: () => void; onOpen?: () => Promise<void>;
 }) {
   const openingRequest = useRef(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [opening, setOpening] = useState(false);
   const [error, setError] = useState("");
   const { portrait, origin, model, provider, skills } = card.details ?? {};
@@ -37,23 +38,37 @@ export function MatrixAgentCard({ card, onRemove, onOpen }: {
     finally { openingRequest.current = false; setOpening(false); }
   }
 
-  return <div className={`matrix-agent-card${onRemove ? " matrix-agent-card-draft" : ""}`}
-    data-testid={onRemove ? "matrix-agent-card-draft" : "matrix-agent-card"}>
-    <CardHeading name={card.name} label="Agent 名片" testId="matrix-agent-card-remove" onRemove={onRemove} portrait={{
-      kind: "agent", name: card.name, color: portrait?.color || "teal", id: card.name,
-      avatarAgent, avatarService, avatarDataUrl: portrait?.image, avatar: portrait?.avatar ?? null, icon: portrait?.icon,
-    }} />
-    {card.description && <p dir="auto">{card.description}</p>}
-    {(origin || model || provider) && <div className="matrix-agent-card-facts" data-testid="matrix-agent-card-facts">
-      {origin && <AgentOriginTag origin={origin} />}
-      {model && <small dir="auto">配置模型 {model}</small>}
-      {provider && <small dir="auto">{provider}</small>}
-    </div>}
-    {skills?.length ? <ul className="matrix-agent-card-skills" aria-label="技能">{skills.map(skill => <li dir="auto" key={skill}>{skill}</li>)}</ul> : null}
-    {onOpen && <button className="matrix-agent-card-open" type="button" data-testid="matrix-agent-card-open"
-      onClick={() => void open()} disabled={opening}>{opening ? "正在打开…" : "查看 Agent"}<ArrowUpRight size={15} aria-hidden="true" /></button>}
-    {error && <small role="status">{error}</small>}
-  </div>;
+  const avatar: AvatarContact = {
+    kind: "agent", name: card.name, color: portrait?.color || "teal", id: card.name,
+    avatarAgent, avatarService, avatarDataUrl: portrait?.image, avatar: portrait?.avatar ?? null, icon: portrait?.icon,
+  };
+  const heading = <CardHeading name={card.name} label="Agent 名片" testId="matrix-agent-card-remove" onRemove={onRemove} portrait={avatar} />;
+  if (onRemove) return <div className="matrix-agent-card matrix-agent-card-draft" data-testid="matrix-agent-card-draft">{heading}</div>;
+
+  return <>
+    <button className="matrix-agent-card matrix-agent-card-preview" type="button" data-testid="matrix-agent-card"
+      aria-haspopup="dialog" onClick={() => setDetailsOpen(true)}>
+      <span className="matrix-agent-card-summary">
+        {heading}<ChevronRight size={16} aria-hidden="true" />
+      </span>
+      {card.description && <span className="matrix-agent-card-description" dir="auto">{card.description}</span>}
+    </button>
+    {detailsOpen && <Modal title="Agent 名片" className="im-dialog matrix-message-dialog matrix-card-dialog" onClose={() => setDetailsOpen(false)}>
+      <div className="matrix-agent-card matrix-agent-card-profile" data-testid="matrix-agent-card-details">
+        <CardHeading name={card.name} portrait={avatar} />
+        {card.description && <p dir="auto">{card.description}</p>}
+        {(origin || model || provider) && <div className="matrix-agent-card-facts" data-testid="matrix-agent-card-facts">
+          {origin && <AgentOriginTag origin={origin} />}
+          {model && <small dir="auto">配置模型 {model}</small>}
+          {provider && <small dir="auto">{provider}</small>}
+        </div>}
+        {skills?.length ? <ul className="matrix-agent-card-skills" aria-label="技能">{skills.map(skill => <li dir="auto" key={skill}>{skill}</li>)}</ul> : null}
+        {onOpen && <button className="matrix-agent-card-open" type="button" data-testid="matrix-agent-card-open"
+          onClick={() => void open()} disabled={opening}>{opening ? "正在打开…" : "打开 Agent 对话"}<ArrowUpRight size={15} aria-hidden="true" /></button>}
+        {error && <small role="status">{error}</small>}
+      </div>
+    </Modal>}
+  </>;
 }
 
 export function MatrixSharedContactCard({ card, onRemove, onAdd, action, status }: {
