@@ -95,6 +95,7 @@ jobs:
           AGENTROOM_CARDS_EVIDENCE_DIR=output/playwright/local-agent-cards node dev/local-agent-cards-acceptance.mjs
           node dev/platform-agent-cards-acceptance.mjs
           node dev/chat-tools-acceptance.mjs
+          node dev/material-library-acceptance.mjs
           AGENTROOM_EVIDENCE_DIR="$RUNNER_TEMP/discovery-eval" node dev/discovery-browser-eval.mjs
           node dev/cc-switch-acceptance.mjs
           AGENTROOM_EVIDENCE_DIR=output/playwright/integrated-groups node dev/integrated-groups-acceptance.mjs

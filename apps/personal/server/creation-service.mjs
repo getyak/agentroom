@@ -1,9 +1,12 @@
+import { isDeepStrictEqual } from 'node:util';
 import { APIError, id, now, digest } from './store.mjs';
 import { ArtifactStore } from './artifact-store.mjs';
 import { artifactTools, validateArtifactInput } from './artifact-tools.mjs';
 import { CollaborationRuntime, collaborationHaltMessage } from './collaboration-runtime.mjs';
 import { resolveExecution } from './agent-profiles.mjs';
 import { projectTools } from './project-resources.mjs';
+import { materialPromotionVisible, ownerMaterialThread } from './library-material-index.mjs';
+import { libraryVisibleAfterFederatedReview } from './federated-agent-artifacts.mjs';
 
 const fail = (status, code, message) => { throw new APIError(status, code, message); };
 const matches = (paths, path) => path === undefined || paths.some(pattern => pattern === '**' || pattern === path || (pattern.endsWith('/**') && path.startsWith(`${pattern.slice(0, -3)}/`)));
@@ -30,8 +33,9 @@ export class CreationService {
     const contact = this.store.require('contact', run.contactId);
     if (contact.binding?.type !== 'local' || contact.binding.localAgentId !== run.localAgentId || !['codex', 'pi'].includes(run.localAgentId)) fail(403, 'binding_changed', '这次执行的助手绑定已经改变');
     const message = thread.messages.find(item => item.id === run.messageId);
+    if (run.artifactHandoff) this.assertArtifactHandoffRun(thread, run);
     const context = { threadId, runId, messageId: run.messageId, contactId: run.contactId, localAgentId: run.localAgentId,
-      ...(run.sharedGroup ? { sharedGroup: run.sharedGroup } : {}), mode: run.collaboration ? 'work' : 'conversation', audienceIds: [...(message?.recipientIds || run.participantSnapshot?.map(peer => peer.id) || thread.memberIds)].filter(contactId => thread.memberIds.includes(contactId)) };
+      ...(run.sharedGroup ? { sharedGroup: run.sharedGroup } : {}), ...(run.artifactHandoff && { artifactHandoff: run.artifactHandoff }), mode: run.collaboration ? 'work' : 'conversation', audienceIds: [...(message?.recipientIds || run.participantSnapshot?.map(peer => peer.id) || thread.memberIds)].filter(contactId => thread.memberIds.includes(contactId)) };
     if (run.collaboration) {
       const work = this.store.require('collaboration', run.collaboration.workId), step = work.steps.find(item => item.id === run.collaboration.stepId);
       if (!step || step.contactId !== run.contactId || !(['running', 'verifying'].includes(step.status) || (allowYielded && step.status === 'waiting_dependency' && step.activeRunId === runId)) || ['cancelled', 'unknown'].includes(work.status)) fail(403, 'grant_revoked', '这次创作步骤已停止、等待依赖或需要核查');
@@ -84,6 +88,7 @@ export class CreationService {
   cardAllowed(threadId, runId, audienceIds) {
     if (!runId) return false;
     const thread = this.store.require('thread', threadId), run = thread.runs.find(item => item.id === runId), source = thread.messages.find(item => item.id === run?.messageId);
+    if (!this.handoffCurrent(thread, run)) return false;
     const accepted = source?.recipientIds || run?.participantSnapshot?.map(peer => peer.id) || [];
     return Boolean(run && audienceIds.every(contactId => accepted.includes(contactId)) && this.readDependenciesAllowed(threadId, run.artifactReads, audienceIds)
       && (!run.chatToolReads?.length || this.options.chatTools?.canReadMessage({ chatToolReads: run.chatToolReads }, audienceIds)));
@@ -104,7 +109,7 @@ export class CreationService {
   }
   authorize(context, capability, artifactId, path, revisionId) {
     if (typeof path === 'string') path = path.normalize('NFC');
-    if (context?.owner && (capability !== 'create' || context.groupArtifact === true)) return;
+    if (context?.owner && (capability !== 'create' || context.groupArtifact === true || context.libraryImport === true)) return;
     if (!context) fail(403, 'permission_required', '缺少作品授权');
     if (capability === 'read') { if (!this.canRead(context, artifactId, revisionId, path)) fail(403, 'permission_required', '这个版本或文件尚未向全部接收者共享'); return; }
     const grant = this.grant(context);
@@ -232,6 +237,9 @@ export class CreationService {
   propose(context, input) {
     const thread = this.store.require('thread', context.threadId), proposalId = `creation_${digest(`${thread.id}:${context.messageId}`).slice(0, 32)}`;
     let proposal = this.store.get('creation_proposal', proposalId);
+    if (context.artifactHandoff && input.artifactId !== context.artifactHandoff.artifactId) {
+      fail(409, 'artifact_handoff_target', '请为当前指定的共享作品提出修改方案');
+    }
     if (proposal && !['draft', 'ready', 'needs_input'].includes(proposal.state)) fail(409, 'proposal_sealed', '这个计划已经处理，请用新的消息提出下一轮修改');
     const writePaths = creationPaths(input.writePaths), participants = this.sourceParticipants(thread, context.messageId);
     if ((input.dependsOnContacts || []).some(contactId => contactId === context.contactId || !participants.some(participant => participant.contactId === contactId))) fail(400, 'invalid_dependency', '依赖必须指向本轮另一位可执行伙伴');
@@ -268,7 +276,11 @@ export class CreationService {
       for (const dependency of proposal.contributors.find(item => item.contactId === contactId).dependsOnContacts) { if (!ids.has(dependency)) fail(400, 'missing_participant', '依赖的伙伴尚未提交分工，请调整方案'); visit(dependency); }
       visiting.delete(contactId); visited.add(contactId);
     };
-    try { for (const contactId of ids) visit(contactId); proposal.state = 'ready'; delete proposal.error; }
+    try {
+      if (runs.some(run => !this.handoffCurrent(thread, run))) fail(409, 'artifact_handoff_changed', '作品共享的版本或范围已变化，请重新准备这份修改请求');
+      for (const contactId of ids) visit(contactId);
+      proposal.state = 'ready'; delete proposal.error;
+    }
     catch (error) { proposal.state = 'needs_input'; proposal.error = error.message; }
     proposal.planHash = digest(JSON.stringify({ title: proposal.title, kind: proposal.kind, goal: proposal.goal, artifactId: proposal.artifactId, baseRevisionId: proposal.baseRevisionId, audienceIds: proposal.audienceIds, audienceBindings: proposal.audienceBindings, inputs: proposal.inputs, readPaths: proposal.readPaths, publishPaths: proposal.publishPaths, contributors: proposal.contributors }));
     proposal.version++; this.store.put('creation_proposal', proposal); this.notify({ threadId }); return proposal;
@@ -315,19 +327,130 @@ export class CreationService {
     });
     this.notify({ threadId: result.threadId }); return result;
   }
-  share(artifactId, { threadId, revisionId, follow = false, paths = ['**'], revoke = false, expectedVersion }) {
+  assertHandoffAgent(thread, expected) {
+    if (!expected || typeof expected.id !== 'string' || !/^[a-zA-Z0-9_-]{1,160}$/.test(expected.id) ||
+        !Number.isSafeInteger(expected.version) || Object.keys(expected).some(key => !['id', 'version'].includes(key))) {
+      fail(400, 'bad_request', '需要已核对的 Agent 与联系人版本');
+    }
+    const contact = this.store.get('contact', expected.id), binding = contact?.binding;
+    if (!thread.memberIds.includes(expected.id) || contact?.kind !== 'agent' || contact.version !== expected.version ||
+        contact.externalGuest || contact.systemRole || contact.groupLegacy || contact.added === false ||
+        binding?.type !== 'local' || !['codex', 'pi'].includes(binding.localAgentId)) {
+      fail(409, 'handoff_agent_changed', 'Agent 身份已变化，请重新选择');
+    }
+    const base = this.store.get('contact', `agent_${binding.localAgentId}`);
+    if (base?.availability !== 'ready' || base.profile?.runtime?.protocol === 'acp' || this.options.codexArgs ||
+        (thread.kind === 'group' && thread.responsePolicies?.[expected.id] === 'manual')) {
+      fail(409, 'handoff_agent_changed', 'Agent 当前不可用，请重新选择');
+    }
+    try { if (base.profile) resolveExecution(base.profile, contact.configuration || {}); }
+    catch { fail(409, 'handoff_agent_changed', 'Agent 配置已变化，请重新选择'); }
+  }
+  assertOwnedHandoffThread(thread) {
+    if (!['direct', 'group'].includes(thread.kind) || !ownerMaterialThread(thread) || thread.taskTeam ||
+        this.options.groupSharing?.current(thread.id)?.state === 'published') {
+      fail(403, 'artifact_share_scope', '请选择自己的普通私聊或群聊');
+    }
+  }
+  handoffApprovalId(linkId, agentId) { return digest(`${linkId}:${agentId}`); }
+  saveHandoffApproval(thread, link, agent) {
+    if (!agent) return;
+    this.store.put('artifact_handoff_approval', { id: this.handoffApprovalId(link.id, agent.id), agentVersion: agent.version,
+      threadVersion: thread.version, linkVersion: link.version });
+  }
+  artifactHandoffLink(thread, input) {
+    this.assertOwnedHandoffThread(thread);
+    const link = this.store.list('artifact_link').find(entry => entry.threadId === thread.id && entry.artifactId === input.artifactId);
+    const artifact = this.store.get('workspace_artifact', input.artifactId);
+    const revision = this.store.get('artifact_revision', input.revisionId);
+    if (!artifact || artifact.ownerId !== 'self' || !materialPromotionVisible(this.store, artifact) ||
+        !libraryVisibleAfterFederatedReview(this.store, [artifact]).length || revision?.state !== 'committed' || revision.artifactId !== artifact.id ||
+        link?.state !== 'active' || link.follow !== false || link.revisionId !== input.revisionId || !link.paths?.includes('**') ||
+        !isDeepStrictEqual(new Set(link.audienceIds), new Set(thread.memberIds)) ||
+        !isDeepStrictEqual(link.audienceBindings, this.audienceBindings(thread.memberIds))) {
+      fail(409, 'artifact_handoff_changed', '作品共享的版本或范围已变化，请重新准备这份修改请求');
+    }
+    return link;
+  }
+  prepareArtifactHandoff(thread, input) {
+    if (!input || typeof input !== 'object' || Array.isArray(input) ||
+        Object.keys(input).length !== 3 || !['artifactId', 'revisionId', 'agentId'].every(key =>
+          typeof input[key] === 'string' && /^[a-zA-Z0-9_-]{1,160}$/.test(input[key]))) {
+      fail(400, 'bad_request', '需要选定的作品、版本和 Agent');
+    }
+    const link = this.artifactHandoffLink(thread, input);
+    const approval = this.store.get('artifact_handoff_approval', this.handoffApprovalId(link.id, input.agentId));
+    if (!approval || approval.linkVersion !== link.version || approval.threadVersion !== thread.version) {
+      fail(409, 'artifact_handoff_changed', '作品共享的版本、范围或 Agent 已变化，请重新准备这份修改请求');
+    }
+    this.assertHandoffAgent(thread, { id: input.agentId, version: approval.agentVersion });
+    return { ...input, linkId: link.id, linkVersion: link.version, threadVersion: thread.version, agentVersion: approval.agentVersion };
+  }
+  assertArtifactHandoffRun(thread, run) {
+    const handoff = run.artifactHandoff;
+    const link = this.artifactHandoffLink(thread, handoff);
+    if (run.contactId !== handoff.agentId || handoff.linkId !== link.id || handoff.linkVersion !== link.version || handoff.threadVersion !== thread.version) {
+      fail(409, 'artifact_handoff_changed', '作品共享的版本或范围已变化，请重新准备这份修改请求');
+    }
+    this.assertHandoffAgent(thread, { id: handoff.agentId, version: handoff.agentVersion });
+  }
+  handoffCurrent(thread, run) {
+    if (!run?.artifactHandoff) return true;
+    try {
+      this.assertArtifactHandoffRun(thread, run);
+      return true;
+    } catch (error) {
+      if (!(error instanceof APIError)) throw error;
+      return false;
+    }
+  }
+  share(artifactId, { threadId, revisionId, follow = false, paths = ['**'], revoke = false, expectedVersion, expectedThreadVersion, handoffAgent }) {
     const artifact = this.store.require('workspace_artifact', artifactId), thread = this.store.require('thread', threadId);
+    if (expectedThreadVersion !== undefined) {
+      if (artifact.ownerId !== 'self' || !materialPromotionVisible(this.store, artifact) ||
+          !libraryVisibleAfterFederatedReview(this.store, [artifact]).length) fail(404, 'not_found', '找不到这条记录');
+      this.assertOwnedHandoffThread(thread);
+      if (!Number.isSafeInteger(expectedThreadVersion) || thread.version !== expectedThreadVersion) {
+        fail(409, 'group_changed', '聊天成员或设置已变化，请重新核对共享范围');
+      }
+    }
+    if (handoffAgent !== undefined) {
+      if (expectedThreadVersion === undefined) fail(400, 'bad_request', '需要已核对的聊天版本');
+      this.assertHandoffAgent(thread, handoffAgent);
+    }
     const existing = this.store.list('artifact_link').find(link => link.artifactId === artifactId && link.threadId === threadId);
+    const activeWork = () => this.store.list('collaboration').filter(item =>
+      item.threadId === threadId && item.artifactId === artifactId && !['completed', 'cancelled'].includes(item.status));
+    const assertChangeAvailable = work => {
+      if (expectedThreadVersion === undefined) return;
+      const activeHandoff = thread.runs.some(run => run.artifactHandoff?.artifactId === artifactId &&
+        (['queued', 'running', 'verifying'].includes(run.status) || this.store.unresolved(run) || run.requiresReconciliation));
+      if (work.length || activeHandoff) fail(409, 'artifact_share_in_use', '这个作品在当前聊天中已有正在进行的修改请求，请先处理原请求');
+    };
     if (revoke) {
       if (!existing || (existing.version || 1) !== expectedVersion) fail(409, 'version_conflict', '共享范围已经改变，请重新查看后撤回');
+      const work = activeWork();
+      assertChangeAvailable(work);
       const link = this.store.put('artifact_link', { ...existing, state: 'revoked', version: (existing.version || 1) + 1 });
-      for (const work of this.store.list('collaboration').filter(item => item.threadId === threadId && item.artifactId === artifactId && !['completed', 'cancelled'].includes(item.status))) this.store.put('collaboration', { ...work, publishRevoked: true });
+      for (const entry of work) this.store.put('collaboration', { ...entry, publishRevoked: true });
       this.revokeSource(threadId, artifactId); this.notify({ threadId }); return link;
     }
     if (this.artifacts.revision(artifactId, revisionId).state !== 'committed') fail(400, 'invalid_revision', '只能共享已整合的确定版本');
     const link = { id: existing?.id || `link_${digest(`${artifactId}:${threadId}`).slice(0, 32)}`, artifactId: artifact.id, threadId, revisionId, follow: follow === true,
       paths: creationPaths(paths), audienceIds: [...thread.memberIds], audienceBindings: this.audienceBindings(thread.memberIds), version: (existing?.version || 0) + 1, state: 'active', createdAt: now() };
-    this.store.put('artifact_link', link); for (const work of this.store.list('collaboration').filter(item => item.threadId === threadId && item.artifactId === artifactId && !['completed', 'cancelled'].includes(item.status))) this.store.put('collaboration', { ...work, publishRevoked: true }); this.notify({ threadId }); return link;
+    if (expectedThreadVersion !== undefined && existing?.state === 'active' && existing.revisionId === revisionId && existing.follow === link.follow &&
+        isDeepStrictEqual(new Set(existing.paths), new Set(link.paths)) &&
+        isDeepStrictEqual(new Set(existing.audienceIds), new Set(link.audienceIds)) &&
+        isDeepStrictEqual(existing.audienceBindings, link.audienceBindings)) {
+      this.saveHandoffApproval(thread, existing, handoffAgent);
+      return existing;
+    }
+    const work = activeWork();
+    assertChangeAvailable(work);
+    this.store.put('artifact_link', link);
+    this.saveHandoffApproval(thread, link, handoffAgent);
+    for (const entry of work) this.store.put('collaboration', { ...entry, publishRevoked: true });
+    this.notify({ threadId }); return link;
   }
   requestPermission(context, input) {
     if (input.capability !== 'artifact_read' && !input.paths?.length) fail(400, 'invalid_request', '修改和新增伙伴需要明确申请路径');
@@ -397,7 +520,7 @@ export class CreationService {
   }
   canPublishConversation(threadId, runId) {
     const thread = this.store.require('thread', threadId), run = thread.runs.find(item => item.id === runId);
-    if (!run) return false;
+    if (!run || !this.handoffCurrent(thread, run)) return false;
     if (this.options.groupSharing && !this.options.groupSharing.canUseTools(thread, run)) return false;
     const source = thread.messages.find(message => message.id === run.messageId);
     const audience = (source?.recipientIds || run.participantSnapshot?.map(peer => peer.id) || thread.memberIds || []).filter(contactId => !thread.memberIds || thread.memberIds.includes(contactId));

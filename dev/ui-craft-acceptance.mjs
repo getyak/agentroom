@@ -121,15 +121,17 @@ try {
     await page.getByTestId('im-refresh').click();
     await page.getByTestId(`im-chat-${direct.id}`).click();
     await page.getByTestId('im-nav-library').click();
+    await expect(page.getByTestId('artifact-library')).toContainText('本地整理报告');
+    await page.getByTestId('library-scope-works').click();
     await expect(page.getByTestId('library-empty')).toContainText('还没有作品');
-    await expect(page.getByTestId('library-welcome')).toContainText('一起做的作品');
+    await expect(page.getByTestId('library-welcome')).toContainText('打开一项资料');
     await shot('02b-library-empty');
     await page.getByTestId('library-start-group').click();
     await expect(page.getByTestId('im-group-editor')).toBeVisible();
     await expect(page.getByTestId(`im-member-${contacts[0].id}`)).not.toBeChecked();
     await page.keyboard.press('Escape');
     await page.getByTestId('im-search').fill('没有这件作品');
-    await expect(page.getByTestId('library-empty')).toContainText('没有找到匹配的作品');
+    await expect(page.getByTestId('library-empty')).toContainText('没有找到匹配的资料');
     await expect(page.getByTestId('library-start-group')).toHaveCount(0);
     await shot('02c-library-no-results');
     await page.getByTestId('library-clear-search').click();
@@ -282,7 +284,7 @@ try {
     await bounds(1200, 780);
     await page.getByTestId('im-nav-library').click();
     await expect(page.getByTestId(`library-artifact-${artifactId}`)).toBeVisible();
-    await expect(page.getByTestId('library-welcome')).toContainText('选择一件作品');
+    await expect(page.getByTestId('library-welcome')).toContainText('打开一项资料');
     await expect(page.getByTestId('library-welcome-start')).toHaveCount(0);
     await shot('09-library-populated');
     await page.getByTestId('im-search').fill('没有这件作品');

@@ -58,6 +58,21 @@ See [test-mode boundaries](personal/testing.md).
 
 ## Coauthored artifact capabilities
 
+### Personal materials library
+
+The owner workspace exposes fixed POST routes under `/api/library/materials`. Committed personal chat files and explicit reports keep their original storage and source message. Workspace artifacts use a single row with their current committed version. Legacy committed files are backfilled. Ordinary Agent reply copies and unsent drafts stay outside the index.
+
+| Route | Request and result |
+| --- | --- |
+| `/search` | `{query?,scope?,threadId?,kind?,after?,before?,limit?,offset?}` returns `{items,threads,total,hasMore}`. The start is inclusive and the end is exclusive. Search matches metadata and a bounded UTF-8 prefix. |
+| `/open` | `{id}` returns the `item` together with its attachment, report, or artifact and revision identifiers after verifying access to the source. |
+| `/favorite` | `{id,favorite}` returns the persisted personal star. |
+| `/promote` | `{id}` imports a supported UTF-8 source as a private document and returns `{artifactId,revisionId}`. Repeated requests for the same source return its existing work. |
+
+An owner can include `expectedThreadVersion` when sharing a fixed revision for Agent handoff. The target must be an ordinary owner chat, and its version must still match the audience shown in the form. An already shared equivalent link is reused.
+
+For an Agent handoff, include `handoffAgent:{id,version}` with that share to approve the selected local Agent and contact version. The resulting chat draft submits `artifactHandoff:{artifactId,revisionId,agentId}` on the normal message route. The owner host checks the fixed share and Agent again before accepting the message and dispatches the selected Agent. An obsolete share or Agent returns a conflict and leaves the draft available to revise.
+
 These personal owner routes are allowlisted in native IPC. Agents use scoped native tools instead of these owner routes.
 
 | Method | Path | Body / result |

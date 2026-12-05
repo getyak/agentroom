@@ -3,6 +3,7 @@ import { mkdirSync, chmodSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
 import { CredentialVault } from './vault.mjs';
+import { LibraryMaterialIndex } from './library-material-index.mjs';
 
 export const now = () => new Date().toISOString();
 export const id = (prefix) => `${prefix}_${randomUUID()}`;
@@ -62,6 +63,7 @@ export class PersonalStore {
       this.db.exec('CREATE INDEX IF NOT EXISTS documents_thread ON documents(kind,thread_id);');
       this.secureFiles();
       this.vault = new CredentialVault(dataDir);
+      this.materialIndex = new LibraryMaterialIndex(this);
     } catch (error) {
       this.db?.close(); this.db = null;
       this.lockDb.close(); this.lockDb = null;
@@ -115,13 +117,23 @@ export class PersonalStore {
 
   put(kind, value) {
     value = this.vault ? this.vault.redact(value) : value;
-    this.db.prepare('INSERT INTO documents(kind,id,body,thread_id) VALUES(?,?,?,?) ON CONFLICT(kind,id) DO UPDATE SET body=excluded.body,thread_id=excluded.thread_id')
-      .run(kind, value.id, JSON.stringify(value), value.threadId || null);
+    const write = () => {
+      this.db.prepare('INSERT INTO documents(kind,id,body,thread_id) VALUES(?,?,?,?) ON CONFLICT(kind,id) DO UPDATE SET body=excluded.body,thread_id=excluded.thread_id')
+        .run(kind, value.id, JSON.stringify(value), value.threadId || null);
+      if (kind === 'thread') this.materialIndex.update(value);
+    };
+    if (kind === 'thread' && !this.transactionDepth) this.transaction(write); else write();
     this.secureFiles();
     return value;
   }
 
-  delete(kind, key) { this.db.prepare('DELETE FROM documents WHERE kind=? AND id=?').run(kind, key); }
+  delete(kind, key) {
+    const remove = () => {
+      this.db.prepare('DELETE FROM documents WHERE kind=? AND id=?').run(kind, key);
+      if (kind === 'thread') this.materialIndex.removeThread.run(key);
+    };
+    if (kind === 'thread' && !this.transactionDepth) this.transaction(remove); else remove();
+  }
 
   transaction(fn) {
     const depth=this.transactionDepth || 0,savepoint=`personal_${depth}`;

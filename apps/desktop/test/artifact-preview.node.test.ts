@@ -21,6 +21,12 @@ describe('isolated artifact preview', () => {
   it('allows only fixed library and decision IPC routes', () => {
     for (const path of ['/api/library/artifacts', '/api/library/artifacts/aw_own', '/api/threads/thr_own/creation']) expect(readPersonalRequest({ method: 'GET', path }).path).toBe(path);
     for (const path of ['/api/creation-proposals/creation_own/decision', '/api/capability-requests/permission_own/decision', '/api/library/artifacts/aw_own/share', '/api/collaborations/work_own/control']) expect(readPersonalRequest({ method: 'POST', path, body: {} }).path).toBe(path);
+    for (const operation of ['search', 'open', 'favorite', 'promote']) {
+      const path = `/api/library/materials/${operation}`;
+      expect(readPersonalRequest({ method: 'POST', path, body: {} }).path).toBe(path);
+      expect(() => readPersonalRequest({ method: 'GET', path })).toThrow();
+    }
+    expect(() => readPersonalRequest({ method: 'POST', path: '/api/library/materials/download', body: {} })).toThrow();
     for (const path of ['/api/library/artifacts/../../secrets', '/api/library/files/etc/passwd', '/api/library/artifacts/aw_own?path=etc']) expect(() => readPersonalRequest({ method: 'GET', path })).toThrow();
   });
 });

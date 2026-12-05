@@ -51,10 +51,11 @@ function NoteStatisticsCard({ stats }: { stats: NoteStatistics }) {
   </section>;
 }
 
-export function ConversationTimeline({ thread, contacts, serviceAvatars, serviceImages = {}, limit, onMore, onReply, onContact, onSource, onReadArtifact, onRun, onReaction, onError, busy, onDecide, originalAction, onOpenChat, onEditTaskTeam, viewerId = "self", ownerControls = true, onOpenGroup, onDraftToFriend, onTormieDraft }: {
+export function ConversationTimeline({ thread, contacts, serviceAvatars, serviceImages = {}, limit, onMore, onReply, onContact, onSource, onOpenAttachment, onReadArtifact, onRun, onReaction, onError, busy, onDecide, originalAction, onOpenChat, onEditTaskTeam, viewerId = "self", ownerControls = true, onOpenGroup, onDraftToFriend, onTormieDraft }: {
   viewerId?: string; ownerControls?: boolean; onOpenGroup?: (threadId: string) => void;
   thread: Thread; contacts: Contact[]; serviceAvatars: Record<string, PersonalServiceId>; serviceImages?: Record<string, string>; limit: number; onMore: (minimum?: number) => void; onReply: (message: Message) => void;
   onContact: (id: string) => void; onSource: (source: Attachment) => void; onReadArtifact?: (artifact: Artifact) => void;
+  onOpenAttachment?: (source: Attachment, messageId: string, index: number) => void;
   onRun: (run: Run, action: string) => void; onReaction: (message: Message, emoji: string, active: boolean) => void; onError: (error: string) => void; busy: string;
   onDecide?: (decision: Decision, choice: string) => void;
   onOpenChat?: (threadId: string) => void;
@@ -157,7 +158,7 @@ export function ConversationTimeline({ thread, contacts, serviceAvatars, service
     const taskResult = !thread.kind || run?.groupTask || run?.mode === "local";
     const artifact = !preview && taskResult && message.artifactId ? resultArtifacts?.get(message.artifactId) : undefined;
     const fileCards = (message.attachments || []).map((source, i) => <button type="button" className="im-attachment" key={source.id || i}
-      data-testid="im-message-attachment" onClick={() => onSource(source)}><FileText size={18} aria-hidden="true" /><strong dir="auto">{source.name}</strong></button>);
+      data-testid="im-message-attachment" onClick={() => onOpenAttachment ? onOpenAttachment(source, message.id, i) : onSource(source)}><FileText size={18} aria-hidden="true" /><strong dir="auto">{source.name}</strong></button>);
     if (artifact && onReadArtifact) fileCards.push(<button type="button" className="im-attachment" key={artifact.id} data-testid="im-message-artifact"
       onClick={() => onReadArtifact(artifact)}><FileText size={18} aria-hidden="true" /><strong dir="auto">{artifact.title}.md</strong></button>);
     const fileOnly = !message.text.trim() && fileCards.length > 0;

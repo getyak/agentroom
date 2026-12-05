@@ -82,3 +82,31 @@
 .artifact-share-form label.artifact-checkbox { display: flex; align-items: center; gap: 7px; }.artifact-share-form p, .artifact-share-form small { color: var(--im-muted); font-size: 12px; overflow-wrap: anywhere; }
 .artifact-local-warning { margin: 14px 22px; padding: 16px; background: var(--attention-soft); border-radius: 10px; }.artifact-local-warning p { margin: 6px 0 12px; }.artifact-local-warning button { margin-right: 12px; }
 @media (max-width: 760px) { .creation-card { padding: 16px; }.creation-card dl { grid-template-columns: 65px 1fr; }.artifact-file-layout { grid-template-columns: minmax(0, 1fr); }.artifact-file-layout > nav { flex-direction: row; flex-wrap: wrap; border-right: 0; border-bottom: 1px solid var(--im-line); }.artifact-toolbar { padding: 10px 16px; }.artifact-tabs { gap: 18px; padding: 0 16px; }.artifact-records { padding: 18px; }.artifact-workspace .im-header .im-header-copy { min-width: 0; }.artifact-toolbar label { flex-basis: 100%; white-space: nowrap; }.artifact-toolbar select { flex: 1; min-width: 0; max-width: none; } }
+
+.library-preview-toolbar, .library-material-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.library-preview-toolbar {
+  padding: 10px 18px;
+  border-block-end: 1px solid var(--im-line);
+}
+.library-preview-toolbar:empty { display: none; }
+.library-preview-toolbar > .im-secondary { max-width: 100%; }
+.library-preview-toolbar .im-secondary > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.library-preview-toolbar .im-error { flex-basis: 100%; margin: 0; }
+.library-material-actions [aria-pressed="true"] { color: var(--im-blue); }
+.library-preview-content { padding: 22px clamp(14px, 4vw, 44px); }
+.library-preview-content .artifact-document { margin-inline: auto; }
+.library-attachment-text { max-width: 100%; align-self: stretch; overflow-wrap: anywhere; }
+.library-attachment-text pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.artifact-handoff { display: grid; gap: 14px; padding: 18px; }
+.artifact-handoff-version { color: var(--im-muted); font-size: 13px; margin: 0; overflow-wrap: anywhere; }
+.artifact-handoff textarea { resize: vertical; }
+.artifact-handoff .im-primary { justify-self: end; }

@@ -21,7 +21,7 @@ const railPages = [
   ["contacts", Users, "联系人"],
   ["discover", Compass, "发现"],
   ["approvals", ShieldCheck, "审批"],
-  ["library", FolderOpen, "作品"],
+  ["library", FolderOpen, "资料库"],
 ] as const;
 
 function UnreadBadge({ count = 0, testId }: { count?: number; testId: string }) {
@@ -65,7 +65,7 @@ export function ListToolbar({ screen, search, filter, attention = 0, inputRef, o
   useEffect(() => { if (disclosure.current) disclosure.current.open = false; }, [screen]);
   return <div className="im-list-toolbar" data-testid="im-list-toolbar">
     <div className="im-search-group" data-testid="im-search-group">
-      <label className="im-search"><Search size={16} aria-hidden="true" /><input type="search" ref={inputRef} value={search} onChange={e => onSearch(e.target.value)} placeholder={screen === "chats" ? "搜索" : screen === "contacts" ? "搜索联系人" : screen === "library" ? "搜索作品" : "搜索审批"} aria-label="搜索" data-testid="im-search" /></label>
+      <label className="im-search"><Search size={16} aria-hidden="true" /><input type="search" ref={inputRef} value={search} onChange={e => onSearch(e.target.value)} placeholder={screen === "chats" ? "搜索" : screen === "contacts" ? "搜索联系人" : screen === "library" ? "搜索资料或描述你要找的内容" : "搜索审批"} aria-label={screen === "library" ? "搜索资料库" : "搜索"} data-testid="im-search" /></label>
       {screen !== "library" && <details className="im-filter" ref={disclosure} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) e.currentTarget.open = false; }} onKeyDown={e => { if (e.key === "Escape") { e.currentTarget.open = false; e.currentTarget.querySelector("summary")?.focus(); } }}>
         <summary aria-label={`筛选：${activeLabel}`} title={`筛选：${activeLabel}`} data-testid="im-filter-toggle"><SlidersHorizontal size={16} />{filter !== "all" && <span className="im-filter-active" />}</summary>
         <div className="im-filter-options" aria-label="列表筛选" data-testid="im-filter-options">{options.map(([id, label]) => <button key={id} aria-pressed={filter === id} data-testid={`im-filter-${id}`} onClick={() => { onFilter(id!); if (disclosure.current) { disclosure.current.open = false; disclosure.current.querySelector("summary")?.focus(); } }}><span>{label}</span>{filter === id && <Check size={15} />}</button>)}</div>

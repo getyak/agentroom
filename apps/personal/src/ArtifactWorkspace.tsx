@@ -1,24 +1,28 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { ArrowLeft, Download, FolderOpen, Share2 } from 'lucide-react';
+import { ArrowLeft, Bot, CornerUpLeft, Download, FolderOpen, Share2 } from 'lucide-react';
 import { api, key } from './api';
 import { desktopBridge } from './native';
 import { RichText } from './Markdown';
 import { OwnerPermissionReview } from './ArtifactOwnerReview';
+import { ArtifactAgentHandoff } from './ArtifactAgentHandoff';
+import type { ArtifactHandoffDraft } from './conversation-state';
 import { creationLabel } from './CreationCard';
-import type { ArtifactDetail, Contact, ThreadSummary } from './types';
+import type { ArtifactDetail, Contact, ThreadSummary, WorkspaceArtifact } from './types';
 
 type File = { path: string; text: string; sha256: string };
-export function ArtifactWorkspace({ artifactId, initialRevisionId, contacts, threads, toolbar, onBack, onOpenThread, onChanged }: { artifactId: string; initialRevisionId?: string; contacts: Contact[]; threads: ThreadSummary[]; toolbar: ReactNode; onBack: () => void; onOpenThread: (id: string) => void; onChanged: () => Promise<unknown> }) {
+export function ArtifactWorkspace({ artifactId, initialRevisionId, contacts, threads, toolbar, onBack, onOpenThread, onOpenSource, onDiscuss, onChanged }: { artifactId: string; initialRevisionId?: string; contacts: Contact[]; threads: ThreadSummary[]; toolbar: ReactNode; onBack: () => void; onOpenThread: (id: string) => void; onOpenSource: (source: NonNullable<WorkspaceArtifact['origin']>) => void; onDiscuss: (threadId: string, text: string, handoff: ArtifactHandoffDraft, prepareOnly?: boolean) => Promise<void>; onChanged: () => Promise<unknown> }) {
   const [detail, setDetail] = useState<ArtifactDetail | null>(null), [revisionId, setRevision] = useState(initialRevisionId || '');
   const [tab, setTab] = useState('preview'), [file, setFile] = useState<File | null>(null), [path, setPath] = useState('');
   const [preview, setPreview] = useState<{ id: string } | null>(null), [editing, setEditing] = useState(false), [text, setText] = useState('');
   const [error, setError] = useState(''), [notice, setNotice] = useState(''), [busy, setBusy] = useState(false), [sharing, setSharing] = useState(false);
   const [permissionId, setPermissionId] = useState<string | null>(null);
+  const [agentHandoff, setAgentHandoff] = useState(false);
   const [threadId, setShareThread] = useState(''), [follow, setFollow] = useState(false), [sharePaths, setSharePaths] = useState('**');
   const desktop = desktopBridge();
   const load = useCallback(async () => { const value = await api<ArtifactDetail>(`/library/artifacts/${artifactId}`); setDetail(value); setRevision(current => current || initialRevisionId || value.artifact.headRevisionId || ''); }, [artifactId, initialRevisionId]);
   useEffect(() => { let live = true; void load().catch(e => live && setError(e.message)); const unsubscribe = desktop?.onChanged(() => { if (live) void load().catch(e => setError(e.message)); }); return () => { live = false; unsubscribe?.(); }; }, [load, desktop]);
   const revision = detail?.revisions.find(r => r.id === revisionId), artifact = detail?.artifact;
+  const origin = artifact?.origin;
   const paths = Object.keys(revision?.files || {});
   const invalidRevision = Boolean(detail && revisionId && !revision);
   useEffect(() => { if (!paths.includes(path)) setPath(paths[0] || ''); }, [revisionId, paths.join('\0'), path]);
@@ -42,6 +46,14 @@ export function ArtifactWorkspace({ artifactId, initialRevisionId, contacts, thr
   return <section className="artifact-workspace" data-testid="artifact-workspace">
     <header className="im-header"><button className="im-icon" aria-label="返回作品列表" onClick={onBack}><ArrowLeft size={20} /></button>{toolbar}<div className="im-header-copy"><strong title={artifact?.title}>{artifact?.title || '正在打开作品…'}</strong><small>{artifact?.kind === 'website' ? '静态网页' : '文档'} · {artifact?.status === 'archived' ? '已归档' : artifact?.acceptedRevisionId === revisionId ? '你已接受此版本' : '版本已保存'}</small></div><button className="im-icon" aria-label="共享作品" data-testid="artifact-share" onClick={() => setSharing(!sharing)}><Share2 size={19} /></button></header>
     <div className="artifact-toolbar"><label>查看版本<select aria-label="查看版本" data-testid="artifact-revision-select" value={revisionId} onChange={e => setRevision(e.target.value)}>{detail?.revisions.map((item, index) => <option value={item.id} key={item.id}>版本 {index + 1}{item.id === artifact?.headRevisionId ? ' · 当前' : ''} · {item.id.slice(-8)}</option>)}</select></label><button className="im-text-button" disabled={!desktop?.artifactAction} data-testid="artifact-reveal" onClick={() => void native('reveal')}><FolderOpen size={15} />Finder</button><button className="im-text-button" disabled={!revisionId || !desktop?.artifactAction} data-testid="artifact-export" onClick={() => void native('export')}><Download size={15} />导出</button></div>
+    {(origin || revision) && <div className="library-preview-toolbar">
+      {origin && <button type="button" className="im-secondary" data-testid="artifact-origin" onClick={() => onOpenSource(origin)}>
+        <CornerUpLeft size={16} /> <span dir="auto">{origin.threadTitle} · 原消息</span>
+      </button>}
+      {revision && artifact?.status !== 'archived' && <button type="button" className="im-secondary" data-testid="artifact-agent-handoff" onClick={() => setAgentHandoff(true)}>
+        <Bot size={16} /> 请 Agent 修改
+      </button>}
+    </div>}
     {invalidRevision && <p className="artifact-notice im-error" role="alert">指定版本不存在，未切换到其他版本。</p>}{error && <p className="artifact-notice im-error" role="alert">{error}</p>}{notice && <p className="artifact-notice" role="status" data-testid="artifact-share-notice">{notice}</p>}
     {sharing && <form className="artifact-share-form" data-testid="artifact-share-form" onSubmit={async event => { event.preventDefault(); setBusy(true); try { await api(`/library/artifacts/${artifactId}/share`, { threadId, revisionId, follow, paths: sharePaths.split(',').map(p => p.trim()).filter(Boolean), clientId: key() }); setNotice(`已共享到 ${threads.find(t => t.id === threadId)?.title || '所选群聊'}，${follow ? '跟随新版本' : '固定当前所选版本'}`); setSharing(false); await load(); await onChanged(); } catch (error) { setError((error as Error).message); } finally { setBusy(false); } }}><strong>把这个版本带到另一个群聊</strong><label>群聊<select required value={threadId} data-testid="artifact-share-thread" onChange={e => setShareThread(e.target.value)}><option value="">请选择群聊</option>{threads.filter(t => t.kind === 'group').map(thread => <option value={thread.id} key={thread.id}>{thread.title}</option>)}</select></label><label>文件范围<input value={sharePaths} onChange={e => setSharePaths(e.target.value)} data-testid="artifact-share-paths" /><small>** 表示全部文件；多个路径用英文逗号分隔。</small></label><label className="artifact-checkbox"><input type="checkbox" checked={follow} onChange={e => setFollow(e.target.checked)} data-testid="artifact-share-follow" />允许这个群聊跟随未来版本</label><p>接收者：{threads.find(t => t.id === threadId)?.memberIds?.map(name).join('、') || '选择群聊后显示'}<br />共享版本：{revisionId}</p><button className="im-primary" disabled={busy || !threadId || !revision} data-testid="artifact-share-confirm">同意共享这个范围</button></form>}
     {artifact && ['blocked_by_local_changes', 'unknown'].includes(artifact.materializationState) && <div className="artifact-local-warning" data-testid="artifact-local-warning"><strong>版本已保存，Finder 文件需要协调</strong><p>本地内容已保留。预览指向所选不可变版本。</p><button className="im-secondary" disabled={busy} onClick={() => void mutate({ action: 'import-local' })}>导入人的本地修改</button><button className="im-text-button" disabled={busy} onClick={async () => { setBusy(true); try { await api(`/library/artifacts/${artifactId}/resolve-local`, { action: 'preserve-and-update', clientId: key() }); await load(); } catch (error) { setError((error as Error).message); } finally { setBusy(false); } }}>保留副本后采用新版本</button></div>}
@@ -53,6 +65,9 @@ export function ArtifactWorkspace({ artifactId, initialRevisionId, contacts, thr
       {tab === 'activity' && <div className="artifact-records">{detail?.collaborations.map(work => <article key={work.id}><strong>{creationLabel(work.status)}</strong><button className="im-text-button" onClick={() => onOpenThread(work.threadId)}>回到讨论</button>{work.steps.map(step => <p key={step.id}>{name(step.contactId)} · {creationLabel(step.status)} · {step.task}</p>)}</article>)}{detail?.contributions.map(item => <article key={item.id}><strong>{name(item.contactId)} · {item.state === 'integrated' ? '已整合' : item.state}</strong><p>{item.summary || '文件贡献'}</p><code>{item.runId}</code></article>)}</div>}
       {tab === 'permissions' && <div className="artifact-records"><p>这件作品由你拥有。每轮共创的修改范围由其方案单独授权。</p>{detail?.links.map(link => <article key={link.id}><strong>{threads.find(t => t.id === link.threadId)?.title || link.threadId}</strong><p>{link.state === 'revoked' ? '已撤回 · ' : ''}{link.follow ? '跟随未来版本' : `固定版本 ${link.revisionId}`} · {link.paths.join('、')}</p><p>接收者：{link.audienceIds.map(name).join('、')}</p><button className="im-text-button" onClick={() => onOpenThread(link.threadId)}>继续讨论</button>{link.state === 'active' && <button className="im-text-button" data-testid="artifact-share-revoke" disabled={busy} onClick={async () => { setBusy(true); try { await api(`/library/artifacts/${artifactId}/share`, { threadId: link.threadId, revoke: true, expectedVersion: link.version || 1, clientId: key() }); await load(); await onChanged(); } catch (error) { setError((error as Error).message); } finally { setBusy(false); } }}>撤回本群共享</button>}</article>)}{detail?.permissions.map(request => <article key={request.id}><strong>额外权限 · {request.state}</strong><button className="im-text-button" data-testid="artifact-private-permission" onClick={() => setPermissionId(request.id)}>查看私有授权详情</button></article>)}{detail?.ownerOperations.filter(item => ['pending', 'unknown'].includes(item.state)).map(operation => <article key={operation.id} data-testid="artifact-owner-operation"><strong>文件操作回执待核查 · {operation.action}</strong><p>请先核查已保存版本和工作副本。放弃回执不会撤销文件修改。</p><button className="im-secondary" disabled={busy} data-testid="artifact-owner-abandon" onClick={() => void mutate({ action: 'reconcile-owner', operationId: operation.id, confirmedReviewed: true })}>已核查，放弃未确认回执</button></article>)}<button className="im-secondary" disabled={busy} data-testid="artifact-archive" onClick={() => void mutate({ action: artifact?.status === 'archived' ? 'unarchive' : 'archive' })}>{artifact?.status === 'archived' ? '取消归档' : '归档作品'}</button></div>}
     </div>
+    {agentHandoff && artifact && revision && detail && <ArtifactAgentHandoff artifactId={artifact.id} title={artifact.title} revisionId={revision.id}
+      versionNumber={detail.revisions.indexOf(revision) + 1} contacts={contacts} threads={threads}
+      onClose={() => setAgentHandoff(false)} onDiscuss={onDiscuss} />}
     {permissionId && <OwnerPermissionReview requestId={permissionId} contacts={contacts} onClose={() => setPermissionId(null)} onChanged={async () => { await load(); await onChanged(); }} />}
   </section>;
 }
