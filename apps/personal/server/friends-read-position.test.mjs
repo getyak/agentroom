@@ -116,29 +116,39 @@ test('foreground outgoing receipts are opt-in and appear only to the authenticat
   await befriend(sender, peer);
 
   const directId = randomUUID();
-  const direct = await sender.act('send', { code: peer.code, text: 'Direct', clientId: directId });
+  const content = { version: 1, parts: [{ type: 'text', text: 'Direct' }] };
+  const direct = await sender.act('send', { code: peer.code, content, clientId: directId, receiptVersion: 1 });
+  assert.deepEqual(direct.receipt, { version: 1, state: 'committed', clientId: directId, messageId: direct.message.id });
+  assert.deepEqual(direct.message.content, content);
+  assert.deepEqual(await sender.act('send', { code: peer.code, text: 'Direct', clientId: directId, receiptVersion: 1 }), direct);
+  assert.equal((await sender.call('send', { code: peer.code, content: { ...content, version: 2 }, clientId: randomUUID() })).status, 400);
   const ownDirect = await sender.act('messages', { code: peer.code, includeOutgoingReceipts: true });
   assert.equal(ownDirect.messages[0].id, direct.message.id);
   assert.equal(ownDirect.messages[0].outgoingClientId, directId);
+  assert.deepEqual(ownDirect.messages[0].receipt, direct.receipt);
   assert.equal((await sender.act('messages', { code: peer.code })).messages[0].outgoingClientId, undefined);
   assert.equal((await peer.act('messages', { code: sender.code, includeOutgoingReceipts: true })).messages[0].outgoingClientId, undefined);
   assert.equal((await browser.act('messages', { code: peer.code, includeOutgoingReceipts: true })).messages[0].outgoingClientId, directId);
 
-  assert.equal((await peerBrowser.act('messages', { code: sender.code, includeOutgoingReceipts: true })).messages[0].outgoingClientId, undefined);
+  const peerDirect = (await peerBrowser.act('messages', { code: sender.code, includeOutgoingReceipts: true })).messages[0];
+  assert.equal(peerDirect.outgoingClientId, undefined);
+  assert.equal(peerDirect.receipt, undefined);
 
   const { room } = await sender.act('group-create', { title: 'Receipts', people: [peer.code], clientId: randomUUID() });
   await peer.act('group-answer', { groupId: room.id, decision: 'join' });
   const groupId = randomUUID();
-  const fields = { groupId: room.id, text: 'Group', clientId: groupId };
+  const fields = { groupId: room.id, content, clientId: groupId, receiptVersion: 1 };
   const sent = await sender.act('group-send', fields);
   assert.equal((await sender.act('group-send', fields)).message.id, sent.message.id);
   const group = { groupId: room.id, includeOutgoingReceipts: true };
   const ownGroup = await sender.act('group-view', group);
   assert.equal(ownGroup.messages[0].id, sent.message.id);
   assert.equal(ownGroup.messages[0].outgoingClientId, groupId);
+  assert.deepEqual(ownGroup.messages[0].receipt, sent.receipt);
   assert.equal((await peer.act('group-view', group)).messages[0].outgoingClientId, undefined);
   assert.equal((await browser.act('group-view', group)).messages[0].outgoingClientId, groupId);
   assert.equal((await peerBrowser.act('group-view', group)).messages[0].outgoingClientId, undefined);
+  assert.equal((await peerBrowser.act('group-view', group)).messages[0].receipt, undefined);
 });
 
 test('DM read positions are private to one account and older retries leave its shared revision alone', async t => {

@@ -443,7 +443,7 @@ export class FriendsAgentHost {
     for (const binding of this.rows().filter(binding => binding.pendingRemove)) await this.notifyRemoval(binding);
     if (!this.rows().some(binding => binding.active)) return;
     const sessionRef = this.friends.session?.credentialRef;
-    const { jobs, avatarAppearances } = await this.friends.call({ action: 'group-work' }, this.stop.signal);
+    const { jobs, avatarAppearances, messageReceiptVersion } = await this.friends.call({ action: 'group-work' }, this.stop.signal);
     if (!Array.isArray(jobs) || this.suspended || this.stop.signal.aborted || this.friends.session?.credentialRef !== sessionRef) return;
     if (avatarAppearances === true) this.syncAppearances(sessionRef);
     const available = new Set(this.rows().filter(row => row.active).map(row => row.id));
@@ -451,7 +451,7 @@ export class FriendsAgentHost {
     const job = [...resumes, ...jobs].find(item => item && available.has(item.agentId) && !this.sourceJobs.has(item.id) &&
       (item.access === 'source' ? this.sourceJobs.size < 4 : !this.legacyRun));
     if (!job) return;
-    const active = { agentId: job.agentId, sessionRef, controller: new AbortController() };
+    const active = { agentId: job.agentId, sessionRef, controller: new AbortController(), messageReceiptVersion };
     if (job.access === 'source') this.sourceJobs.set(job.id, active);
     else this.legacyRun = active;
     active.task = this.executeJob(job, active).catch(() => {}).finally(() => {
@@ -499,7 +499,7 @@ export class FriendsAgentHost {
     return !grant || !this.store.get(sourceWork, grant.jobId) || Boolean(this.sourceJobs.get(grant.jobId)?.verify);
   }
 
-  async executeJob(job, { sessionRef, controller }) {
+  async executeJob(job, { sessionRef, controller, messageReceiptVersion }) {
     const scoped = job.access === 'source';
     const work = scoped && (this.store.get(sourceWork, job.id) || this.store.put(sourceWork, {
       id: job.id, agentId: job.agentId, groupId: job.groupId, access: job.access, origin: this.friends.origin,
@@ -543,8 +543,16 @@ export class FriendsAgentHost {
             if (!this.owns(this.store.get(sourceWork, job.id))) throw revoked();
             this.authorize(job.groupId, job.agentId, { requireReady: false });
           }
-          await this.friends.call(answer.catalogSearch ? { action: 'group-dining-search', jobId: job.id, claim } :
-            { action: 'group-finish', jobId: job.id, claim, ...answer }, signal);
+          const wantsReceipt = messageReceiptVersion === 1 && !answer.catalogSearch && !answer.failed;
+          const payload = wantsReceipt
+            ? { content: { version: 1, parts: [{ type: 'text', text: answer.text }] }, failed: false, receiptVersion: 1 }
+            : answer;
+          const result = await this.friends.call(answer.catalogSearch ? { action: 'group-dining-search', jobId: job.id, claim } :
+            { action: 'group-finish', jobId: job.id, claim, ...payload }, signal);
+          if (wantsReceipt && (result?.state !== 'finished' || !result.replyId || result.receipt?.version !== 1 ||
+              result.receipt.state !== 'committed' || result.receipt.clientId !== job.id || result.receipt.messageId !== result.replyId)) {
+            throw new APIError(502, 'group_reply_unconfirmed', '群聊服务尚未确认 Agent 回复');
+          }
           if (scoped) this.store.delete(sourceWork, job.id);
           break;
         } catch (error) {

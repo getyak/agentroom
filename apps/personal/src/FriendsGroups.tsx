@@ -15,6 +15,7 @@ import { friendAction, friendError } from "./friend-api";
 import { FriendDining, type DiningPlan, type DiningArea } from "./FriendDining";
 import { friendShareUrl } from "./friend-share-links";
 import { useFriendReadPosition } from "./use-friend-read-position";
+import { confirmedFriendMessage, friendMessageDisplay, friendTextPayload, type FriendMessageBody, type FriendSendReceipt } from "./friend-message-content";
 import { pendingChatRow, type ChatSend } from "./chat-outbox";
 import { useFriendSendQueue } from "./use-friend-send-queue";
 import { FriendPendingMessage } from "./FriendPendingMessage";
@@ -24,7 +25,7 @@ export type FriendPerson = { code: string; name: string };
 export type FriendRoomSummary = { id: string; title: string; owner: string; membership: "joined" | "invited"; avatarMembers?: string[] };
 type RoomAgent = { id: string; name: string; owner: string; access?: "source"; canCall?: boolean; appearance?: SyncedAgentAppearance };
 export type FriendReaction = { from: string; emoji: string };
-type RoomMessage = { id: string; outgoingClientId?: string; name: string; from: string; text: string; createdAt: string; agentId?: string; jobState?: "queued" | "running" | "finished" | "failed"; reactions?: FriendReaction[]; replyTo?: string };
+type RoomMessage = FriendMessageBody & { name: string; createdAt: string; agentId?: string; jobState?: "queued" | "running" | "finished" | "failed"; reactions?: FriendReaction[]; replyTo?: string };
 type RoomDetail = { room: FriendRoomSummary; people: FriendPerson[]; agents: RoomAgent[]; shareRecipients?: string[] | null;
   dining?: DiningPlan | null; diningAreas?: DiningArea[] };
 export type SourceAgent = { id: string; name: string };
@@ -117,8 +118,8 @@ export function FriendRooms({ rooms, friends, open, refresh, legacy = false, inv
   </section>;
 }
 
-export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, listed, profile, browser, sourceAgents, origin, shareAgentId, messageReactions, messageReplies, readPositions, requestActors, onSwitchAccount, back, refreshState, onConversationReady }: {
-  groupId: string; requestedAgent?: string; revision?: number; refreshCount: number; profile: FriendPerson; browser: boolean; sourceAgents: SourceAgent[]; origin?: string; shareAgentId?: string; messageReactions?: boolean; messageReplies?: boolean; readPositions?: boolean; onSwitchAccount?: () => void; back: () => void; refreshState: () => Promise<unknown>;
+export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, listed, profile, browser, sourceAgents, origin, shareAgentId, messageReactions, messageReplies, messageReceiptVersion, readPositions, requestActors, onSwitchAccount, back, refreshState, onConversationReady }: {
+  groupId: string; requestedAgent?: string; revision?: number; refreshCount: number; profile: FriendPerson; browser: boolean; sourceAgents: SourceAgent[]; origin?: string; shareAgentId?: string; messageReactions?: boolean; messageReplies?: boolean; messageReceiptVersion?: number; readPositions?: boolean; onSwitchAccount?: () => void; back: () => void; refreshState: () => Promise<unknown>;
   requestActors?: boolean; listed?: boolean;
   onConversationReady?: (key: string) => void;
 }) {
@@ -151,13 +152,14 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, li
     epoch.current++;
     clearAccess();
     setError(friendError(problem));
-  });
+  }, messageReceiptVersion === 1);
   const { messages, latest, clear, cancelOlder } = history;
   const head = queued[0];
-  const outgoing = queued.filter(send => pendingChatRow(messages, send));
+  const requiresReceipt = messageReceiptVersion === 1;
+  const outgoing = queued.filter(send => pendingChatRow(messages, send, profile.code, requiresReceipt));
   useEffect(() => {
-    if (!sending && head && !pendingChatRow(messages, head)) removePending(head.clientId);
-  }, [head, messages, removePending, sending]);
+    if (!sending && head && !pendingChatRow(messages, head, profile.code, requiresReceipt)) removePending(head.clientId);
+  }, [head, messages, profile.code, removePending, requiresReceipt, sending]);
   const wasListed = useRef(listed);
   useLayoutEffect(() => {
     if (listed === false) {
@@ -230,12 +232,14 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, li
     setSending(true);
     setError("");
     try {
-      const { message } = await friendAction<{ message: RoomMessage }>("group-send", { groupId, text, clientId,
+      const result = await friendAction<{ message: RoomMessage; receipt?: FriendSendReceipt }>("group-send", { groupId, ...friendTextPayload(text, messageReceiptVersion), clientId,
+        ...(messageReceiptVersion === 1 && { receiptVersion: 1 }),
         ...(destination && { targetAgentId: destination }), ...(replyTo && { replyTo }),
         ...((requestActors || replyTo) && { actorCode: profile.code }),
         ...(!browser && { expectedProfileCode: profile.code }),
       });
       if (pending.current[0]?.clientId !== submission.clientId) return;
+      const message = confirmedFriendMessage(result, clientId, profile.code, requiresReceipt);
       epoch.current++;
       removePending(clientId);
       history.append(message);
@@ -262,7 +266,7 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, li
     setReplyTarget(null);
   };
   useEffect(() => {
-    if (showRoom && head && !head.attempted && !sending && pendingChatRow(messages, head)) void transmit(head);
+    if (showRoom && head && !head.attempted && !sending && pendingChatRow(messages, head, profile.code, requiresReceipt)) void transmit(head);
   });
   const add = () => void run(async () => {
     if (!selectedAgent || !recipients?.length || recipientPeople.length !== recipients.length) return;
@@ -352,7 +356,7 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, li
           </small>
           {message.replyTo && <FriendReplyQuote target={byMessageId.get(message.replyTo)}
             onJump={id => jumpToFriendMessage(timeline.current, id)} />}
-          <span data-friend-message-body={message.text ? true : undefined}><ChatWebLink text={message.text}>{message.text}</ChatWebLink></span>
+          <span data-friend-message-body={message.text ? true : undefined}><ChatWebLink text={friendMessageDisplay(message)}>{friendMessageDisplay(message)}</ChatWebLink></span>
           {message.jobState && message.jobState !== "finished" && <small data-friend-message-body={message.text ? undefined : true}>{({ queued: "等待来源设备", running: "Agent 正在回复", failed: "本次调用未完成" })[message.jobState]}</small>}
           <div className="friends-message-tools">
             {messageReplies && <FriendReplyButton disabled={busy} onReply={() => {

@@ -8,7 +8,8 @@ export type FriendHistoryPage<T extends Message> = { messages: T[]; historyCurso
 type History<T extends Message> = FriendHistoryPage<T> & { hasOlder?: boolean; prependedBefore?: string };
 
 export function useFriendHistory<T extends Message>(actorCode: string, target: Target,
-  timeline: RefObject<HTMLDivElement | null>, onAccessChanged: (error: RequestError) => void) {
+  timeline: RefObject<HTMLDivElement | null>, onAccessChanged: (error: RequestError) => void,
+  includeOutgoingReceipts = false) {
   const [history, setHistory] = useState<History<T>>({ messages: [] });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -70,6 +71,7 @@ export function useFriendHistory<T extends Message>(actorCode: string, target: T
     try {
       const page = await api<FriendHistoryPage<T>>("/friends", {
         action: "message-history", actorCode, ...target, beforeMessageId: cursor,
+        ...(includeOutgoingReceipts && { includeOutgoingReceipts }),
       }, "POST", controller.signal);
       if (controller.signal.aborted) return;
       const node = timeline.current;

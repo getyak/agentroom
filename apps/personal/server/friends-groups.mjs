@@ -2,12 +2,13 @@ import { randomUUID } from 'node:crypto';
 import { APIError, digest } from './store.mjs';
 import { readSharedAppearance } from './peer-avatars.mjs';
 import { FriendsDining } from './friends-dining.mjs';
+import { committedReceipt, messageContent, messageInputText, wantsSendReceipt } from './friends-message-content.mjs';
 
 export const friendGroupActions = {
   'group-create': ['title', 'people', 'clientId'],
   'group-answer': ['groupId', 'decision', 'actorCode'],
   'group-view': ['groupId', 'actorCode', 'includeOutgoingReceipts'],
-  'group-send': ['groupId', 'text', 'clientId', 'targetAgentId', 'actorCode', 'replyTo'],
+  'group-send': ['groupId', 'text', 'content', 'clientId', 'targetAgentId', 'actorCode', 'replyTo', 'receiptVersion'],
   'group-share-excerpt': ['groupId', 'text', 'clientId', 'actorCode', 'audienceVersion'],
   'group-react': ['groupId', 'actorCode', 'messageId', 'emoji', 'clientId'],
   'group-agent-add': ['groupId', 'agentId', 'name', 'access', 'recipients', 'audienceVersion', 'mobileSource', 'supersededLegacy'],
@@ -16,7 +17,7 @@ export const friendGroupActions = {
   'group-agent-remove': ['groupId', 'agentId', 'mobileSource'],
   'group-work': [],
   'group-claim': ['jobId', 'claim'],
-  'group-finish': ['jobId', 'claim', 'text', 'failed'],
+  'group-finish': ['jobId', 'claim', 'text', 'content', 'failed', 'receiptVersion'],
   'group-dining-search': ['jobId', 'claim'],
 };
 export const friendGroupID = /^fg_[0-9a-f-]{36}$/;
@@ -354,9 +355,10 @@ export class FriendGroups {
     const now = this.directory.clock();
     const expired = row.job_state === 'queued' && row.created_at + MAX_WAIT <= now ||
       row.job_state === 'running' && leaseEnds(row.created_at, row.claimed_at, row.source_job) <= now;
-    return { id: row.id, from: row.sender, name: row.author_name, text: row.text, createdAt: format(row.created_at),
+    return { id: row.id, from: row.sender, name: row.author_name, text: row.text, content: messageContent(row.text), createdAt: format(row.created_at),
       ...(row.agent_id && { agentId: row.agent_id }),
-      ...(outgoingFor === row.sender && !row.agent_id && { outgoingClientId: row.client_id }),
+      ...(outgoingFor === row.sender && !row.agent_id && row.client_id &&
+        { outgoingClientId: row.client_id, receipt: committedReceipt(row.client_id, row.id) }),
       ...(row.target_agent_id && { targetAgentId: row.target_agent_id }),
       ...(row.visible_reply_to && { replyTo: row.visible_reply_to }),
       ...(row.job_state && { jobState: expired ? 'failed' : row.job_state }) };
@@ -397,12 +399,12 @@ export class FriendGroups {
     return { messages, more: rows.length > 50, historyScope: this.historyScope(group, code) };
   }
 
-  olderMessages(code, groupId, beforeMessageId) {
+  olderMessages(code, groupId, beforeMessageId, includeOutgoingReceipts) {
     return this.directory.transaction(() => {
       const group = this.joined(code, groupId);
       const before = this.visibleMessage(group, beforeMessageId);
       if (!before) throw forbidden();
-      return this.messagePage(group, true, before.seq - 1);
+      return this.messagePage(group, true, before.seq - 1, includeOutgoingReceipts ? code : undefined);
     }, false);
   }
 
@@ -453,7 +455,12 @@ export class FriendGroups {
   }
 
   send(code, input, sharingExcerpt = false) {
-    const trimmed = clean(input.text, 4000), clientId = id(input.clientId);
+    const trimmed = clean(messageInputText(input), 4000), clientId = id(input.clientId);
+    const requestedReceipt = wantsSendReceipt(input);
+    const result = row => ({
+      message: this.rowMessage(row),
+      ...(requestedReceipt && { receipt: committedReceipt(clientId, row.id) }),
+    });
     const text = sharingExcerpt ? input.text : trimmed;
     const audienceVersion = sharingExcerpt ? id(input.audienceVersion, /^[a-f0-9]{64}$/) : null;
     if (sharingExcerpt && (!text.isWellFormed() || text.includes('\0'))) throw invalid();
@@ -470,7 +477,7 @@ export class FriendGroups {
       if (old) {
         if (old.group_id !== group.id || old.text !== text || old.target_agent_id !== target ||
             old.reply_to !== replyTo || old.share_audience !== audienceVersion) throw conflict();
-        return { message: this.rowMessage(old) };
+        return result(old);
       }
       if (sharingExcerpt && audienceVersion !== shareAudience(group.id, this.members(group.id))) {
         throw new APIError(409, 'group_share_audience_changed', '群成员已变化，请核对后重新确认分享');
@@ -498,8 +505,8 @@ export class FriendGroups {
         }
       }
       this.bump(group.id);
-      return { message: this.rowMessage({ id: messageId, sender: code, author_name: this.directory.person(code).name,
-        text, created_at: stamp, target_agent_id: target, visible_reply_to: replyTo }) };
+      return result({ id: messageId, sender: code, author_name: this.directory.person(code).name,
+        text, created_at: stamp, target_agent_id: target, visible_reply_to: replyTo });
     });
   }
 
@@ -571,7 +578,12 @@ export class FriendGroups {
 
   finish(code, device, input, diningSearch = false) {
     if (typeof input.failed !== 'boolean') throw invalid();
-    const text = input.failed || diningSearch ? null : clean(input.text, 12000);
+    const requestedReceipt = wantsSendReceipt(input);
+    const result = (replyId, state) => ({
+      replyId, state,
+      ...(requestedReceipt && replyId && { receipt: committedReceipt(input.jobId, replyId) }),
+    });
+    const text = input.failed || diningSearch ? null : clean(messageInputText(input), 12000);
     const completion = digest(JSON.stringify({ text, failed: input.failed, ...(diningSearch && { diningSearch }) }));
     return this.directory.transaction(() => {
       const job = this.job(code, device, input);
@@ -579,7 +591,7 @@ export class FriendGroups {
       if (job.claim_hash !== digest(input.claim)) throw conflict();
       if (job.state !== 'running') {
         if (job.completion_hash !== completion) throw conflict();
-        return { replyId: job.reply_id, state: job.state };
+        return result(job.reply_id, job.state);
       }
       if (leaseEnds(job.created_at, job.claimed_at, job.recipients) <= this.directory.clock()) throw conflict();
       if (job.recipients) {
@@ -598,7 +610,7 @@ export class FriendGroups {
       this.db.prepare('UPDATE friend_group_jobs SET state=?,reply_id=?,completion_hash=? WHERE id=?')
         .run(state, replyId, completion, job.id);
       this.bump(job.group_id);
-      return { replyId, state };
+      return result(replyId, state);
     });
   }
 }

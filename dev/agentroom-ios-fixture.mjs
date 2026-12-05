@@ -431,6 +431,7 @@ async function createPhoneGroup(title) {
   return room.id;
 }
 
+let friendLinkOpened = false;
 control = createServer(async (request, response) => {
   const url = new URL(request.url, 'http://127.0.0.1');
   if (request.method !== 'GET' || !url.pathname.startsWith('/' + pathSecret + '/')) return responseJSON(response, {}, 404);
@@ -691,6 +692,22 @@ control = createServer(async (request, response) => {
       await friend({ action: 'send', code: phone.profile.code, text: 'Desktop followed up while the chat was open.',
         clientId: randomUUID() }, peerAuth);
       return responseJSON(response, { ok: true });
+    }
+    if (command === 'send-friend-link') {
+      friendLinkOpened = false;
+      const target = `http://127.0.0.1:${control.address().port}/${pathSecret}/opened-friend-link`;
+      const { message } = await friend({ action: 'send', code: phone.profile.code, clientId: randomUUID(),
+        content: { version: 1, parts: [{ type: 'text', text: target }] } }, peerAuth);
+      return responseJSON(response, { id: message.id });
+    }
+    if (command === 'opened-friend-link') {
+      friendLinkOpened = true;
+      response.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }).end('Friend link opened');
+      return;
+    }
+    if (command === 'check-opened-friend-link') {
+      for (let index = 0; index < 20 && !friendLinkOpened; index++) await delay(250);
+      return responseJSON(response, { ok: friendLinkOpened });
     }
     if (command === 'prepare-group-outsider' && inference) {
       const auth = { bearer: cardOwner.sessionToken };

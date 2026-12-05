@@ -417,6 +417,12 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         XCTAssertTrue(delivered.ok)
         let released: Status = try await read("release-im", at: endpoint, queryItems: action)
         XCTAssertTrue(released.ok)
+
+        struct FriendLink: Decodable { let id: String }
+        let incoming: FriendLink = try await read("send-friend-link", at: endpoint)
+        tap(identified("room-friend-link-open-" + incoming.id, in: app))
+        let opened: Status = try await read("check-opened-friend-link", at: endpoint)
+        XCTAssertTrue(opened.ok)
     }
 
     @MainActor

@@ -129,7 +129,7 @@ try {
   const releaseSend = Promise.withResolvers();
   const holdSend = async route => {
     const input = route.request().method() === 'POST' ? route.request().postDataJSON() : undefined;
-    if (input?.action !== 'send' || input.text !== greeting) return route.fallback();
+    if (input?.action !== 'send' || (input.content?.parts?.[0]?.text ?? input.text) !== greeting) return route.fallback();
     await releaseSend.promise;
     await route.continue();
   };

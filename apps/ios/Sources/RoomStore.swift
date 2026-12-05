@@ -254,11 +254,11 @@ final class RoomStore {
         let directImageEligible: Bool?
         let historyCursor: String?
     }
-    private struct SentMessage: Decodable { let message: FriendMessage }
+    private typealias SentMessage = RoomFriendSendReply<FriendMessage>
     private struct GroupReply: Decodable { let room: FriendGroupSummary }
     private struct GroupAgentShares: Decodable, Sendable { let shares: [RoomGroupAgentShare] }
     private struct GroupAgentShareReceipt: Decodable, Sendable { let agentId: String }
-    private struct SentGroupMessage: Decodable { let message: FriendGroupMessage }
+    private typealias SentGroupMessage = RoomFriendSendReply<FriendGroupMessage>
     private struct FriendPreview: Decodable {
         let person: RoomAccount
         let relationship: FriendState.Relationship?
@@ -1891,7 +1891,7 @@ final class RoomStore {
             }
             friendImageEligibility[chat.id] = canSendImage ? imageScope : nil
             retainFriendsLatest(page, chatID: chat.id, cursor: result.historyCursor, generation: generation, recovered: recovered)
-            confirmFriendsText(result.messages.filter { $0.from == current.profile.code }.compactMap(\.outgoingClientId),
+            confirmFriendsText(((recovered ?? []) + page).compactMap(\.outgoingClientID),
                                chatKey: chat.preferenceKey, account: current)
             persistLocalTimeline(chat, account: current)
             rebuild()
@@ -2188,14 +2188,15 @@ final class RoomStore {
         let service = FriendsTransport(http: http, origin: current.origin)
         let conversation = chat.kind == .group ? "groupId" : "code"
         let fields = ["actorCode": current.profile.code, "beforeMessageId": messageID, conversation: chat.id]
+        let flags = contactState?.messageReceiptVersion == 1 ? ["includeOutgoingReceipts": true] : [:]
         if chat.kind == .group {
             let result = try await service.action(FriendMessageHistoryPage<FriendGroupMessage>.self,
-                                                  "message-history", token: current.token, fields: fields)
+                                                  "message-history", token: current.token, fields: fields, flags: flags)
             let agents = groupDetails[chat.id]?.agents ?? []
             return (result.messages.map { groupMessage($0, agents: agents, account: current) }, result.historyCursor)
         }
         let result = try await service.action(FriendMessageHistoryPage<FriendMessage>.self,
-                                              "message-history", token: current.token, fields: fields)
+                                              "message-history", token: current.token, fields: fields, flags: flags)
         return (result.messages.map { friendMessage($0, chat: chat, account: current) }, result.historyCursor)
     }
 
@@ -2215,7 +2216,9 @@ final class RoomStore {
             friendsMessageHistory[chat.id] = history
             // Keep any independently acknowledged sends and keep the read marker bound to the latest response.
             messages[chat.id, default: []].insert(contentsOf: page, at: 0)
+            confirmFriendsText(page.compactMap(\.outgoingClientID), chatKey: chat.preferenceKey, account: current)
             persistLocalTimeline(chat, account: current)
+            startFriendsText(in: chat)
         } catch {
             guard !Task.isCancelled, accountSessionID == context.sessionID, account?.token == current.token,
                   chat.kind == .group ? groupAccess.permits(chat.id, scope: context.groupScope)
@@ -2394,7 +2397,7 @@ final class RoomStore {
             if let chat = chats.first(where: { $0.id == id && $0.kind == .group }) {
                 persistLocalTimeline(chat, account: current)
                 if !previewOnly {
-                    confirmFriendsText(detail.messages.filter { $0.from == current.profile.code }.compactMap(\.outgoingClientId),
+                    confirmFriendsText(((recovered ?? []) + page).compactMap(\.outgoingClientID),
                                        chatKey: chat.preferenceKey, account: current)
                     startFriendsText(in: chat)
                 }
@@ -2612,14 +2615,17 @@ final class RoomStore {
             throw RoomServerError(status: 403, message: String(localized: "Photo sending is unavailable on this server."))
         }
         let service = FriendsTransport(http: http, origin: current.origin)
+        let receiptRequired = contactState?.messageReceiptVersion == 1
         var fields = ["clientId": upload.clientID, "caption": upload.caption, "base64": upload.photo.jpeg.base64EncodedString()]
         fields["replyTo"] = upload.replyTo
         do {
             let result = try await service.directImage(SentMessage.self, "send-direct-image", account: current,
-                                                       peer: scope.peer, fields: fields)
+                                                       peer: scope.peer, fields: fields,
+                                                       numbers: receiptRequired ? ["receiptVersion": 1] : [:])
             try Task.checkCancellation()
             guard friendImageScope(in: chat) == scope else { throw CancellationError() }
-            guard result.message.image?.isSupported == true, result.message.from == current.profile.code,
+            guard result.confirms(upload.clientID, messageID: result.message.id, required: receiptRequired),
+                  result.message.image?.isSupported == true, result.message.from == current.profile.code,
                   UUID(uuidString: result.message.id)?.uuidString.lowercased() == result.message.id else { throw RoomFriendPhoto.unreadable }
             friendLoads.removeValue(forKey: chat.id)
             var message = friendMessage(result.message, chat: chat, account: current)
@@ -2980,7 +2986,11 @@ final class RoomStore {
 
             guard isCurrent() else { return }
             let service = FriendsTransport(http: http, origin: current.origin)
-            var fields = ["text": submission.text]
+            let receiptRequired = contactState?.messageReceiptVersion == 1
+            let receiptFields = receiptRequired ? ["receiptVersion": 1] : [:]
+            let content: [String: [String: any Sendable]] = receiptRequired
+                ? ["content": ["version": 1, "parts": [["type": "text", "text": submission.text]]]] : [:]
+            var fields = receiptRequired ? [:] : ["text": submission.text]
             if let replyTo = submission.replyTo {
                 fields["replyTo"] = replyTo
                 fields["actorCode"] = current.profile.code
@@ -2992,15 +3002,20 @@ final class RoomStore {
                     fields["groupId"] = chat.id
                     fields["clientId"] = requestID.lowercased()
                     fields["targetAgentId"] = submission.targetAgentID
-                    let result = try await service.action(SentGroupMessage.self, "group-send", token: current.token, fields: fields)
+                    let result = try await service.action(SentGroupMessage.self, "group-send", token: current.token,
+                                                          fields: fields, numbers: receiptFields, objects: content)
                     guard isCurrent() else { return }
+                    guard result.message.from == current.profile.code, result.message.agentId == nil,
+                          result.confirms(requestID.lowercased(), messageID: result.message.id, required: receiptRequired) else { return }
                     needsReadback = groupLoads.removeValue(forKey: chat.id) != nil
                     message = groupMessage(result.message, agents: groupDetails[chat.id]?.agents ?? [], account: current)
                 } else {
                     fields["code"] = chat.id
                     fields["clientId"] = requestID
-                    let result = try await service.action(SentMessage.self, "send", token: current.token, fields: fields)
+                    let result = try await service.action(SentMessage.self, "send", token: current.token, fields: fields, numbers: receiptFields, objects: content)
                     guard isCurrent() else { return }
+                    guard result.message.from == current.profile.code,
+                          result.confirms(requestID, messageID: result.message.id, required: receiptRequired) else { return }
                     needsReadback = friendLoads.removeValue(forKey: chat.id) != nil
                     message = friendMessage(result.message, chat: chat, account: current)
                 }
@@ -4775,18 +4790,23 @@ final class RoomStore {
         let isAgent = message.agentId != nil
         let target = message.targetAgentId.map { id in agents.first { $0.id == id }?.name ?? String(localized: "Group Agent") }
         return RoomMessage(id: message.id, text: message.text, sender: message.name, isMine: !isAgent && message.from == account.profile.code,
-                           time: message.createdAt, outgoingClientID: message.outgoingClientId,
+                           time: message.createdAt, outgoingClientID: isAgent || message.from != account.profile.code ? nil :
+                               RoomFriendSendReceipt.outgoingID(receipt: message.receipt, legacyID: message.outgoingClientId,
+                                                                messageID: message.id, required: contactState?.messageReceiptVersion == 1),
                            isAgent: isAgent, senderId: message.agentId ?? message.from,
                            targetAgentName: target, agentJobState: message.jobState, replyTo: message.replyTo,
-                           friendReactions: message.reactions ?? [])
+                           friendReactions: message.reactions ?? [], friendWebLink: message.content?.link)
     }
 
     private func friendMessage(_ message: FriendMessage, chat: RoomChat, account: AccountCredentials) -> RoomMessage {
         let mine = message.from == account.profile.code
         return RoomMessage(id: message.id, text: message.text, sender: mine ? account.profile.name : chat.title,
-                           isMine: mine, time: message.createdAt, outgoingClientID: message.outgoingClientId, senderId: message.from, replyTo: message.replyTo,
+                           isMine: mine, time: message.createdAt, outgoingClientID: mine ?
+                               RoomFriendSendReceipt.outgoingID(receipt: message.receipt, legacyID: message.outgoingClientId,
+                                                                messageID: message.id, required: contactState?.messageReceiptVersion == 1) : nil,
+                           senderId: message.from, replyTo: message.replyTo,
                            friendImage: message.image?.isSupported == true ? message.image : nil,
-                           friendReactions: message.reactions ?? [])
+                           friendReactions: message.reactions ?? [], friendWebLink: message.content?.link)
     }
 
     private func sharedChat(_ card: RoomSharedCard) -> RoomChat {
