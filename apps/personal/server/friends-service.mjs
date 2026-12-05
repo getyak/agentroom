@@ -131,6 +131,12 @@ const secureHeaders = {
   'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY',
   'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
 };
+const staticHeaders = {
+  ...secureHeaders,
+  'Content-Security-Policy': secureHeaders['Content-Security-Policy'].replace(
+    "img-src 'self' data:;", "img-src 'self' data: blob:; media-src blob:;",
+  ),
+};
 const contentTypes = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' };
 
 export function friendsOrigin(value) {
@@ -1249,7 +1255,7 @@ function staticFile(response, directory, pathname) {
   const mime = file && contentTypes[extname(file)];
   const path = file && join(directory, file);
   if (!mime || !existsSync(path) || !statSync(path).isFile()) return false;
-  response.writeHead(200, { ...secureHeaders, 'Content-Type': mime, ...(file.startsWith('assets/') ? { 'Cache-Control': 'public, max-age=86400' } : {}) });
+  response.writeHead(200, { ...(file.endsWith('.html') ? staticHeaders : secureHeaders), 'Content-Type': mime, ...(file.startsWith('assets/') ? { 'Cache-Control': 'public, max-age=86400' } : {}) });
   const stream = createReadStream(path);
   stream.on('error', () => response.destroy());
   response.on('close', () => stream.destroy());
